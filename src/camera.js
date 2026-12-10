@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { frameAt, SHOULDER } from './track.js';
 
 // Low, close chase angle: tilted forward so the view runs down the highway ahead of the courier.
-const ISO = { fov: 30, elev: THREE.MathUtils.degToRad(34), az: THREE.MathUtils.degToRad(28) };
+// Third-person defaults (metres and degrees). The in-game Camera panel overrides them (settings.cam).
+export const CAM_DEFAULTS = { dist: 24, pull: 0.256, height: 34, swing: 28, fov: 30, ahead: 4.5, right: 1.6 };
 // Handlebar view framed like REF/FPV.png: the eye sits behind and above the bars, so both
 // gloved hands sit on the grips in the lower corners, the phone stands in the middle and the
 // road runs out to a horizon near the top. eye is in the bike's own space (+z forward).
@@ -19,7 +20,8 @@ const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
  */
 export class CameraRig {
   constructor(aspect) {
-    this.cam = new THREE.PerspectiveCamera(ISO.fov, aspect, 0.5, 1200);
+    this.iso = { ...CAM_DEFAULTS };
+    this.cam = new THREE.PerspectiveCamera(this.iso.fov, aspect, 0.5, 1200);
     this.mode = 'iso';
     this.k = 0; // 0 = iso, 1 = fpv
     this.yaw = null;
@@ -62,13 +64,15 @@ export class CameraRig {
     let wantYaw = ahead.heading;
     if (this.yaw === null) this.yaw = wantYaw;
     this.yaw += (wantYaw - this.yaw) * Math.min(1, dt * 1.1);
-    const az = this.yaw + Math.PI - ISO.az; // behind, swung to the left of the courier
-    const dist = (24 + P.v * 0.256) * (this.distScale || 1);
-    const off = new THREE.Vector3(Math.sin(az) * Math.cos(ISO.elev), Math.sin(ISO.elev), Math.cos(az) * Math.cos(ISO.elev)).multiplyScalar(dist);
+    const I = this.iso;
+    const elev = THREE.MathUtils.degToRad(I.height);
+    const az = this.yaw + Math.PI - THREE.MathUtils.degToRad(I.swing); // behind, swung to the left of the courier
+    const dist = (I.dist + P.v * I.pull) * (this.distScale || 1);
+    const off = new THREE.Vector3(Math.sin(az) * Math.cos(elev), Math.sin(elev), Math.cos(az) * Math.cos(elev)).multiplyScalar(dist);
     const fwd = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     // aim ahead of the courier so more of the road shows, but keep them in the lower-middle of the frame
     const right = new THREE.Vector3(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
-    this.look.copy(P.anchor || P.root.position).addScaledVector(fwd, 4.5 + Math.min(P.v, 50) * 0.08).addScaledVector(right, 1.6);
+    this.look.copy(P.anchor || P.root.position).addScaledVector(fwd, I.ahead + Math.min(P.v, 50) * 0.08).addScaledVector(right, I.right);
     this.look.y -= 0.3;
     this.isoPos.copy(this.look).add(off);
     this.m.lookAt(this.isoPos, this.look, this.up);
@@ -103,7 +107,7 @@ export class CameraRig {
     const a = this.cam.aspect || 1.6;
     const fpvFov = a >= 1.5 ? this.fpv.fov
       : Math.min(100, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.fpv.fov) / 2) * 1.5 / a)));
-    this.cam.fov = THREE.MathUtils.lerp(ISO.fov, fpvFov, e);
+    this.cam.fov = THREE.MathUtils.lerp(I.fov, fpvFov, e);
     this.cam.near = THREE.MathUtils.lerp(0.5, this.fpv.near, e);
 
     if (this.shake > 0) {

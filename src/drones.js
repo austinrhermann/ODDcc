@@ -5,6 +5,7 @@ import { toonMaterial, glowMaterial, glowSprite, glowTexture } from './materials
 
 const FPS = 24;
 const SCALE = 0.72;
+const GRAB_T = 1.23; // seconds the claw needs over the courier to take the package
 const MAX_FX = 320;
 // Explosion palette from REF "crasehd drone.png": navy wreckage, acid-yellow and rust-red bits, plus flame.
 const FX = {
@@ -123,6 +124,7 @@ export class Drones {
     this.rng = mulberry32(seed ^ 0x9e3779b9);
     this.nextSpawn = 8;
     this.thiefCooldown = 0;
+    this.randomThief = this.rng.range(35, 75);
     this.rival = { ...this.makeDrone(true), kind: 'rival', s: 0, x: 0, alt: 11 };
     this.list.push(this.rival);
     this.chase = null;
@@ -153,11 +155,13 @@ export class Drones {
     const onRoute = P.s > 200 && P.s < L.rampDownS - 160;
     const haveThief = this.list.some((d) => d.kind === 'thief' && d.state !== 'gone');
 
-    // ---- thieves only come for a courier who keeps crashing and has slowed to a crawl ----
+    // ---- thieves come for a courier who keeps crashing and slows down, and now and then at random ----
     this.thiefCooldown -= dt;
-    if (!haveThief && !this.stolen && P.hasPackage && onRoute && !sheltered && this.thiefCooldown <= 0 &&
-        P.trouble >= 2.5 && P.v < this.thiefTop * 0.9) {
+    if (onRoute && P.hasPackage && !this.stolen) this.randomThief -= dt;
+    const canThief = !haveThief && !this.stolen && P.hasPackage && onRoute && !sheltered && this.thiefCooldown <= 0;
+    if (canThief && ((P.trouble >= 2 && P.v < this.thiefTop * 0.9) || this.randomThief <= 0)) {
       this.thiefCooldown = 25;
+      this.randomThief = this.rng.range(45, 90);
       this.spawnThief(P, events);
     }
 
@@ -207,7 +211,7 @@ export class Drones {
     this.updateFx(dt);
   }
 
-  get thiefTop() { return this.L.D.vmax * 0.6; }
+  get thiefTop() { return this.L.D.vmax * 0.78; }
 
   place(d, dt, P) {
     const F = frameAt(this.L, d.s, this.F);
@@ -279,22 +283,23 @@ export class Drones {
       // slow and hesitant: it only catches a courier who has slowed below its top speed
       const dz = P.s + 0.4 - d.s;
       d.s += Math.min(P.v + THREE.MathUtils.clamp(dz * 0.7, -4, 7), top) * dt;
-      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 4 * dt;
+      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 5.2 * dt;
       d.alt += (4.2 - d.alt) * Math.min(1, dt * 0.8);
       d.pitch = 0.14;
       if (Math.abs(dz) < 3 && d.alt < 6) { d.state = 'hover'; d.t = 0; d.claw.reset().play(); events.push({ type: 'thief-hover' }); }
       else if (dz > 60) { this.leave(d); events.push({ type: 'shook' }); }
-      else if (sheltered || d.t > 18) this.leave(d);
+      else if (sheltered || d.t > 23) this.leave(d);
     } else if (d.state === 'hover') {
       // hold over the courier; it is slow sideways, so a swerve or getting back up to speed shakes it off
       d.s += Math.min(P.v + THREE.MathUtils.clamp((P.s + 0.3 - d.s) * 2, -4, 4), top) * dt;
-      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 3.2 * dt;
+      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 4.2 * dt;
       d.alt += (3.6 - d.alt) * Math.min(1, dt * 2);
       d.pitch = 0;
       const dist = Math.hypot(P.s - d.s, P.x - d.x);
-      d.grab = THREE.MathUtils.clamp(d.grab + (dist < 1.6 && P.yAir < 0.5 && P.v < top ? dt : -dt * 1.5), 0, 2.2);
-      d.grabK = d.grab / 1.6;
-      if (d.grab >= 1.6 && P.hasPackage) {
+      // about 30% better at it than it used to be: wider reach, quicker claw, more patience
+      d.grab = THREE.MathUtils.clamp(d.grab + (dist < 2.1 && P.yAir < 0.5 && P.v < top ? dt : -dt * 1.5), 0, 1.7);
+      d.grabK = d.grab / GRAB_T;
+      if (d.grab >= GRAB_T && P.hasPackage) {
         P.detachPackage();
         if (d.pkg) d.pkg.visible = true;
         d.state = 'escape';
@@ -302,14 +307,14 @@ export class Drones {
         this.stolen = true;
         this.chase = { d, timer: 13 };
         events.push({ type: 'stolen' });
-      } else if (d.t > 7 || sheltered || P.s - d.s > 6) {
+      } else if (d.t > 9 || sheltered || P.s - d.s > 6) {
         this.leave(d);
         events.push({ type: 'shook' });
       }
     } else if (d.state === 'escape') {
       // phase 1: dart 28 m ahead; phase 2: flee at a steady speed a flat-out courier can beat
       if (!d.fleeing && d.s > P.s + 28) d.fleeing = true;
-      const spd = d.fleeing ? Math.max(this.L.D.vmax * 0.72, 18) : P.v + 8;
+      const spd = d.fleeing ? Math.max(this.L.D.vmax * 0.78, 18) : P.v + 8;
       d.s += spd * dt;
       d.x = Math.sin(d.t * 0.9) * Math.max(0, frameAt(this.L, d.s, this.F).half - 2.2);
       d.alt += (2.9 - d.alt) * Math.min(1, dt * 1.5);

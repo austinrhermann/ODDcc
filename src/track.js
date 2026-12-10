@@ -13,11 +13,13 @@ export const WATER_Y = GROUND_Y + 1.4;
 export function difficulty(level) {
   const k = level - 1;
   return {
-    turns: Math.min(3 + level, 12),
-    vmax: Math.min(30 + k * 2.6, 48),
+    // routes are twice as long as they first were: twice the turns and twice the tunnels/chutes
+    // (+1 on the first routes, whose fixed on-ramp and exit make up more of the distance)
+    turns: Math.min(3 + level, 12) * 2 + (level < 3 ? 1 : 0),
+    vmax: Math.min(30 + k * 2.6, 48) * 1.2,
     spacing: Math.max(15, 50 - k * 4.5),
     droneEvery: Math.max(6, 19 - k * 2),
-    specials: Math.min(1 + Math.floor(level / 2), 4),
+    specials: Math.min(1 + Math.floor(level / 2), 4) * 2,
     thiefShare: Math.min(0.35 + k * 0.05, 0.6),
   };
 }
@@ -44,7 +46,7 @@ export function generateLevel(level, seed) {
 
   for (let i = 0; i < D.turns; i++) {
     const lanes = rng.weighted({ 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }) | 0;
-    push(SEC.ROAD, rng.range(70, 150), 0, lanes);
+    push(SEC.ROAD, rng.range(95, 190), 0, lanes);
     if (specialSlots.has(i)) {
       const tunnel = rng.chance(0.55);
       const sl = tunnel ? rng.int(2, 3) : 1;

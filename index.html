@@ -76,10 +76,28 @@
       <label>Sun strength <span id="v-int"></span><input type="range" id="s-int" min="0.2" max="2" step="0.05" /></label>
       <label>Sun warmth <span id="v-warm"></span><input type="range" id="s-warm" min="0" max="1" step="0.01" /></label>
       <label>Shadow depth <span id="v-shadow"></span><input type="range" id="s-shadow" min="0" max="1" step="0.01" /></label>
-      <label>Haze <span id="v-fog"></span><input type="range" id="s-fog" min="0" max="1" step="0.01" /></label>
+      <label>Fog: clear to white-out <span id="v-fog"></span><input type="range" id="s-fog" min="0" max="1" step="0.01" /></label>
       <label class="row"><input type="checkbox" id="s-shadows" /> Real-time shadows</label>
       <label class="row"><input type="checkbox" id="s-hq" /> High resolution</label>
       <button class="back">Done</button>
+    </div>
+  </section>
+
+  <!-- third-person camera tuning: the paused ride stays visible behind the panel -->
+  <section id="screen-camera" class="screen cam-screen hidden">
+    <div class="panel cam">
+      <h2>Camera</h2>
+      <label>Distance <span id="v-c-dist"></span><input type="range" id="c-dist" min="6" max="70" step="0.5" /></label>
+      <label>Height angle <span id="v-c-height"></span><input type="range" id="c-height" min="5" max="89" step="1" /></label>
+      <label>Swing to the side <span id="v-c-swing"></span><input type="range" id="c-swing" min="-90" max="90" step="1" /></label>
+      <label>Lens (field of view) <span id="v-c-fov"></span><input type="range" id="c-fov" min="10" max="90" step="1" /></label>
+      <label>Look ahead <span id="v-c-ahead"></span><input type="range" id="c-ahead" min="-10" max="30" step="0.5" /></label>
+      <label>Look sideways <span id="v-c-right"></span><input type="range" id="c-right" min="-10" max="10" step="0.1" /></label>
+      <label>Pull back with speed <span id="v-c-pull"></span><input type="range" id="c-pull" min="0" max="0.8" step="0.01" /></label>
+      <p class="readout" id="cam-readout"></p>
+      <div class="cam-buttons">
+        <button id="cam-copy">Copy</button><button id="cam-reset">Reset</button><button id="cam-done" class="primary">Done</button>
+      </div>
     </div>
   </section>
 
@@ -96,6 +114,7 @@
     <div class="panel narrow">
       <h2>Paused</h2>
       <button id="btn-resume" class="primary">Resume</button>
+      <button id="btn-pause-camera">Camera</button>
       <button id="btn-pause-settings">Lighting &amp; settings</button>
       <button id="btn-quit">Abandon route</button>
     </div>

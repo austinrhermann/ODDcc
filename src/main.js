@@ -5,13 +5,13 @@ import { generateLevel, SEC, sectionAt } from './track.js';
 import { World } from './world.js';
 import { Player } from './player.js';
 import { Drones } from './drones.js';
-import { CameraRig } from './camera.js';
+import { CameraRig, CAM_DEFAULTS } from './camera.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { toonUniforms } from './materials.js';
 
 const $ = (id) => document.getElementById(id);
-const SCREENS = ['loading', 'title', 'how', 'settings', 'intro', 'pause', 'death', 'done'];
+const SCREENS = ['loading', 'title', 'how', 'settings', 'camera', 'intro', 'pause', 'death', 'done'];
 function show(name) {
   for (const s of SCREENS) $(`screen-${s}`).classList.toggle('hidden', s !== name);
 }
@@ -21,6 +21,7 @@ makeGrain();
 
 const params = new URLSearchParams(location.search);
 const settings = loadSettings();
+settings.cam = { ...CAM_DEFAULTS, ...(settings.cam || {}) };
 const canvas = $('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -266,6 +267,8 @@ function wireButtons() {
   $('pause-btn').onclick = pause;
   $('btn-resume').onclick = resume;
   $('btn-pause-settings').onclick = () => { settingsBack = 'pause'; show('settings'); };
+  $('btn-pause-camera').onclick = () => show('camera');
+  $('cam-done').onclick = () => show('pause');
   $('btn-quit').onclick = () => { $('hud').classList.add('hidden'); $('touch').classList.add('hidden'); state = 'title'; show('title'); };
   $('btn-retry').onclick = () => prepareLevel(level);
   $('btn-death-title').onclick = () => { state = 'title'; show('title'); };
@@ -295,6 +298,30 @@ function buildSettingsUI() {
   $('s-shadows').onchange = (e) => { settings.shadows = e.target.checked; commit(); };
   $('s-hq').onchange = (e) => { settings.hq = e.target.checked; commit(); resize(); };
   sync();
+  buildCameraUI();
+}
+
+/** Third-person camera sliders, live on the paused ride, with a readout to send back. */
+function buildCameraUI() {
+  const deg = (v) => `${Math.round(v)}°`, m = (v) => `${(+v).toFixed(1)} m`;
+  const fields = { dist: m, height: deg, swing: deg, fov: deg, ahead: m, right: m, pull: (v) => (+v).toFixed(2) };
+  const sync = () => {
+    for (const [k, f] of Object.entries(fields)) { $(`c-${k}`).value = settings.cam[k]; $(`v-c-${k}`).textContent = f(settings.cam[k]); }
+    const c = settings.cam;
+    $('cam-readout').textContent = `camera: dist ${c.dist} · pull ${c.pull} · height ${c.height} · swing ${c.swing} · fov ${c.fov} · ahead ${c.ahead} · side ${c.right}` +
+      ` (screen x${(rig.distScale || 1).toFixed(2)})`;
+  };
+  const commit = () => { Object.assign(rig.iso, settings.cam); saveSettings(settings); sync(); };
+  for (const k of Object.keys(fields)) $(`c-${k}`).oninput = (e) => { settings.cam[k] = parseFloat(e.target.value); commit(); };
+  $('cam-reset').onclick = () => { settings.cam = { ...CAM_DEFAULTS }; commit(); };
+  $('cam-copy').onclick = () => {
+    const text = $('cam-readout').textContent;
+    const done = () => { $('cam-copy').textContent = 'Copied'; setTimeout(() => ($('cam-copy').textContent = 'Copy'), 1400); };
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, () => selectReadout());
+    else selectReadout();
+  };
+  const selectReadout = () => { const r = document.createRange(); r.selectNodeContents($('cam-readout')); getSelection().removeAllRanges(); getSelection().addRange(r); };
+  commit();
 }
 
 function fmtTime(s) {

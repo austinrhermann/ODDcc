@@ -97,6 +97,21 @@ button:hover { filter: brightness(1.1); }
 
 .panel, .card { width: min(560px, 92vw); max-height: 88vh; overflow: auto; padding: 26px 28px; background: rgba(24,22,18,.92); border-left: 6px solid var(--acid); }
 .panel.narrow { width: min(360px, 92vw); display: flex; flex-direction: column; gap: 10px; }
+/* camera tuning: a compact panel in the corner so the paused ride shows behind it */
+.cam-screen { background: none; align-items: flex-end; justify-content: flex-start; pointer-events: none; }
+.cam-screen .panel { pointer-events: auto; touch-action: pan-y; width: min(380px, 100vw); max-height: 56vh; padding: 12px 18px 14px; background: rgba(24,22,18,.82); }
+.cam-screen h2 { font-size: 20px; margin: 0 0 4px; }
+.cam-screen .panel label { margin: 7px 0; font-size: 12px; }
+.cam-screen .panel input[type=range] { margin-top: 3px; }
+.readout { margin: 8px 0; font: 12px/1.4 ui-monospace, Menlo, monospace; color: var(--acid); user-select: text; -webkit-user-select: text; }
+.cam-buttons { display: flex; gap: 8px; }
+.cam-buttons button { min-width: 0 !important; flex: 1; padding: 10px 6px !important; font-size: 14px !important; }
+/* on a tall phone the rider sits low in the frame, so the panel goes to the top */
+@media (orientation: portrait) {
+  .cam-screen { align-items: flex-start; }
+  .cam-screen .panel { width: 100vw; max-height: 44vh; padding: 10px 16px 12px; border-left: 0; border-bottom: 6px solid var(--acid); }
+  .cam-screen .panel label { margin: 5px 0; }
+}
 .card { background: rgba(230,220,196,.94); color: var(--ink); border-left-color: var(--olive); }
 .card.dark { background: rgba(10,10,10,.8); color: var(--cream); border-left-color: var(--acid); }
 .card h2, .panel h2 { margin: 4px 0 12px; font-size: 30px; letter-spacing: .08em; text-transform: uppercase; }

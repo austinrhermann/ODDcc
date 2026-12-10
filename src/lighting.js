@@ -5,19 +5,19 @@ import { toonUniforms } from './materials.js';
 export const PRESETS = {
   dusk: {
     label: 'Dusk (highway_ref)',
-    az: 230, el: 20, int: 1.0, warm: 0.55, shadow: 0.62, fog: 0.42,
+    az: 230, el: 20, int: 1.0, warm: 0.55, shadow: 0.62, fog: 0.45,
     warmTint: [1.0, 0.86, 0.66], coolTint: [0.86, 0.88, 0.92],
     shadowTint: [0.3, 0.28, 0.32], sky: '#b3a68a', fogColor: '#857a66',
   },
   sunset: {
     label: 'Sunset (FinalGameLook)',
-    az: 265, el: 9, int: 1.25, warm: 0.95, shadow: 0.55, fog: 0.35,
+    az: 265, el: 9, int: 1.25, warm: 0.95, shadow: 0.55, fog: 0.42,
     warmTint: [1.0, 0.72, 0.42], coolTint: [0.95, 0.85, 0.7],
     shadowTint: [0.26, 0.2, 0.28], sky: '#d7a659', fogColor: '#8c6c45',
   },
   overcast: {
     label: 'Overcast (worldREF)',
-    az: 160, el: 62, int: 0.75, warm: 0.1, shadow: 0.35, fog: 0.62,
+    az: 160, el: 62, int: 0.75, warm: 0.1, shadow: 0.35, fog: 0.55,
     warmTint: [0.96, 0.95, 0.92], coolTint: [0.9, 0.91, 0.94],
     shadowTint: [0.34, 0.34, 0.37], sky: '#d9d8dc', fogColor: '#a9a8aa',
   },
@@ -41,8 +41,8 @@ export function loadSettings() {
 }
 
 export function saveSettings(s) {
-  const { preset, az, el, int, warm, shadow, fog, shadows, hq } = s;
-  localStorage.setItem(KEY, JSON.stringify({ preset, az, el, int, warm, shadow, fog, shadows, hq }));
+  const { preset, az, el, int, warm, shadow, fog, shadows, hq, cam } = s;
+  localStorage.setItem(KEY, JSON.stringify({ preset, az, el, int, warm, shadow, fog, shadows, hq, cam }));
 }
 
 export class Lighting {
@@ -90,10 +90,12 @@ export class Lighting {
 
     // how dark the scene reads, for the bike's lights (0 daylight .. 1 night)
     this.dark = { dusk: 0.35, sunset: 0.25, overcast: 0.15, night: 1 }[s.preset] ?? 0.3;
-    this.fogColor = new THREE.Color(p.fogColor);
-    this.skyColor = new THREE.Color(p.sky);
+    // fog slider: 0 = clear air, about 0.45 = the painted haze, 1 = total white-out
+    const f = THREE.MathUtils.clamp(s.fog, 0, 1);
+    this.fogColor = new THREE.Color(p.fogColor).lerp(new THREE.Color('#f1eee6'), THREE.MathUtils.smoothstep(f, 0.55, 1));
+    this.skyColor = new THREE.Color(p.sky).lerp(this.fogColor, THREE.MathUtils.smoothstep(f, 0.35, 0.9));
     this.scene.fog.color.copy(this.fogColor);
-    this.baseFog = 0.0045 + s.fog * 0.02;
+    this.baseFog = 0.1 * Math.pow(f, 2.5);
     this.scene.fog.density = this.baseFog;
     this.scene.background = this.skyColor.clone();
 
