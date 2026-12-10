@@ -3,7 +3,7 @@ import { frameAt, SHOULDER } from './track.js';
 
 // Low, close chase angle: tilted forward so the view runs down the highway ahead of the courier.
 // Third-person defaults (metres and degrees). The in-game Camera panel overrides them (settings.cam).
-export const CAM_DEFAULTS = { dist: 24, pull: 0.256, height: 34, swing: 28, fov: 30, ahead: 4.5, right: 1.6 };
+export const CAM_DEFAULTS = { dist: 15.5, pull: 0.256, height: 26, swing: 39, fov: 49, ahead: 6.5, right: 1.6 };
 // Handlebar view framed like REF/FPV.png: the eye sits behind and above the bars, so both
 // gloved hands sit on the grips in the lower corners, the phone stands in the middle and the
 // road runs out to a horizon near the top. eye is in the bike's own space (+z forward).
