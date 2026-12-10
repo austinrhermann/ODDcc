@@ -1,0 +1,144 @@
+# ODDCC — notes for agents
+
+A browser motorcycle-courier racer: Three.js 0.187 + Vite 8, plain ES modules, no framework and no
+other runtime dependencies. You deliver a package down a procedurally generated, overgrown,
+abandoned freeway before the timer and before the 0-MEGA rival drone.
+
+- Live: https://oddcc.vercel.app (Vercel deploys `main` automatically on every push).
+- The owner plays it on a phone, so mobile performance and touch controls come first.
+
+## Ground rules
+
+- **REF/ is the art source of truth and stays out of git** (it's in .gitignore). It holds the
+  original Blender files, paintings and reference photos. Match it and don't invent art. When
+  something is built in code (wrecks, litter, weathering), it's painted after a REF image, and the
+  comment says which one.
+- **Keep on-screen text minimal.** Don't add pop-ups or toasts during a ride. The phone HUD is
+  mostly symbols and bars.
+- **Crashes only cost speed;** they never end a run. Falling through a hole respawns you behind it.
+  A run ends on a timeout, when a thief gets away with the package, or at the delivery.
+- **No test suite.** Check changes in the running game (see Debugging). Game-feel tuning such as
+  the rival's pace is checked with small Node sims that import the real code; see the rival note
+  below.
+- Commits go straight to `main`, then the deploy is checked:
+  1. Build locally and note the bundle name, `dist/assets/index-<hash>.js`.
+  2. Wait until `curl -s https://oddcc.vercel.app/` serves the same file.
+  3. Grep that live file for the new code.
+
+## Run
+
+```bash
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. `npm run build` puts the static site in `dist/`, with a relative base.
+
+URL parameters:
+- `?level=N` picks the route number.
+- `?seed=N` makes the route reproducible.
+- `?fpv` forces the handlebar view.
+
+## Code map (src/)
+
+| File | What it owns |
+|---|---|
+| `main.js` | Renderer, screen flow, the frame loop, the settings and camera panels, shader warm-up, and the `window.oddcc` debug handle |
+| `track.js` | `generateLevel(level, seed)` builds the route `L`; `frameAt(L, s)` gives the road's position, heading and width at distance `s` |
+| `world.js` | Streams the route in 80 m chunks: deck, barriers, holes, tunnels, pillars, twin decks, crossings, city, water, vegetation, wrecks and set pieces |
+| `player.js` | The bike: speed, boost tank, lean, wheelies, jumps and falls, crashes, headlight, skids and exhaust |
+| `drones.js` | The rival (`paceRival`, `steerRival`), package thieves, bombers, and the puff, flash and debris effects |
+| `camera.js` | Chase view, the first-person tunnel view and the blends between them, the closing shot, shake |
+| `materials.js` | The toon shader (a port of the REF Blender "Illustration_Sunset" group), world-space moss and grime, the see-through cutout, glow sprites |
+| `lighting.js` | Presets from the REF paintings (dusk, sunset, overcast, night), fog, the shadow map that follows the player, saved settings |
+| `vehicles.js` | Abandoned wrecks built in code after REF/cars_Highway: extruded profiles, one painted atlas, overgrowth |
+| `litter.js` | Bones, trash and rubble heaps: one BatchedMesh, stacked up to 4 high, scatter when hit, never slow the bike |
+| `fires.js` | Burning wrecks (pixel flame sprites, light pool, halo) and the boost flame |
+| `hud.js` | The 0-MEGA phone, drawn on a canvas used both as the 2D HUD and on the 3D handlebar phone |
+| `input.js` | Keyboard, the floating thumb joystick and the boost button |
+| `assets.js` | Loads `public/assets` and toonifies the models |
+| `skids.js`, `rng.js` | Tyre marks; seeded RNG (`mulberry32`), so routes are reproducible |
+
+## Concepts that span files
+
+- **Track space.** Everything on the route lives at `s` (metres along the centreline) and `x`
+  (metres right of it). `L` is sampled every metre.
+  - Main fields: `hazards`, `gaps` (holes), `edges` (broken deck edges), `sections` (tunnels,
+    narrow chutes and ramps, typed by `SEC`), `parallels` (twin decks), `crossings`, `districts`,
+    `exitS` (the delivery point), `timeLimit`, `D.vmax`, `D.boostTop`.
+  - Hazards are `{type:'car'|'ramp', model:'car_sedan'|'car_suv'|'truck', s, x, hl, hw, rot, row?}`.
+    `model` is a size class; `pickVehicle` turns it into a wreck type.
+- **Chunks.** `World.update(s)` keeps chunks from s−70 to s+300 and builds at most one chunk or
+  crossing per frame, so streaming doesn't hitch. Chunk builds take about 2–12 ms.
+- **Materials.**
+  - Make lit materials with `toonMaterial(params, opts)`, or call `toonify(mat)` on an existing one.
+    Never use a raw Lambert or Standard material for anything in the world.
+  - `toonUniforms` hold global tints and effects, so lighting changes apply live without
+    recompiling shaders.
+  - Weathering (moss and drips) is on by default. It's off for foliage, water, the bike, drones and
+    litter.
+  - `enableCutout` makes a material see-through around the courier.
+  - Every toon material registers in `MATERIALS` so it can be compiled up front (see Performance).
+- **Rival pacing** lives in `drones.js` (`RIVAL_*` constants, `paceRival`).
+  - It's tuned with a scratch Node sim: extract `paceRival` plus the constants from the source and
+    run them against rider styles (never boosts, boosts every tank, crashes every N m, starts late).
+  - Current behaviour: a rider who never boosts loses by ~200 m, clean boosting wins, and a crash
+    every ~800 m makes it close.
+
+## Performance
+
+These are already in place; keep them working.
+
+- **Phones.** They render at 1.25× pixel ratio with a 1024 shadow map (`settings.hq` is off on
+  touch screens), so they're limited by triangles and draw calls more than by pixels.
+- **Vegetation.** It's instanced per chunk.
+  - Meshes that share a material are merged (`prepare` in world.js).
+  - Palms and moss trees swap to far versions beyond `LOD_NEAR` (70 m). `stripLod` cuts the cut-out
+    cards down to fewer segments; `clusterLod` coarsens the trunks. Both reuse the original
+    vertices.
+  - Ferns are hidden beyond 70 m. Far-version switching happens per chunk in `World.update`.
+- **Drones.** `slimDrone` merges the model's static parts per material (34 → 15 meshes) and swaps
+  an 18k-triangle rope coil for a small knot. Animated nodes (the props, `rail`, `rail002`,
+  `Ropeup`) and `drone_package` must stay separate objects.
+- **Shaders.**
+  - All shaders compile on the loading screen (`warmShaders` in main.js), so nothing compiles
+    mid-ride. A new material created after boot should go through `toonify` or be added to
+    `MATERIALS`.
+  - Shadows use `PCFShadowMap`. three r187 removed `PCFSoftShadowMap` and swaps it at the first
+    shadow render, which recompiles every shader.
+- **Typical cost.** Level 6, seed 1234, desktop at 2560×1440: ~310 draw calls, ~350k triangles
+  (shadow pass included), ~5 ms GPU. Litter is one draw call.
+- **Measuring.** Wrap `oddcc.lighting.renderer.render` with an `EXT_disjoint_timer_query_webgl2`
+  query for GPU time, and read `renderer.info.render` for calls and triangles. Use a fixed `?seed`
+  to compare before and after. The built-in browser pane caps at 30 fps, so look at GPU and CPU
+  milliseconds, not frame rate.
+
+## Debugging in the browser
+
+- `window.oddcc` gives `{ L, player, drones, world, scene, rig, settings, lighting, hud, toonUniforms }`.
+  The renderer is `oddcc.lighting.renderer`.
+- **Start a ride** by clicking the buttons labelled "accept route", then "ride".
+- **Teleport.** Set `oddcc.player.s` and `oddcc.player.x`; `player.invuln = 99` rides through
+  anything.
+- **Quiet the drones** with `oddcc.drones.nextSpawn = 999; oddcc.drones.randomThief = 999`.
+- **Change the light** with `oddcc.settings.preset = 'night'` (or `dusk`, `sunset`, `overcast`),
+  then `oddcc.lighting.apply(oddcc.settings)`.
+- **Free camera.** Replace `oddcc.rig.update` with a no-op, then place `oddcc.rig.cam` yourself.
+- Vite hot reload reloads the whole page, so re-run your console setup after each edit.
+
+## Assets
+
+- `public/assets` holds what the game loads (models, textures, screens), exported from REF.
+- `npm run assets` rebuilds them (`tools/build_assets.sh`). It needs:
+  - Blender, plus the local REF folder.
+  - The Desktop `050_highway_v2.blend` that `REF/050_anim.blend` links to.
+  - Plain `python3` with Pillow and numpy (not `python3 -I`).
+- `REF/Overpass_v04.c4d` can only be exported by hand from Cinema 4D.
+- The wrecked cars aren't exported; `vehicles.js` builds them.
+- REF has no audio, so the game is silent.
+
+## Style
+
+- Comments say why, in plain words, and name the REF source when there is one.
+- Tunable constants sit at the top of each file, with units.
+- Keep new code in the module that owns the thing; there are no new frameworks or build steps.

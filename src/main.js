@@ -1,15 +1,19 @@
+// Entry point: renderer and scene setup, the screen flow (loading > title > route intro > ride >
+// death/delivered), the per-frame loop and the settings/camera panels. Owns no game rules itself:
+// it steps Player, Drones and World, routes their events to the camera and HUD, and renders.
+// window.oddcc exposes the live objects for debugging from the console.
 import * as THREE from 'three';
 import { loadAssets, screenUrls } from './assets.js';
 import { Lighting, PRESETS, loadSettings, saveSettings } from './lighting.js';
-import { generateLevel, SEC, sectionAt, frameAt } from './track.js';
+import { generateLevel, SEC, frameAt } from './track.js';
 import { World } from './world.js';
 import { Player } from './player.js';
 import { Drones } from './drones.js';
-import { BoostFlame } from './fires.js';
+import { BoostFlame, Fires } from './fires.js';
 import { CameraRig, CAM_DEFAULTS } from './camera.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
-import { toonUniforms } from './materials.js';
+import { toonUniforms, MATERIALS } from './materials.js';
 
 const $ = (id) => document.getElementById(id);
 const SCREENS = ['loading', 'title', 'how', 'settings', 'camera', 'intro', 'pause', 'death', 'done'];
@@ -27,7 +31,9 @@ const canvas = $('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// PCF, not PCFSoft: three r187 dropped PCFSoft and swaps it out at the first shadow render, which
+// recompiles every shader (a ~1 s freeze at the start of a route) and keeps both sets of programs
+renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene();
 const lighting = new Lighting(scene, renderer);
 const rig = new CameraRig(innerWidth / innerHeight);
@@ -79,6 +85,7 @@ resize();
     }
   });
   lighting.apply(settings);
+  await warmShaders();
   buildSettingsUI();
   wireButtons();
   input.onPause = () => { if (state === 'play') pause(); else if (state === 'paused') resume(); };
@@ -122,6 +129,44 @@ function prepareLevel(n) {
     `Delivery window <b>${fmtTime(L.timeLimit)}</b>. A 0-MEGA drone is flying the same drop.`;
   show('intro');
   state = 'intro';
+}
+
+/**
+ * Compile every shader the game can need behind the loading screen, so nothing compiles mid-ride (a
+ * stutter, long on phones). Stand-ins for every material, as each kind of object that uses it: all
+ * game materials plain and instanced, whatever the scene holds hidden (boost flames, the phone),
+ * and the fire and smoke sprites; rendered once, casting shadows, for the shadow pass too.
+ */
+async function warmShaders() {
+  const g = new THREE.Group();
+  const geo = new THREE.BoxGeometry(0.01, 0.01, 0.01);
+  const seen = new Set();
+  const stand = (m, kind) => {
+    if (seen.has(m.uuid + kind)) return;
+    seen.add(m.uuid + kind);
+    g.add(kind === 'sprite' ? new THREE.Sprite(m) : kind === 'inst' ? new THREE.InstancedMesh(geo, m, 1)
+      : kind === 'points' ? new THREE.Points(geo, m) : new THREE.Mesh(geo, m));
+  };
+  for (const m of MATERIALS) {
+    if (m.isSpriteMaterial) stand(m, 'sprite');
+    else { stand(m, 'mesh'); stand(m, 'inst'); }
+  }
+  scene.traverse((o) => {
+    if (!o.material || o.isSkinnedMesh || o.isBatchedMesh) return;
+    const kind = o.isSprite ? 'sprite' : o.isInstancedMesh ? 'inst' : o.isPoints ? 'points' : o.isMesh ? 'mesh' : null;
+    if (kind) for (const m of [].concat(o.material)) stand(m, kind);
+  });
+  const fires = new Fires();
+  for (const m of [...fires.flames, ...fires.halos]) stand(m, 'sprite');
+  stand(fires.pool, 'mesh');
+  stand(new THREE.SpriteMaterial({ map: drones.tex.puff, transparent: true, depthWrite: false }), 'sprite');
+  g.traverse((o) => { o.frustumCulled = false; o.castShadow = o.receiveShadow = !o.isSprite; });
+  scene.add(g);
+  await renderer.compileAsync(scene, rig.cam);
+  renderer.render(scene, rig.cam);
+  scene.remove(g);
+  g.traverse((o) => o.isInstancedMesh && o.dispose());
+  geo.dispose();
 }
 
 function startRide() {

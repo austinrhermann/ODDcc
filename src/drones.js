@@ -1,8 +1,13 @@
+// The drones: the 0-MEGA rival racing the courier to the drop (paceRival / steerRival), package
+// thieves that swoop for the box and can be ridden down to snatch it back, bombers that tumble
+// into the road and explode, and the shared puff/flash/debris effects. All share the REF drone
+// model, slimmed for drawing many (slimDrone).
 import * as THREE from 'three';
 import { frameAt, SEC, sectionAt } from './track.js';
 import { mulberry32 } from './rng.js';
 import { toonMaterial, glowMaterial, glowSprite, glowTexture } from './materials.js';
 import { BoostFlame } from './fires.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const FPS = 24;
 const SCALE = 0.72;
@@ -93,11 +98,50 @@ function pixelTexture() {
 }
 
 /** 0-MEGA drones: the rival delivery drone, thieves and kamikaze crashers. */
+/**
+ * Lighten the REF drone, which is drawn many times over: the static parts under each node are merged
+ * per material (34 meshes down to 15), and the coil of rope on the claw, 18k triangles for a few
+ * pixels on screen, becomes a 480-triangle knot of the same size. Animated nodes (the props, the
+ * rails and the claw's Ropeup) and the package, which is shown and hidden, stay as they are.
+ */
+function slimDrone(src, animated) {
+  const rope = src.getObjectByName('rope');
+  if (rope && rope.isMesh) {
+    const box = (g) => { g.computeBoundingBox(); return g.boundingBox; };
+    const knot = new THREE.TorusKnotGeometry(1, 0.4, 48, 5);
+    const was = box(rope.geometry), now = box(knot);
+    const size = was.getSize(new THREE.Vector3()).divide(now.getSize(new THREE.Vector3()));
+    const c0 = now.getCenter(new THREE.Vector3()), c1 = was.getCenter(new THREE.Vector3());
+    rope.geometry = knot.translate(-c0.x, -c0.y, -c0.z).scale(size.x, size.y, size.z).translate(c1.x, c1.y, c1.z);
+  }
+  const parents = new Set();
+  src.traverse((o) => { if (o.isMesh) parents.add(o.parent); });
+  for (const p of parents) {
+    const byMat = new Map();
+    for (const o of p.children) {
+      if (!o.isMesh || o.children.length || animated.has(o.name) || o.name === 'drone_package' || Array.isArray(o.material)) continue;
+      (byMat.get(o.material) || byMat.set(o.material, []).get(o.material)).push(o);
+    }
+    for (const [mat, list] of byMat) {
+      if (list.length < 2) continue;
+      const geo = mergeGeometries(list.map((o) => { o.updateMatrix(); return o.geometry.clone().applyMatrix4(o.matrix); }), false);
+      if (!geo) continue;
+      const m = new THREE.Mesh(geo, mat);
+      m.name = `${p.name}_${mat.name}`;
+      m.castShadow = list[0].castShadow;
+      m.receiveShadow = list[0].receiveShadow;
+      for (const o of list) p.remove(o);
+      p.add(m);
+    }
+  }
+}
+
 export class Drones {
   constructor(scene, gltf) {
     this.scene = scene;
     this.src = gltf.scene;
     const clip = gltf.animations[0];
+    slimDrone(this.src, new Set(clip.tracks.map((t) => t.name.split('.')[0])));
     this.spinClip = new THREE.AnimationClip('spin', -1, clip.tracks.filter((t) => t.name.startsWith('prop_')));
     const claw = new THREE.AnimationClip('claw', -1, clip.tracks.filter((t) => /^(Ropeup|rail)/.test(t.name)));
     this.clawClip = THREE.AnimationUtils.subclip(claw, 'claw', 22, 45, FPS);

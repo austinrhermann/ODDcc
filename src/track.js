@@ -1,19 +1,22 @@
+// Route generation: a seeded freeway with turns, ramps, tunnels, narrow chutes, holes, broken
+// edges, wrecks, twin decks, crossings and districts, sampled every metre so anything can ask
+// frameAt(L, s) for the position, heading and width of the road at distance s.
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
 
 export const LANE_W = 3.6;
 export const SHOULDER = 0.7;
-export const DECK_Y = 0;
+const DECK_Y = 0;
 export const GROUND_Y = -14;
 // the off-ramp loop drops to this level, low enough to pass under the freeway it just left
-export const EXIT_Y = -8.5;
+const EXIT_Y = -8.5;
 const EXIT_LOOP = 120; // metres of the ~270° loop
 export const BARRIER_H = 0.95;
 
 export const SEC = { ROAD: 0, TUNNEL: 1, NARROW: 2, RAMP_UP: 3, RAMP_DOWN: 4 };
 export const WATER_Y = GROUND_Y + 1.4;
 
-export function difficulty(level) {
+function difficulty(level) {
   const k = level - 1;
   return {
     // routes are twice as long as they first were: twice the turns and twice the tunnels/chutes

@@ -1,3 +1,8 @@
+// Everything the route is made of, streamed in 80 m chunks around the courier (World.update builds
+// at most one piece per frame): the elevated deck with its barriers, broken edges and holes,
+// tunnels and narrow chutes, pillars, the twin decks and crossing highways, the city blocks beside
+// the freeway, flood water, vegetation (instanced, with lighter far versions), wrecks
+// (vehicles.js) and their fires (fires.js), plus the litter (litter.js) and set pieces.
 import * as THREE from 'three';
 import { frameAt, LANE_W, SHOULDER, BARRIER_H, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite } from './track.js';
 import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
@@ -5,6 +10,7 @@ import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
 import { Litter } from './litter.js';
 import { vehicleMesh, vehicleBatch, pickVehicle, overgrowth, vehicleGeometry } from './vehicles.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const CHUNK = 80;
 const ROW = 2;
@@ -16,6 +22,9 @@ const NARROW_H = 2.5;
 const WATER_W = 115; // flood water reaches this far either side of the route
 const MOSS_BANDS = 5; // strands in hanging_moss.png
 const PALM_H = 7.8; // REF palm height at scale 1
+// Vegetation further up the road than this swaps to its light far version (ferns go altogether).
+// The far versions hold up even at 20 m, and by 70 m the default haze has it half hidden.
+const LOD_NEAR = 70;
 
 // How heavily each district is dressed (chances per 4-6 m of road, per side).
 const DRESS = {
@@ -225,6 +234,16 @@ export class World {
     for (let k = first; k <= last; k++) {
       if (!this.chunks.has(k)) { this.chunks.set(k, this.buildChunk(k)); built = true; break; }
     }
+    // near vegetation at full detail, far vegetation light (or gone)
+    for (const c of this.chunks.values()) {
+      const near = c.s0 < s + LOD_NEAR && c.s1 > s - 80;
+      if (near === c.near) continue;
+      c.near = near;
+      for (const m of c.far) {
+        m.visible = near;
+        if (m.userData.lo) m.userData.lo.visible = !near;
+      }
+    }
     for (const c of L.crossings) {
       const live = c.keep ? c.s < s + 330 : c.s > s - 130 && c.s < s + 330;
       if (live && !this.crossObjs.has(c) && !built) { this.crossObjs.set(c, this.buildCrossing(c)); built = true; }
@@ -275,7 +294,9 @@ export class World {
     this.buildScenery(group, s0, s1, rng, foot);
     this.buildSetPieces(group, s0, s1);
     this.root.add(group);
-    return { group, s0, s1 };
+    const far = [];
+    group.traverse((o) => { if (o.userData.far) far.push(o); });
+    return { group, s0, s1, far, near: null };
   }
 
   // ---------------- road deck, barriers, fascia ----------------
@@ -910,11 +931,12 @@ export class World {
       if (!D.wet) grown.push(this.grownAt(v, new THREE.Vector3(p.x, y, p.z), yaw));
     }
 
-    const addInst = (src, mats) => { if (mats.length) group.add(instanceScene(src, mats)); };
-    addInst(A.palm, palms);
-    addInst(A.moss_tree, trees);
+    const addInst = (src, mats, o) => { if (mats.length) group.add(instanceScene(src, mats, o)); };
+    // palm fronds keep 3 of their 8 segments far off, the moss trees' bent strands go flat
+    addInst(A.palm, palms, { far: 'lod', segs: 3 });
+    addInst(A.moss_tree, trees, { far: 'lod', segs: 1 });
     const fernKeys = ['fern_1', 'fern_2', 'fern_1_002', 'fern_2_002'];
-    fernKeys.forEach((k, i) => { addInst(A[k], ferns[i]); addInst(A[k], deckFerns[i]); });
+    fernKeys.forEach((k, i) => addInst(A[k], [...ferns[i], ...deckFerns[i]], { far: 'hide' }));
     if (cars.length) group.add(vehicleBatch(cars));
     const og = overgrowth(grown, rng);
     if (og) group.add(og);
@@ -1052,21 +1074,149 @@ function bucketMesh(b, mat) {
   return m;
 }
 
-/** Turn every mesh in a glTF scene into an InstancedMesh placed at the given matrices. */
-export function instanceScene(src, matrices) {
-  const g = new THREE.Group();
+/**
+ * A glTF scene ready for instancing: node transforms baked in and meshes that share a material merged,
+ * so each material is one draw call. With `segs`, parts built from strips (moss strands, palm fronds)
+ * also get a far version with at most that many segments per strip.
+ */
+const PREPARED = new WeakMap();
+function prepare(src, segs = 0) {
+  const cache = PREPARED.get(src) || PREPARED.set(src, {}).get(src);
+  let parts = cache[segs];
+  if (parts) return parts;
   src.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(src.matrixWorld).invert();
+  const byMat = new Map();
+  parts = [];
   src.traverse((o) => {
     if (!o.isMesh) return;
-    const local = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
-    const im = new THREE.InstancedMesh(o.geometry, o.material, matrices.length);
-    const M = new THREE.Matrix4();
-    matrices.forEach((m, i) => im.setMatrixAt(i, M.multiplyMatrices(m, local)));
+    const geo = o.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
+    if (Array.isArray(o.material) || geo.groups.length) parts.push({ geo, mat: o.material });
+    else (byMat.get(o.material) || byMat.set(o.material, []).get(o.material)).push(geo);
+  });
+  for (const [mat, geos] of byMat) {
+    const merged = geos.length > 1 ? mergeGeometries(geos, false) : geos[0];
+    if (merged) parts.push({ geo: merged, mat });
+    else for (const geo of geos) parts.push({ geo, mat });
+  }
+  // far versions: cut-out cards (fronds, moss) lose segments, solid parts (trunks) are clustered
+  for (const part of parts) part.lo = !segs ? null : part.mat.alphaTest > 0 ? stripLod(part.geo, segs) : clusterLod(part.geo, 0.3);
+  cache[segs] = parts;
+  return parts;
+}
+
+/**
+ * The same mesh with every strip (a ribbon of quads, as moss strands and palm fronds are made) cut
+ * down to at most `segs` quads, sharing the original vertices. Pieces that aren't strips are kept.
+ * Returns null when that saves little.
+ */
+function stripLod(geo, segs) {
+  const I = geo.index && geo.index.array, uv = geo.attributes.uv;
+  if (!I || !uv) return null;
+  const n = geo.attributes.position.count;
+  const par = new Int32Array(n).map((_, i) => i);
+  const find = (x) => { while (par[x] !== x) x = par[x] = par[par[x]]; return x; };
+  for (let i = 0; i < I.length; i += 3) { const r = find(I[i]); par[find(I[i + 1])] = r; par[find(I[i + 2])] = r; }
+  const pieces = new Map();
+  for (let i = 0; i < I.length; i += 3) {
+    const r = find(I[i]);
+    let p = pieces.get(r);
+    if (!p) pieces.set(r, (p = { v: new Set(), t: [] }));
+    p.t.push(i);
+    p.v.add(I[i]).add(I[i + 1]).add(I[i + 2]);
+  }
+  // a strip's vertices pair up along one texture axis: two per column, one on each edge
+  const columns = (verts) => {
+    for (const a of [0, 1]) {
+      const vs = [...verts].sort((p, q) => uv.getComponent(p, a) - uv.getComponent(q, a));
+      if (vs.length < 6 || vs.length % 2) continue;
+      const cols = [];
+      let ok = true, within = 0, gap = Infinity;
+      for (let k = 0; k < vs.length; k += 2) {
+        within = Math.max(within, uv.getComponent(vs[k + 1], a) - uv.getComponent(vs[k], a));
+        if (k) gap = Math.min(gap, uv.getComponent(vs[k], a) - uv.getComponent(vs[k - 1], a));
+        const [p, q] = [vs[k], vs[k + 1]].sort((x, y) => uv.getComponent(x, 1 - a) - uv.getComponent(y, 1 - a));
+        if (uv.getComponent(q, 1 - a) - uv.getComponent(p, 1 - a) < 1e-4) ok = false;
+        cols.push([p, q]);
+      }
+      if (ok && within < gap * 0.3) return cols;
+    }
+    return null;
+  };
+  const out = [];
+  for (const p of pieces.values()) {
+    const cols = columns(p.v);
+    if (!cols || p.t.length !== 2 * (cols.length - 1) || cols.length - 1 <= segs) {
+      for (const i of p.t) out.push(I[i], I[i + 1], I[i + 2]);
+      continue;
+    }
+    const last = cols.length - 1;
+    for (let k = 0; k < segs; k++) {
+      const [a0, b0] = cols[Math.round((k * last) / segs)], [a1, b1] = cols[Math.round(((k + 1) * last) / segs)];
+      out.push(a0, b0, a1, b0, b1, a1);
+    }
+  }
+  if (out.length > I.length * 0.85) return null;
+  const lo = new THREE.BufferGeometry();
+  for (const k in geo.attributes) lo.setAttribute(k, geo.attributes[k]);
+  lo.setIndex(out);
+  return lo;
+}
+
+/**
+ * A coarse copy of a solid mesh for the distance: vertices snapped together within `cell` metres
+ * (each cluster keeps its first vertex), and the triangles that collapse dropped. Shares the
+ * original vertices. Returns null when that saves little.
+ */
+function clusterLod(geo, cell) {
+  const pos = geo.attributes.position, n = pos.count;
+  const I = geo.index ? geo.index.array : Array.from({ length: n }, (_, i) => i);
+  const rep = new Int32Array(n), cells = new Map();
+  for (let i = 0; i < n; i++) {
+    const k = `${Math.round(pos.getX(i) / cell)},${Math.round(pos.getY(i) / cell)},${Math.round(pos.getZ(i) / cell)}`;
+    if (!cells.has(k)) cells.set(k, i);
+    rep[i] = cells.get(k);
+  }
+  const out = [], seen = new Set();
+  for (let i = 0; i < I.length; i += 3) {
+    const a = rep[I[i]], b = rep[I[i + 1]], c = rep[I[i + 2]];
+    if (a === b || b === c || a === c) continue;
+    const key = [a, b, c].sort((x, y) => x - y).join();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(a, b, c);
+  }
+  if (out.length > I.length * 0.6) return null;
+  const lo = new THREE.BufferGeometry();
+  for (const k in geo.attributes) lo.setAttribute(k, geo.attributes[k]);
+  lo.setIndex(out);
+  return lo;
+}
+
+/**
+ * Turn a glTF scene into InstancedMeshes placed at the given matrices. `far`: 'lod' gives each part
+ * with a far version a twin that shares its instances (mesh.userData.lo), 'hide' marks the parts to
+ * drop in the distance; World.update switches them.
+ */
+function instanceScene(src, matrices, { far = null, segs = 2 } = {}) {
+  const g = new THREE.Group();
+  for (const { geo, mat, lo } of prepare(src, far === 'lod' ? segs : 0)) {
+    const im = new THREE.InstancedMesh(geo, mat, matrices.length);
+    matrices.forEach((m, i) => im.setMatrixAt(i, m));
     im.castShadow = true;
     im.receiveShadow = true;
     im.computeBoundingSphere();
     g.add(im);
-  });
+    if (far === 'hide') im.userData.far = 'hide';
+    if (far === 'lod' && lo) {
+      const lm = new THREE.InstancedMesh(lo, mat, matrices.length);
+      lm.instanceMatrix = im.instanceMatrix;
+      lm.castShadow = lm.receiveShadow = true;
+      lm.computeBoundingSphere();
+      im.userData.far = 'lod';
+      im.userData.lo = lm;
+      g.add(lm);
+    }
+  }
   return g;
 }

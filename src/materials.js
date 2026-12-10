@@ -248,9 +248,13 @@ const ROAD_MAP = /* glsl */ `
   #endif
 `;
 
+/** Every material made for the game's lifetime (toon and glow), for warming shaders up (main.js). */
+export const MATERIALS = new Set();
+
 export function toonify(mat, { road = false, foliage = false, water = false, weather = true } = {}) {
   if (mat.userData.toon) return mat;
   mat.userData.toon = true;
+  MATERIALS.add(mat);
   const wx = weather && !foliage && !water && (mat.isMeshLambertMaterial || mat.isMeshStandardMaterial || mat.isMeshPhongMaterial);
   const prev = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
@@ -371,7 +375,9 @@ export function glowTexture() {
 
 /** Additive glow that faces the camera and shows through fog, like a lamp in haze. */
 export function glowMaterial(color, opacity = 1) {
-  return new THREE.SpriteMaterial({ map: glowTexture(), color, opacity, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false });
+  const m = new THREE.SpriteMaterial({ map: glowTexture(), color, opacity, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false });
+  if (!glowMaterial.warm) MATERIALS.add((glowMaterial.warm = m)); // one stands in for them all
+  return m;
 }
 export function glowSprite(material, size) {
   const s = new THREE.Sprite(material);

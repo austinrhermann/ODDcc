@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { toonify } from './materials.js';
 import { mulberry32 } from './rng.js';
-import { bristles, blob, shape, dry, streaks, hash, jitter } from './litter.js';
+import { bristles, blob, shape, dry, streaks, jitter } from './litter.js';
 
 // The abandoned traffic, after the cars in REF cars_Highway: 80s saloons, an estate, a hatchback,
 // muscle coupes, a camper van, a compact pickup, a flatbed, a rollback and a cab-over box truck.
@@ -14,7 +14,7 @@ import { bristles, blob, shape, dry, streaks, hash, jitter } from './litter.js';
 const COLS = 8, ROWS = 5, CELL = 128;
 
 // abandoned paint, a little faded: from the REF photos
-export const PAINTS = {
+const PAINTS = {
   silver: '#9a9c98', grey: '#5f6163', black: '#2b2b2c', white: '#d4cfc2', cream: '#c9bb96', beige: '#ad9873',
   lightblue: '#8ea2ae', blue: '#33507a', red: '#a63b2d', maroon: '#6a2c27', orange: '#b45a2b', sage: '#878b70', teal: '#3d7d79',
 };
@@ -271,7 +271,6 @@ const TYPES = {
     cabin: [[2.02, 1.7], [2.02, 2.72], [3.6, 2.74], [3.7, 1.7]], cabW: 2.3, lamp: 1.0, box: true,
   },
 };
-export const VEHICLE_TYPES = Object.keys(TYPES);
 
 const cache = new Map();
 /** One vehicle as a single faceted geometry with atlas UVs, cached per type and paint. */
@@ -337,7 +336,7 @@ export function vehicleGeometry(type, paint) {
 }
 
 let mat = null;
-export function vehicleMaterial() {
+function vehicleMaterial() {
   if (mat) return mat;
   mat = toonify(new THREE.MeshLambertMaterial({ map: atlasTexture(), alphaTest: 0.5, side: THREE.DoubleSide }));
   return mat;

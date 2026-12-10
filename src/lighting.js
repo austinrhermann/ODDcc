@@ -1,3 +1,5 @@
+// Sun, sky light and fog from the REF paintings' presets (dusk, sunset, overcast, night), the
+// shadow map that follows the courier, tunnel darkening, and the saved settings.
 import * as THREE from 'three';
 import { toonUniforms } from './materials.js';
 

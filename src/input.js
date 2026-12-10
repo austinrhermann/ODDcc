@@ -1,4 +1,4 @@
-/** Keyboard + one floating thumb joystick. Exposes { steer: -1..1, gas, brake }. */
+/** Keyboard + one floating thumb joystick and a boost button. Exposes { steer: -1..1, gas, brake, boost }. */
 const DEAD = 0.14; // stick dead zone, as a fraction of its radius
 const GAS_Y = -0.3; // push up past this for gas
 const BRAKE_Y = 0.35; // pull down past this to brake

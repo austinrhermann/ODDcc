@@ -132,7 +132,6 @@ if os.path.exists(ui_path):
     ui = Image.open(ui_path).convert("RGB")
     save_png(black_to_alpha(ui.crop((300, 1650, 800, 1790))), "ui_logo.png")
     save_png(black_to_alpha(ui.crop((470, 70, 660, 290))), "ui_arrow.png")
-    save_png(ui.resize((540, 960), Image.LANCZOS), "ui_phone.png")
 
 # --- Screens ---
 def screen(name, out, w=1920, q=82):
@@ -144,7 +143,6 @@ def screen(name, out, w=1920, q=82):
 
 screen("loadingscreen.png", "loading.jpg")
 screen("deathscreen.png", "death.jpg")
-screen("crasehd drone.png", "drone_crash.jpg")
 screen("highway_ref.jpg", "highway.jpg")
 screen("FinalGameLook.png", "title.jpg", w=2880)
 screen("2Dbackground.png", "backdrop.jpg", w=1600)

@@ -1,5 +1,8 @@
+// The courier's bike: speed, boost tank, steering and lean, wheelies, jumps and falls through holes,
+// crashes (they cost speed, never end the run), skid marks, the headlight (a spot light plus a
+// painted pool on the road) and exhaust. Moves along the route in track space (s along, x across).
 import * as THREE from 'three';
-import { frameAt, LANE_W, SHOULDER, SEC, GROUND_Y, gapSpan, edgeBite } from './track.js';
+import { frameAt, SHOULDER, GROUND_Y, gapSpan, edgeBite } from './track.js';
 import { toonMaterial, glowMaterial, glowSprite, beamTexture } from './materials.js';
 import { Skids } from './skids.js';
 import { LITTER_LAYER } from './litter.js';

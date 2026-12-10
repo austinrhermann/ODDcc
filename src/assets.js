@@ -1,8 +1,9 @@
+// Loads the exported REF models and textures from public/assets (see tools/) and toonifies them.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { toonifyScene } from './materials.js';
 
-export const BASE = import.meta.env.BASE_URL;
+const BASE = import.meta.env.BASE_URL;
 const A = (p) => `${BASE}assets/${p}`;
 
 const MODELS = [

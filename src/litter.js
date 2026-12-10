@@ -313,7 +313,7 @@ function cellRect(name) {
 }
 
 /** Deterministic -0.5..0.5 from a position, so vertices that share a corner move together (no cracks). */
-export function hash(x, y, z, k) {
+function hash(x, y, z, k) {
   let h = (Math.round(x * 997) * 73856093) ^ (Math.round(y * 997) * 19349663) ^ (Math.round(z * 997) * 83492791) ^ Math.imul(k, 2654435761);
   h = Math.imul(h ^ (h >>> 13), 0x5bd1e995);
   h ^= h >>> 15;

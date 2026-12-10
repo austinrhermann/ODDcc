@@ -1,7 +1,6 @@
 """Export static props from the REF .blend files.
 
 Usage (the .blend decides which props are exported):
-  blender -b REF/base_car.blend     --python tools/blender/export_props.py
   blender -b REF/050_anim.blend     --python tools/blender/export_props.py
   blender -b REF/PlantLibrary.blend --python tools/blender/export_props.py
 """
@@ -46,22 +45,9 @@ def export_group(name, names, target_len=None, keep_hidden=False, clear_rot=Fals
     export_glb(name, objs + [root])
 
 
-if src == "base_car.blend":
-    # Land Cruiser: source is ~11.7 units long; scale to a real ~4.7 m SUV.
-    export_group("car_suv", ["Accessories", "Main Body", "undercarraige", "Wheels", "Windows"], target_len=4.7)
-
-elif src == "050_anim.blend":
-    # Abandoned sedan (all Cars-collection boxes share one design)
-    export_group("car_sedan", ["Cube"], target_len=4.5, clear_rot=True)
-    # Broken-down truck with tarp
-    export_group("truck", ["Truck", "Undercarraige", "Wheel", "Gas", "Truck Tarp", "Cube.004", "Antenna",
-                           "BezierCurve", "Cylinder", "Front", "Cube.005"], target_len=7.5)
-    # City block backdrop (buildings, windows/water tower/signs, ground) without its highway
-    export_group("city_block", ["Buildings", "Windows, Water Tower, Signs", "Ground"])
+if src == "050_anim.blend":
     # The REF interchange highway (loop ramp), used as the off-ramp set piece
     export_group("interchange", ["Highway"])
-    # Rooftop silhouette plate
-    export_group("foreground_plate", ["foreground_plate"])
 
 elif src == "PlantLibrary.blend":
     export_group("palm", ["Sad Palm"])
@@ -69,6 +55,4 @@ elif src == "PlantLibrary.blend":
     for n in ["Fern_1", "Fern_2", "Fern_1.002", "Fern_2.002"]:
         export_group("fern_" + n.replace(".", "_").lower().replace("fern_", ""), [n])
 
-elif src == "010_anim.blend":
-    # Placeholder ramp/obstacle blocks the animator used for jumps
-    export_group("ramps", ["temp cars"])
+# The wrecked cars are built in code (src/vehicles.js) from the REF/cars_Highway drawings.

@@ -1,3 +1,5 @@
+// The camera rig: a low chase view tilted down the road, a first-person handlebar view inside
+// tunnels (blended in and out), the closing shot over the off-ramp, and screen shake.
 import * as THREE from 'three';
 import { frameAt, SHOULDER } from './track.js';
 
