@@ -309,10 +309,10 @@ export function generateLevel(level, seed) {
   // and back. Each finds its way back to the route one of three ways: it merges in, it ends in a
   // broken edge you drop off, or a collapsed building blocks it and its rubble throws you back. ----
   const parallels = [];
-  const wantAlts = Math.min(2 + level, 7);
+  const wantAlts = Math.min(5 + level * 2, 16);
   const cands = [];
   for (const t of turns) cands.push({ turn: t, w: rng() });
-  for (let i = 0; i < 80; i++) cands.push({ kick: Math.round(rng.range(300, rampDownS - 400)), w: rng() * 1.3 });
+  for (let i = 0; i < 160; i++) cands.push({ kick: Math.round(rng.range(300, rampDownS - 400)), w: rng() * 1.3 });
   cands.sort((a, b) => a.w - b.w);
   for (const c of cands) {
     if (parallels.length >= wantAlts) break;
@@ -332,33 +332,34 @@ export function generateLevel(level, seed) {
     if (s0 < 260 || s1 - kick < exitLen + 55) continue;
     if (!stableLanes(kick) || !stableLanes(kick + 25)) continue;
     if (sections.some((sc) => sc.s1 > s0 - 40 && sc.s0 < s1 + 40)) continue;
-    if (parallels.some((q) => s1 > q.s0 - 30 && s0 < q.s1 + 30)) continue;
+    // one deck per side at a time; the other side may have its own
+    if (parallels.some((q) => q.side === side && s1 > q.s0 - 30 && s0 < q.s1 + 30)) continue;
     // crossings may pass over or under a side deck at a modest height, never where it swings down
     // to the ground or where a building has fallen across it
     if (crossings.some((c) => (c.s > s0 - 25 && c.s < s0 + ALT_PEEL + 20) || (c.s > s1 - 40 && c.s < s1 + 30))) continue;
     if (crossings.some((c) => c.s > s0 && c.s < s1)) dy = Math.sign(dy) * Math.min(Math.abs(dy), 4.2);
     const par = { s0, s1, side, dy, gap: rng.range(2.5, 5), lanes: 2, peel: ALT_PEEL, merge: exitLen, exit, alt: true, kick, seed: rng.int(1, 1e9) };
-    // sometimes it bends away from the route and back again before the way home
+    // it may bend away from the route and back (swing), but only a little: the low side stays open
+    // all along, and an edge that close is what you drop off
     const swA = kick + 40, swB = s1 - exitLen - 10;
-    if (swB - swA > 90 && rng.chance(t ? 0.25 : 0.6)) Object.assign(par, { swing: rng.range(8, 22), swA, swB });
+    if (swB - swA > 90 && rng.chance(0.3)) Object.assign(par, { swing: rng.range(1.2, 2.4), swA, swB });
     parallels.push(par);
   }
 
   // ---- 7) twin decks: a second freeway running beside the route at another height, its ends
   // peeling away as ramps (REF 050_anim.blend interchange) ----
   for (const d of districts) {
-    if (!rng.chance({ stack: 0.95, canyon: 0.75, flooded: 0.6, jungle: 0.45 }[d.kind])) continue;
-    for (let tries = 0; tries < 12; tries++) {
+    for (let k = 0, want = rng.int(2, 3); k < want; k++) for (let tries = 0; tries < 16; tries++) {
       const len = Math.round(rng.range(220, 340));
       const p0 = Math.round(rng.range(d.s0 - 60, d.s1 - 100));
       const p1 = Math.min(p0 + len, rampDownS - 190); // clear of the freeway that runs on past the exit
       if (p0 < 220 || p1 - p0 < 200) continue;
       if (sections.some((sc) => p1 > sc.s0 - 40 && p0 < sc.s1 + 40)) continue;
-      if (parallels.some((q) => p1 > q.s0 - 30 && p0 < q.s1 + 30)) continue;
+      const side = rng.chance(0.72) ? 1 : -1;
+      if (parallels.some((q) => q.side === side && p1 > q.s0 - 30 && p0 < q.s1 + 30)) continue;
       // the peeling ramp ends must not run into a crossing deck
       if (crossings.some((c) => (c.s > p0 - 20 && c.s < p0 + 80) || (c.s > p1 - 80 && c.s < p1 + 20))) continue;
       // on the right it can ride higher or lower; on the camera side only lower, so it never hides the road
-      const side = rng.chance(0.72) ? 1 : -1;
       const dy = side > 0 ? rng.pick([-4, -3, 3.5, 4]) : rng.range(-4.8, -4);
       // rideable like the side decks: it swings in from the ground and finds its way back to the route
       const exit = rng.weighted({ merge: 4, drop: dy > 0 ? 4 : 0, block: 3 });
@@ -380,12 +381,22 @@ export function generateLevel(level, seed) {
     // Down is open the whole way: the barrier on the low side has fallen away along the full run
     // beside the deck (split where it swings away), so you can drop off whenever you like
     const gapEnd = s1 - par.merge * (par.exit === 'merge' ? 0.55 : 0.6);
-    const spans = par.swing ? [[start, par.swA - 15], [par.swB + 15, gapEnd]] : [[start, gapEnd]];
-    for (const [a, b] of spans) if (b - a > 20) links.push({ s: Math.round(a), len: Math.round(b - a), dir: high ? 'off' : 'on', kind: 'gap' });
+    // (closed only where it has swung more than a few metres away)
+    const close = (s) => !par.swing || par.swing * Math.sin(Math.PI * Math.min(1, Math.max(0, (s - par.swA) / (par.swB - par.swA)))) ** 2 < 2.5;
+    let from = null;
+    for (let s = start; s <= gapEnd; s += 2) {
+      const ok = close(s) && s < gapEnd;
+      if (ok && from === null) from = s;
+      if (!ok && from !== null) {
+        if (s - from > 20) links.push({ s: Math.round(from), len: Math.round(s - from), dir: high ? 'off' : 'on', kind: 'gap' });
+        from = null;
+      }
+    }
+    if (from !== null && gapEnd - from > 20) links.push({ s: Math.round(from), len: Math.round(gapEnd - from), dir: high ? 'off' : 'on', kind: 'gap' });
     // up takes a ramp, every 40-65 m along the run
     const end = s1 - par.merge - 8;
     for (let s = high ? start : start + rng.range(30, 50); s < end; s += rng.range(38, 65)) {
-      if (par.swing && s > par.swA - 15 && s < par.swB + 15) continue; // only where it runs close alongside
+      if (!close(s) || !close(s + 40)) continue; // only where it runs close alongside
       links.push({ s: Math.round(s), len: 0, dir: high ? 'on' : 'off', kind: 'ramp' });
     }
     const clearHz = (test) => { for (let i = hazards.length - 1; i >= 0; i--) if (!hazards[i].alt && test(hazards[i])) hazards.splice(i, 1); };

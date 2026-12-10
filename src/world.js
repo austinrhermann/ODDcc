@@ -782,6 +782,15 @@ export class World {
     return g;
   }
 
+  /** Has the route's barrier on this side fallen away at s, beside a lower side deck? */
+  openEdge(s, side) {
+    for (const p of this.L.parallels) {
+      if (p.side !== side || s < p.s0 || s > p.s1) continue;
+      for (const l of p.links || []) if (l.dir === 'on' && l.kind === 'gap' && s >= l.s && s <= l.s + l.len) return true;
+    }
+    return false;
+  }
+
   /** Is a footprint of radius r at (x, z) clear of the route deck, the twin decks and every crossing deck nearby? */
   /** True if the off-ramp's lower run passes under (x, z), well below height y. */
   overExitTail(x, z, y) {
@@ -1043,7 +1052,8 @@ export class World {
           const p = F.pos.clone().addScaledVector(F.right, side * (F.half + SHOULDER * 0.4 + rng.range(-0.2, 0.15)));
           deckFerns[rng.int(0, 3)].push(M(p.x, F.pos.y, p.z, rng.range(0, 6.28), rng.range(0.9, 1.7)));
         }
-        if (elevated && rng.chance(dr.moss)) moss[rng.int(0, MOSS_BANDS - 1)].push(this.mossMatrix(F.pos, F.right, side, F.half, this.barrierHeight(s), rng));
+        // (hanging off the barrier: none where it has fallen away beside a lower side deck)
+        if (elevated && rng.chance(dr.moss) && !this.openEdge(s, side)) moss[rng.int(0, MOSS_BANDS - 1)].push(this.mossMatrix(F.pos, F.right, side, F.half, this.barrierHeight(s), rng));
       }
     }
 

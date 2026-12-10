@@ -18,6 +18,7 @@ const LITTER_HEAP = 520;
 const LITTER_BONES = 45;
 const LITTER_TRASH = 32;
 const LITTER_RUBBLE = 55;
+const LITTER_DENSITY = 0.8; // scales how many heaps of every kind there are
 const MAX_PIECES = 12000; // instances the one BatchedMesh holds
 // Only pieces this close are drawn (m ahead of and behind the bike): past that they're specks in
 // the haze, and on a phone every triangle counts (each piece draws in the sun and headlight shadows too)
@@ -745,7 +746,7 @@ export class Litter {
       }
     };
     // a big heap of the dead and one of trash every LITTER_HEAP metres or so
-    const N = Math.max(5, Math.round((S1 - S0) / LITTER_HEAP)), span = (S1 - S0) / N;
+    const N = Math.max(4, Math.round(((S1 - S0) / LITTER_HEAP) * LITTER_DENSITY)), span = (S1 - S0) / N;
     for (let i = 0; i < N; i++) {
       // the dead
       const b = find(S0 + span * (i + 0.1), S0 + span * (i + 0.5), 4);
@@ -766,7 +767,7 @@ export class Litter {
       }
     }
     // and small bundles all along the route between them
-    const per = (m) => Math.round(((S1 - S0) / m) * rand(0.85, 1.15));
+    const per = (m) => Math.round(((S1 - S0) / m) * LITTER_DENSITY * rand(0.85, 1.15));
     for (let i = per(LITTER_BONES); i > 0; i--) {
       const p = find(S0, S1, 1.6);
       if (!p) continue;
