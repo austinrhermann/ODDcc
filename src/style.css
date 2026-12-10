@@ -1,0 +1,119 @@
+:root {
+  --ink: #1b1a17;
+  --cream: #e6dcc4;
+  --paper: #d8ccb2;
+  --olive: #6f6b2a;
+  --acid: #c9d43a;
+  --ui-blue: #1a5fd0;
+  --rust: #8a4a2c;
+  --muted: #8d877a;
+  font-family: "Avenir Next Condensed", "Futura", "Trebuchet MS", "Segoe UI", sans-serif;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); color: var(--cream); touch-action: none; user-select: none; -webkit-user-select: none; }
+#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+/* painterly paper grain + vignette over the 3D view */
+#grain {
+  position: fixed; inset: 0; pointer-events: none; z-index: 2; mix-blend-mode: multiply; opacity: .55;
+  background:
+    radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(20,16,10,.55) 100%),
+    var(--grain, none);
+  background-size: cover, 256px 256px;
+}
+#speedlines { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; opacity: 0; transition: opacity .4s; }
+
+.hidden { display: none !important; }
+
+/* ---------- HUD ---------- */
+#hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+#phone-wrap {
+  position: absolute; right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top));
+  width: 150px; padding: 7px; border-radius: 14px; background: #121316; box-shadow: 0 6px 24px rgba(0,0,0,.45), inset 0 0 0 2px #2a2c31;
+  transform: rotate(2deg); transition: opacity .5s, transform .5s;
+}
+#phone-wrap.fpv { opacity: 0; transform: translateY(-20px) rotate(2deg); }
+#phone { width: 100%; display: block; border-radius: 8px; image-rendering: auto; }
+#toast {
+  position: absolute; left: 50%; top: 18%; transform: translateX(-50%);
+  font-size: clamp(18px, 4vw, 34px); letter-spacing: .12em; text-transform: uppercase; font-weight: 700;
+  color: var(--acid); text-shadow: 0 2px 0 #000, 0 0 18px rgba(0,0,0,.7); text-align: center; white-space: nowrap;
+  opacity: 0; transition: opacity .25s;
+}
+#toast.show { opacity: 1; }
+#toast.warn { color: #ff6a4a; }
+#pause-btn {
+  pointer-events: auto; position: absolute; left: max(14px, env(safe-area-inset-left)); top: max(14px, env(safe-area-inset-top));
+  width: 42px; height: 42px; border-radius: 50%; border: 2px solid rgba(230,220,196,.5); background: rgba(20,18,15,.55); color: var(--cream);
+  font-weight: 800; font-size: 14px; letter-spacing: 1px;
+}
+
+/* ---------- touch controls ---------- */
+#touch { position: fixed; inset: auto 0 0 0; height: 40%; z-index: 6; pointer-events: none; display: flex; justify-content: space-between; align-items: flex-end;
+  padding: 0 max(14px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+#touch .pad { display: flex; gap: 14px; pointer-events: auto; }
+#touch button {
+  width: 78px; height: 78px; border-radius: 50%; border: 2px solid rgba(230,220,196,.55); background: rgba(20,18,15,.45);
+  color: var(--cream); font-size: 24px; font-weight: 800; letter-spacing: .06em; touch-action: none;
+}
+#touch button.gas { width: 92px; height: 92px; background: rgba(201,212,58,.35); border-color: var(--acid); font-size: 15px; }
+#touch button.brake { font-size: 13px; align-self: flex-end; }
+#touch button.on { background: rgba(230,220,196,.45); transform: scale(.95); }
+#touch button.gas.on { background: rgba(201,212,58,.7); }
+
+/* ---------- screens ---------- */
+.screen { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background-size: cover; background-position: center; }
+.bg-loading { background-image: linear-gradient(rgba(10,14,20,.35), rgba(10,14,20,.75)), var(--img-loading); }
+.bg-title { background-color: #2a2418; background-image: linear-gradient(180deg, rgba(27,26,23,.1) 0%, rgba(27,26,23,.15) 55%, rgba(27,26,23,.92) 100%), var(--img-title);
+  background-size: cover, auto 100%; background-position: center, 0 50%; animation: pan 60s linear infinite alternate; }
+@keyframes pan { to { background-position: center, 100% 50%; } }
+.bg-highway { background-image: linear-gradient(rgba(20,18,14,.25), rgba(20,18,14,.6)), var(--img-highway); }
+.bg-death { background-color: #000; background-image: var(--img-death); }
+.bg-dim { background: rgba(14,13,11,.82); backdrop-filter: blur(3px); }
+
+.center { text-align: center; width: min(520px, 86vw); }
+.logo { font-size: clamp(48px, 12vw, 120px); letter-spacing: .18em; margin: 0 0 18px; color: var(--cream); font-weight: 900; text-shadow: 0 4px 0 rgba(0,0,0,.4); }
+.logo.big { font-size: clamp(64px, 16vw, 168px); margin-bottom: 8px; }
+.bar { height: 6px; background: rgba(230,220,196,.2); border-radius: 3px; overflow: hidden; }
+#load-fill { height: 100%; width: 0; background: var(--acid); transition: width .2s; }
+#load-text { color: var(--paper); letter-spacing: .1em; font-size: 14px; text-transform: uppercase; }
+
+.title-wrap { position: absolute; left: 0; right: 0; bottom: 6vh; text-align: center; padding: 0 20px; }
+.tag { font-size: clamp(15px, 2.2vw, 20px); color: var(--paper); margin: 0 0 22px; line-height: 1.45; }
+.menu { display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.small { font-size: 13px; letter-spacing: .16em; text-transform: uppercase; color: var(--paper); opacity: .85; }
+
+button { font: inherit; cursor: pointer; }
+.menu button, .panel button, .card button {
+  min-width: 240px; padding: 13px 22px; border-radius: 4px; border: 2px solid rgba(230,220,196,.6); background: rgba(20,18,15,.6);
+  color: var(--cream); font-size: 17px; letter-spacing: .14em; text-transform: uppercase; font-weight: 700;
+}
+button.primary { background: var(--acid); color: var(--ink); border-color: var(--acid); }
+button:hover { filter: brightness(1.1); }
+
+.panel, .card { width: min(560px, 92vw); max-height: 88vh; overflow: auto; padding: 26px 28px; background: rgba(24,22,18,.92); border-left: 6px solid var(--acid); }
+.panel.narrow { width: min(360px, 92vw); display: flex; flex-direction: column; gap: 10px; }
+.card { background: rgba(230,220,196,.94); color: var(--ink); border-left-color: var(--olive); }
+.card.dark { background: rgba(10,10,10,.8); color: var(--cream); border-left-color: var(--acid); }
+.card h2, .panel h2 { margin: 4px 0 12px; font-size: 30px; letter-spacing: .08em; text-transform: uppercase; }
+.card p { line-height: 1.5; }
+.card button { margin-top: 10px; margin-right: 8px; }
+.card .small { color: inherit; }
+.panel ul { padding-left: 18px; line-height: 1.5; color: var(--paper); }
+.panel label { display: block; margin: 12px 0; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: var(--paper); }
+.panel label span { float: right; color: var(--acid); }
+.panel label.row { display: flex; align-items: center; gap: 10px; }
+.panel input[type=range] { width: 100%; accent-color: var(--acid); margin-top: 6px; }
+.panel .back { margin-top: 14px; }
+.presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+.presets button { min-width: 0; padding: 8px 12px; font-size: 13px; }
+.presets button.on { background: var(--acid); color: var(--ink); }
+#done-stats { display: grid; grid-template-columns: 1fr auto; gap: 6px 18px; margin: 10px 0 8px; font-size: 17px; }
+#done-stats .total { font-weight: 800; border-top: 2px solid var(--ink); padding-top: 6px; }
+
+@media (max-width: 640px) {
+  #phone-wrap { width: 108px; padding: 5px; }
+  #touch button { width: 70px; height: 70px; }
+  #touch button.gas { width: 84px; height: 84px; }
+}

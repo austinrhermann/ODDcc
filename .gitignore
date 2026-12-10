@@ -1,0 +1,7 @@
+# Source art stays local
+REF/
+node_modules/
+dist/
+.DS_Store
+*.blend1
+tools/cache/

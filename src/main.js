@@ -1,0 +1,305 @@
+import * as THREE from 'three';
+import { loadAssets, screenUrls } from './assets.js';
+import { Lighting, PRESETS, loadSettings, saveSettings } from './lighting.js';
+import { generateLevel, SEC, sectionAt } from './track.js';
+import { World } from './world.js';
+import { Player } from './player.js';
+import { Drones } from './drones.js';
+import { CameraRig } from './camera.js';
+import { Hud } from './hud.js';
+import { Input } from './input.js';
+
+const $ = (id) => document.getElementById(id);
+const SCREENS = ['loading', 'title', 'how', 'settings', 'intro', 'pause', 'death', 'done'];
+function show(name) {
+  for (const s of SCREENS) $(`screen-${s}`).classList.toggle('hidden', s !== name);
+}
+
+screenUrls();
+makeGrain();
+
+const params = new URLSearchParams(location.search);
+const settings = loadSettings();
+const canvas = $('gl');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+const lighting = new Lighting(scene, renderer);
+const rig = new CameraRig(innerWidth / innerHeight);
+const input = new Input();
+
+const save = JSON.parse(localStorage.getItem('oddcc.save.v1') || '{"credits":0,"best":0}');
+const persist = () => localStorage.setItem('oddcc.save.v1', JSON.stringify(save));
+
+let assets, world, player, drones, hud;
+let state = 'loading';
+let L = null;
+let level = 1;
+let t = 0;
+let endTimer = 0;
+let pendingEnd = null;
+let fpvK = 0;
+
+function resize() {
+  const pr = settings.hq ? Math.min(devicePixelRatio, 2) : Math.min(devicePixelRatio, 1.25);
+  renderer.setPixelRatio(pr);
+  renderer.setSize(innerWidth, innerHeight, false);
+  rig.resize(innerWidth / innerHeight);
+}
+addEventListener('resize', resize);
+resize();
+
+// ---------------- boot ----------------
+(async function boot() {
+  show('loading');
+  assets = await loadAssets((p) => { $('load-fill').style.width = `${Math.round(p * 100)}%`; });
+  $('load-text').textContent = 'Route ready';
+  world = new World(scene, assets, settings);
+  player = new Player(scene, assets.gltf.courier_bike);
+  drones = new Drones(scene, assets.gltf.drone);
+  hud = new Hud(assets);
+  // the handlebar phone shows the live 0-MEGA HUD
+  player.model.traverse((o) => {
+    if (o.isMesh && [].concat(o.material).some((m) => m.name === 'UI')) {
+      o.material = new THREE.MeshBasicMaterial({ map: hud.texture, toneMapped: false, fog: false });
+    }
+  });
+  lighting.apply(settings);
+  buildSettingsUI();
+  wireButtons();
+  input.onPause = () => { if (state === 'play') pause(); else if (state === 'paused') resume(); };
+  updateBest();
+  if (params.has('level')) { level = Math.max(1, parseInt(params.get('level'), 10) || 1); }
+  show('title');
+  state = 'title';
+  requestAnimationFrame(loop);
+})();
+
+function updateBest() {
+  $('best').textContent = save.best ? `Best route ${save.best} · ${save.credits} credits banked` : '';
+}
+
+// ---------------- levels ----------------
+function prepareLevel(n) {
+  level = n;
+  const seed = params.has('seed') ? parseInt(params.get('seed'), 10) : (Math.random() * 2 ** 31) | 0;
+  L = generateLevel(level, seed);
+  world.setLevel(L);
+  player.setLevel(L);
+  drones.setLevel(L, seed);
+  t = 0;
+  endTimer = 0;
+  pendingEnd = null;
+  rig.setMode('iso');
+  world.prewarm(player.s);
+  player.update(0.001, { steer: 0, gas: false, brake: false }, []);
+  rig.snap(L, player);
+  lighting.follow(player.root.position);
+  renderer.compile(scene, rig.cam);
+
+  const tunnels = L.sections.filter((s) => s.type === SEC.TUNNEL).length;
+  const narrows = L.sections.filter((s) => s.type === SEC.NARROW).length;
+  $('intro-title').textContent = `Route ${level}`;
+  $('intro-body').innerHTML =
+    `Package for <b>Exit 26 — Grand Blvd</b>. ${(L.exitS / 1000).toFixed(1)} km of dead freeway, ` +
+    `${L.turnCount} turns${tunnels ? `, ${tunnels} tunnel${tunnels > 1 ? 's' : ''}` : ''}${narrows ? `, ${narrows} narrow chute${narrows > 1 ? 's' : ''}` : ''}.<br>` +
+    `Delivery window <b>${fmtTime(L.timeLimit)}</b>. A 0-MEGA drone is flying the same drop.`;
+  show('intro');
+  state = 'intro';
+}
+
+function startRide() {
+  show(null);
+  $('hud').classList.remove('hidden');
+  $('touch').classList.toggle('hidden', !input.isTouch);
+  state = 'play';
+  hud.toast('Go', 1);
+}
+
+function endRun(kind) {
+  if (pendingEnd) return;
+  pendingEnd = kind;
+  endTimer = kind === 'done' ? 0.2 : 1.3;
+}
+
+function finishEnd() {
+  $('hud').classList.add('hidden');
+  $('touch').classList.add('hidden');
+  hud.toastEl.classList.remove('show');
+  if (pendingEnd === 'done') {
+    const remaining = Math.max(0, L.timeLimit - t);
+    const rivalDone = L.rivalSpeed * Math.max(0, t - 1.5) >= L.exitS;
+    const base = 100 + level * 40;
+    const timeBonus = Math.round(remaining * 4);
+    const tip = rivalDone ? 0 : 150 + level * 25;
+    const dmg = player.damage * 40;
+    const total = Math.max(0, base + timeBonus + tip - dmg);
+    save.credits += total;
+    save.best = Math.max(save.best, level);
+    persist();
+    $('done-stats').innerHTML = [
+      ['Delivery fee', base], ['Time left ' + fmtTime(remaining), timeBonus],
+      [rivalDone ? 'Rival drone got there first' : 'Beat the 0-MEGA drone', tip],
+      [`Package damage ${player.damage}/3`, -dmg],
+    ].map(([k, v]) => `<span>${k}</span><span>${v >= 0 ? '+' : ''}${v}</span>`).join('') +
+      `<span class="total">Paid</span><span class="total">${total} cr</span>`;
+    show('done');
+    state = 'done';
+  } else {
+    const msg = {
+      wrecked: ['Wrecked', 'Third strike. The bike, the courier and the package are part of the freeway now.'],
+      time: ['Window closed', '0-MEGA reassigned the drop to a drone. Nobody will remember the courier.'],
+      lost: ['Package lost', 'The thief drone got away with the delivery.'],
+    }[pendingEnd] || ['Wrecked', ''];
+    $('death-title').textContent = msg[0];
+    $('death-body').textContent = `${msg[1]} Reached route ${level}.`;
+    save.best = Math.max(save.best, level - 1);
+    persist();
+    show('death');
+    state = 'dead';
+  }
+  updateBest();
+}
+
+function pause() {
+  state = 'paused';
+  show('pause');
+}
+function resume() {
+  show(null);
+  state = 'play';
+}
+
+// ---------------- main loop ----------------
+let last = performance.now();
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!L || !['play', 'paused', 'intro', 'dead', 'done'].includes(state)) return;
+
+  if (state === 'play') step(dt);
+  world.update(player.s, player.root.position);
+  lighting.follow(player.root.position);
+  const e = rig.update(state === 'play' ? dt : 0.0001, L, player);
+  fpvK = e;
+  hud.setFpv(e);
+  hud.update(state === 'play' ? dt : 0, { L, P: player, time: t, rivalS: drones.rival ? drones.rival.s : 0, chase: drones.chase, drones, fpv: e });
+  renderer.render(scene, rig.cam);
+}
+
+function step(dt) {
+  const inp = pendingEnd && pendingEnd !== 'done' ? { steer: 0, gas: false, brake: true } : input.read();
+  player.update(dt, inp, drones.debrisHazards);
+  t += dt;
+  const events = [];
+  drones.update(dt, t, player, events);
+
+  for (const ev of [...player.events, ...events]) {
+    switch (ev.type) {
+      case 'crash': rig.shake = 1; if (ev.damage < 3) hud.toast(`Crash ${ev.damage}/3`, 1.3, true); break;
+      case 'wrecked': hud.toast('Wrecked', 2, true); endRun('wrecked'); break;
+      case 'jump': hud.toast('Air!', 0.9); break;
+      case 'thief': hud.toast('Thief drone inbound', 1.8, true); break;
+      case 'thief-hover': hud.toast('Claw down — swerve!', 1.6, true); break;
+      case 'shook': hud.toast('Shook it off', 1.2); break;
+      case 'stolen': hud.toast('Package stolen — chase it!', 2.4, true); rig.shake = 0.4; break;
+      case 'recovered': hud.toast('Package recovered', 1.6); break;
+      case 'lost': endRun('lost'); break;
+      case 'crasher': hud.toast('Incoming drone', 1.4, true); break;
+      case 'impact': rig.shake = Math.max(rig.shake, 0.6); break;
+      case 'hit-by-drone': if (player.invuln <= 0) player.crash({ type: 'debris' }, 0); break;
+      default: break;
+    }
+  }
+  player.events.length = 0;
+
+  // camera: handlebar view inside tunnels and narrow chutes
+  let fpv = false, tunnelK = 0;
+  for (const sc of L.sections) {
+    if (sc.type !== SEC.TUNNEL && sc.type !== SEC.NARROW) continue;
+    if (player.s > sc.s0 - 26 && player.s < sc.s1 + 6) fpv = true;
+    if (sc.type === SEC.TUNNEL) {
+      const k = Math.min(THREE.MathUtils.smoothstep(player.s, sc.s0 - 2, sc.s0 + 14), 1 - THREE.MathUtils.smoothstep(player.s, sc.s1 - 14, sc.s1 + 2));
+      tunnelK = Math.max(tunnelK, k);
+    }
+  }
+  if (params.has('fpv')) fpv = true;
+  rig.setMode(fpv ? 'fpv' : 'iso');
+  lighting.setTunnel(tunnelK);
+
+  if (!pendingEnd) {
+    if (t >= L.timeLimit) { hud.toast('Window closed', 2, true); endRun('time'); }
+    if (player.s >= L.exitS) { hud.toast('Delivered', 2); endRun('done'); }
+  } else {
+    endTimer -= dt;
+    if (endTimer <= 0) finishEnd();
+  }
+}
+
+// ---------------- UI wiring ----------------
+function wireButtons() {
+  $('btn-start').onclick = () => prepareLevel(params.has('level') ? level : 1);
+  $('btn-go').onclick = startRide;
+  $('btn-how').onclick = () => show('how');
+  $('btn-settings').onclick = () => { settingsBack = 'title'; show('settings'); };
+  document.querySelectorAll('.screen .back').forEach((b) => (b.onclick = () => {
+    if (settingsBack === 'pause' && !$('screen-settings').classList.contains('hidden')) { settingsBack = 'title'; show('pause'); return; }
+    show('title');
+  }));
+  $('pause-btn').onclick = pause;
+  $('btn-resume').onclick = resume;
+  $('btn-pause-settings').onclick = () => { settingsBack = 'pause'; show('settings'); };
+  $('btn-quit').onclick = () => { $('hud').classList.add('hidden'); $('touch').classList.add('hidden'); state = 'title'; show('title'); };
+  $('btn-retry').onclick = () => prepareLevel(level);
+  $('btn-death-title').onclick = () => { state = 'title'; show('title'); };
+  $('btn-next').onclick = () => prepareLevel(level + 1);
+}
+let settingsBack = 'title';
+
+function buildSettingsUI() {
+  const pre = $('presets');
+  const fields = [['az', 'v-az', (v) => `${v}°`], ['el', 'v-el', (v) => `${v}°`], ['int', 'v-int', (v) => (+v).toFixed(2)],
+    ['warm', 'v-warm', (v) => `${Math.round(v * 100)}%`], ['shadow', 'v-shadow', (v) => `${Math.round(v * 100)}%`], ['fog', 'v-fog', (v) => `${Math.round(v * 100)}%`]];
+  const sync = () => {
+    for (const [k, lab, f] of fields) { $(`s-${k}`).value = settings[k]; $(lab).textContent = f(settings[k]); }
+    $('s-shadows').checked = settings.shadows;
+    $('s-hq').checked = settings.hq;
+    pre.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.p === settings.preset));
+  };
+  for (const [key, p] of Object.entries(PRESETS)) {
+    const b = document.createElement('button');
+    b.textContent = p.label;
+    b.dataset.p = key;
+    b.onclick = () => { Object.assign(settings, { preset: key, az: p.az, el: p.el, int: p.int, warm: p.warm, shadow: p.shadow, fog: p.fog }); commit(); };
+    pre.appendChild(b);
+  }
+  const commit = () => { lighting.apply(settings); saveSettings(settings); sync(); };
+  for (const [k] of fields) $(`s-${k}`).oninput = (e) => { settings[k] = parseFloat(e.target.value); commit(); };
+  $('s-shadows').onchange = (e) => { settings.shadows = e.target.checked; commit(); };
+  $('s-hq').onchange = (e) => { settings.hq = e.target.checked; commit(); resize(); };
+  sync();
+}
+
+function fmtTime(s) {
+  s = Math.max(0, Math.round(s));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function makeGrain() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const d = g.createImageData(256, 256);
+  for (let i = 0; i < d.data.length; i += 4) {
+    const v = 200 + Math.random() * 55;
+    d.data[i] = v; d.data[i + 1] = v * 0.98; d.data[i + 2] = v * 0.94; d.data[i + 3] = 255;
+  }
+  g.putImageData(d, 0, 0);
+  document.documentElement.style.setProperty('--grain', `url(${c.toDataURL()})`);
+}
+
+// debug handle
+window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, scene, rig, settings, lighting };

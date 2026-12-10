@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1b1a17" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>ODDCC</title>
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <canvas id="gl"></canvas>
+  <div id="grain"></div>
+  <canvas id="speedlines"></canvas>
+
+  <!-- In-game HUD -->
+  <div id="hud" class="hidden">
+    <div id="phone-wrap"><canvas id="phone" width="270" height="480"></canvas></div>
+    <div id="toast"></div>
+    <button id="pause-btn" aria-label="Pause">II</button>
+  </div>
+
+  <!-- Touch controls -->
+  <div id="touch" class="hidden">
+    <div class="pad left">
+      <button data-key="left" aria-label="Steer left">&#9664;</button>
+      <button data-key="right" aria-label="Steer right">&#9654;</button>
+    </div>
+    <div class="pad right">
+      <button data-key="brake" class="brake" aria-label="Brake">BRAKE</button>
+      <button data-key="gas" class="gas" aria-label="Accelerate">GAS</button>
+    </div>
+  </div>
+
+  <!-- Screens -->
+  <section id="screen-loading" class="screen bg-loading">
+    <div class="center">
+      <h1 class="logo">ODDCC</h1>
+      <div class="bar"><div id="load-fill"></div></div>
+      <p id="load-text">Syncing route with 0-MEGA…</p>
+    </div>
+  </section>
+
+  <section id="screen-title" class="screen bg-title hidden">
+    <div class="title-wrap">
+      <h1 class="logo big">ODDCC</h1>
+      <p class="tag">2045. 0-MEGA ships anywhere.<br />The drones do the rest. You take what's left.</p>
+      <div class="menu">
+        <button id="btn-start" class="primary">Accept route</button>
+        <button id="btn-settings">Lighting &amp; settings</button>
+        <button id="btn-how">How to ride</button>
+      </div>
+      <p id="best" class="small"></p>
+    </div>
+  </section>
+
+  <section id="screen-how" class="screen bg-dim hidden">
+    <div class="panel">
+      <h2>How to ride</h2>
+      <ul>
+        <li><b>Gas / brake / steer.</b> Keyboard: W/S or &uarr;/&darr; to accelerate and brake, A/D or &larr;/&rarr; to steer. Phone: thumb buttons.</li>
+        <li><b>Deliver before the window closes.</b> The timer on your 0-MEGA phone hits zero and you're done.</li>
+        <li><b>Beat the rival drone</b> (&#9660; on the phone scale) to the off-ramp for a bigger tip.</li>
+        <li><b>Three crashes wreck you.</b> Potholes, dead cars, parked rows and crashed drones all count.</li>
+        <li><b>Wrecked cars with a slab on them are ramps.</b> Hit them straight for a jump and a burst of speed.</li>
+        <li><b>Thief drones</b> hover over you and lower a claw. Swerve or change speed to shake them. If they get the package, chase it down and ride under the drone to grab it back.</li>
+        <li><b>Tunnels and narrow chutes</b> switch to the handlebar view.</li>
+      </ul>
+      <button class="back">Back</button>
+    </div>
+  </section>
+
+  <section id="screen-settings" class="screen bg-dim hidden">
+    <div class="panel">
+      <h2>Lighting &amp; settings</h2>
+      <div class="presets" id="presets"></div>
+      <label>Sun direction <span id="v-az"></span><input type="range" id="s-az" min="0" max="360" step="1" /></label>
+      <label>Sun height <span id="v-el"></span><input type="range" id="s-el" min="4" max="85" step="1" /></label>
+      <label>Sun strength <span id="v-int"></span><input type="range" id="s-int" min="0.2" max="2" step="0.05" /></label>
+      <label>Sun warmth <span id="v-warm"></span><input type="range" id="s-warm" min="0" max="1" step="0.01" /></label>
+      <label>Shadow depth <span id="v-shadow"></span><input type="range" id="s-shadow" min="0" max="1" step="0.01" /></label>
+      <label>Haze <span id="v-fog"></span><input type="range" id="s-fog" min="0" max="1" step="0.01" /></label>
+      <label class="row"><input type="checkbox" id="s-shadows" /> Real-time shadows</label>
+      <label class="row"><input type="checkbox" id="s-hq" /> High resolution</label>
+      <button class="back">Done</button>
+    </div>
+  </section>
+
+  <section id="screen-intro" class="screen bg-highway hidden">
+    <div class="card">
+      <p class="small">0-MEGA ROUTE</p>
+      <h2 id="intro-title">Route 1</h2>
+      <p id="intro-body"></p>
+      <button id="btn-go" class="primary">Ride</button>
+    </div>
+  </section>
+
+  <section id="screen-pause" class="screen bg-dim hidden">
+    <div class="panel narrow">
+      <h2>Paused</h2>
+      <button id="btn-resume" class="primary">Resume</button>
+      <button id="btn-pause-settings">Lighting &amp; settings</button>
+      <button id="btn-quit">Abandon route</button>
+    </div>
+  </section>
+
+  <section id="screen-death" class="screen bg-death hidden">
+    <div class="card dark">
+      <h2 id="death-title">Wrecked</h2>
+      <p id="death-body"></p>
+      <button id="btn-retry" class="primary">Take another route</button>
+      <button id="btn-death-title">Title</button>
+    </div>
+  </section>
+
+  <section id="screen-done" class="screen bg-highway hidden">
+    <div class="card">
+      <p class="small">DELIVERED</p>
+      <h2 id="done-title">Exit 26 — Grand Blvd</h2>
+      <div id="done-stats"></div>
+      <button id="btn-next" class="primary">Take the on-ramp</button>
+    </div>
+  </section>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

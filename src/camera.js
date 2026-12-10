@@ -1,0 +1,109 @@
+import * as THREE from 'three';
+import { frameAt, SHOULDER } from './track.js';
+
+const ISO = { fov: 30, dist: 52, elev: THREE.MathUtils.degToRad(47), az: THREE.MathUtils.degToRad(36) };
+const FPV_FOV = 74;
+const FPV_PITCH = -0.42; // rad, look down over the handlebar phone
+const BLEND_TIME = 1.7;
+
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+/**
+ * Isometric "drone" camera that follows the courier and can swoop down into the handlebar POV
+ * (REF POV camera from 010_anim.blend) for tunnels and narrow sections.
+ */
+export class CameraRig {
+  constructor(aspect) {
+    this.cam = new THREE.PerspectiveCamera(ISO.fov, aspect, 0.5, 1200);
+    this.mode = 'iso';
+    this.k = 0; // 0 = iso, 1 = fpv
+    this.yaw = null;
+    this.shake = 0;
+    this.F = {};
+    this.isoPos = new THREE.Vector3();
+    this.isoQ = new THREE.Quaternion();
+    this.fpvPos = new THREE.Vector3();
+    this.fpvQ = new THREE.Quaternion();
+    this.look = new THREE.Vector3();
+    this.m = new THREE.Matrix4();
+    this.up = new THREE.Vector3(0, 1, 0);
+    this.flip = new THREE.Quaternion();
+  }
+
+  resize(aspect) {
+    this.cam.aspect = aspect;
+    // keep the iso framing readable on portrait phones
+    this.distScale = aspect < 1 ? 1.25 + (1 - aspect) * 0.6 : 1;
+    this.cam.updateProjectionMatrix();
+  }
+
+  setMode(mode) { this.mode = mode; }
+
+  snap(L, P) {
+    this.yaw = null;
+    this.k = this.mode === 'fpv' ? 1 : 0;
+    this.update(0.016, L, P, true);
+  }
+
+  update(dt, L, P, instant = false) {
+    const target = this.mode === 'fpv' ? 1 : 0;
+    const step = dt / BLEND_TIME;
+    this.k = instant ? target : this.k + THREE.MathUtils.clamp(target - this.k, -step, step);
+    const e = ease(this.k);
+
+    // ---- iso pose: rotate with the road (looking a bit ahead), smoothed ----
+    const ahead = frameAt(L, P.s + 18 + P.v * 0.4, this.F);
+    let wantYaw = ahead.heading;
+    if (this.yaw === null) this.yaw = wantYaw;
+    this.yaw += (wantYaw - this.yaw) * Math.min(1, dt * 1.1);
+    const az = this.yaw + Math.PI - ISO.az; // behind, swung to the left of the courier
+    const dist = (30 + P.v * 0.32) * (this.distScale || 1);
+    const off = new THREE.Vector3(Math.sin(az) * Math.cos(ISO.elev), Math.sin(ISO.elev), Math.cos(az) * Math.cos(ISO.elev)).multiplyScalar(dist);
+    const fwd = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    this.look.copy(P.root.position).addScaledVector(fwd, 2.5 + P.v * 0.1);
+    this.look.y -= 0.5;
+    this.isoPos.copy(this.look).add(off);
+    this.m.lookAt(this.isoPos, this.look, this.up);
+    this.isoQ.setFromRotationMatrix(this.m);
+
+    // ---- fpv pose: REF POV_CAM node riding on the fork ----
+    if (P.pov) {
+      P.pov.updateWorldMatrix(true, false);
+      P.pov.getWorldPosition(this.fpvPos);
+    } else {
+      this.fpvPos.copy(P.root.position).y += 1.4;
+    }
+    // keep the eye inside the barriers when scraping a wall
+    const Fp = frameAt(L, P.s, this.Fp || (this.Fp = {}));
+    const lat = (this.fpvPos.x - Fp.pos.x) * Fp.right.x + (this.fpvPos.z - Fp.pos.z) * Fp.right.z;
+    const lim = Fp.half + SHOULDER - 0.35;
+    if (Math.abs(lat) > lim) this.fpvPos.addScaledVector(Fp.right, Math.sign(lat) * lim - lat);
+    // REF POV_CAM rides on the steering fork; aim from the bike frame instead so the view
+    // doesn't swing with the bars. Pitch looks over the phone to the road (FPV.png).
+    const bikeYaw = P.root.rotation.y;
+    const roll = P.lean ? P.lean.rotation.z * 0.35 : 0;
+    this.fpvQ.setFromEuler(new THREE.Euler(FPV_PITCH, bikeYaw + Math.PI, -roll, 'YXZ'));
+    if (P.setHeadHidden) P.setHeadHidden(e > 0.6);
+
+    // ---- swoop between them like a camera drone ----
+    const pos = this.cam.position;
+    pos.lerpVectors(this.isoPos, this.fpvPos, e);
+    const arc = Math.sin(Math.PI * e);
+    pos.y += arc * 3.5;
+    const side = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    pos.addScaledVector(side, arc * 4);
+    this.cam.quaternion.slerpQuaternions(this.isoQ, this.fpvQ, e);
+    this.cam.fov = THREE.MathUtils.lerp(ISO.fov, FPV_FOV, e);
+    this.cam.near = THREE.MathUtils.lerp(0.5, 0.04, e);
+
+    if (this.shake > 0) {
+      this.shake = Math.max(0, this.shake - dt * 2.5);
+      const a = this.shake * (0.15 + 0.5 * (1 - e));
+      pos.x += (Math.random() - 0.5) * a;
+      pos.y += (Math.random() - 0.5) * a;
+      pos.z += (Math.random() - 0.5) * a;
+    }
+    this.cam.updateProjectionMatrix();
+    return e;
+  }
+}

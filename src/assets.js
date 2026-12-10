@@ -1,0 +1,55 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { toonifyScene } from './materials.js';
+
+export const BASE = import.meta.env.BASE_URL;
+const A = (p) => `${BASE}assets/${p}`;
+
+const MODELS = [
+  'courier_bike', 'drone', 'car_sedan', 'car_suv', 'truck', 'palm', 'moss_tree',
+  'fern_1', 'fern_2', 'fern_1_002', 'fern_2_002', 'interchange',
+];
+const TEXTURES = [
+  'road.jpg', 'road2.jpg', 'barrier.jpg', 'concrete_side.jpg', 'ground.jpg', 'facade_a.jpg', 'facade_b.jpg',
+  'facade_c.jpg', 'facade_plain.jpg', 'exit_sign.jpg', 'wood.jpg', 'tank_roof.png', 'hole.png',
+];
+const IMAGES = ['ui_logo.png', 'ui_arrow.png'];
+
+export async function loadAssets(onProgress) {
+  const manager = new THREE.LoadingManager();
+  manager.onProgress = (_url, done, total) => onProgress && onProgress(done / total);
+  const gltfLoader = new GLTFLoader(manager);
+  const texLoader = new THREE.TextureLoader(manager);
+  const out = { models: {}, gltf: {}, tex: {}, img: {} };
+
+  const tasks = [];
+  for (const m of MODELS) {
+    tasks.push(gltfLoader.loadAsync(A(`models/${m}.glb`)).then((g) => {
+      toonifyScene(g.scene);
+      out.gltf[m] = g;
+      out.models[m] = g.scene;
+    }));
+  }
+  for (const t of TEXTURES) {
+    tasks.push(texLoader.loadAsync(A(`textures/${t}`)).then((tx) => {
+      tx.colorSpace = THREE.SRGBColorSpace;
+      tx.anisotropy = 4;
+      out.tex[t.replace(/\.(jpg|png)$/, '')] = tx;
+    }));
+  }
+  for (const i of IMAGES) {
+    tasks.push(new Promise((res) => {
+      const im = new Image();
+      im.onload = () => { out.img[i.replace('.png', '')] = im; res(); };
+      im.onerror = () => res();
+      im.src = A(`textures/${i}`);
+    }));
+  }
+  await Promise.all(tasks);
+  return out;
+}
+
+export function screenUrls() {
+  const r = document.documentElement.style;
+  for (const k of ['loading', 'title', 'highway', 'death']) r.setProperty(`--img-${k}`, `url(${A(`screens/${k === 'death' ? 'death' : k}.jpg`)})`);
+}

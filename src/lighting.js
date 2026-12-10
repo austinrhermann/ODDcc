@@ -1,0 +1,122 @@
+import * as THREE from 'three';
+import { toonUniforms } from './materials.js';
+
+// Presets are pulled from the REF paintings.
+export const PRESETS = {
+  dusk: {
+    label: 'Dusk (highway_ref)',
+    az: 230, el: 20, int: 1.0, warm: 0.55, shadow: 0.62, fog: 0.42,
+    warmTint: [1.0, 0.86, 0.66], coolTint: [0.86, 0.88, 0.92],
+    shadowTint: [0.3, 0.28, 0.32], sky: '#b3a68a', fogColor: '#857a66',
+  },
+  sunset: {
+    label: 'Sunset (FinalGameLook)',
+    az: 265, el: 9, int: 1.25, warm: 0.95, shadow: 0.55, fog: 0.35,
+    warmTint: [1.0, 0.72, 0.42], coolTint: [0.95, 0.85, 0.7],
+    shadowTint: [0.26, 0.2, 0.28], sky: '#d7a659', fogColor: '#8c6c45',
+  },
+  overcast: {
+    label: 'Overcast (worldREF)',
+    az: 160, el: 62, int: 0.75, warm: 0.1, shadow: 0.35, fog: 0.62,
+    warmTint: [0.96, 0.95, 0.92], coolTint: [0.9, 0.91, 0.94],
+    shadowTint: [0.34, 0.34, 0.37], sky: '#d9d8dc', fogColor: '#a9a8aa',
+  },
+  night: {
+    label: 'Night (loading screen)',
+    az: 120, el: 38, int: 0.6, warm: 0.0, shadow: 0.7, fog: 0.5,
+    warmTint: [0.72, 0.8, 0.86], coolTint: [0.45, 0.6, 0.8],
+    shadowTint: [0.06, 0.08, 0.13], sky: '#1d3049', fogColor: '#16263a',
+  },
+};
+
+const KEY = 'oddcc.settings.v1';
+
+export function loadSettings() {
+  const base = { preset: 'dusk', ...PRESETS.dusk, shadows: true, hq: !matchMedia('(pointer: coarse)').matches };
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (s) return { ...base, ...s };
+  } catch (e) { /* ignore */ }
+  return base;
+}
+
+export function saveSettings(s) {
+  const { preset, az, el, int, warm, shadow, fog, shadows, hq } = s;
+  localStorage.setItem(KEY, JSON.stringify({ preset, az, el, int, warm, shadow, fog, shadows, hq }));
+}
+
+export class Lighting {
+  constructor(scene, renderer) {
+    this.scene = scene;
+    this.renderer = renderer;
+    this.sun = new THREE.DirectionalLight(0xffffff, 3);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const c = this.sun.shadow.camera;
+    c.left = -45; c.right = 45; c.top = 45; c.bottom = -45; c.near = 1; c.far = 260;
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.04;
+    scene.add(this.sun, this.sun.target);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
+    scene.add(this.hemi);
+    scene.fog = new THREE.FogExp2(0x777777, 0.006);
+    this.dir = new THREE.Vector3();
+    this.tunnelDim = 0; // 0 outside, 1 inside a tunnel
+  }
+
+  apply(s) {
+    const p = PRESETS[s.preset] || PRESETS.dusk;
+    const az = THREE.MathUtils.degToRad(s.az);
+    const el = THREE.MathUtils.degToRad(s.el);
+    this.dir.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).normalize();
+
+    const warm = new THREE.Color().setRGB(...p.warmTint);
+    const cool = new THREE.Color().setRGB(...p.coolTint);
+    const light = cool.clone().lerp(warm, s.warm).multiplyScalar(0.8 + 0.25 * s.int);
+    const shadow = new THREE.Color().setRGB(...p.shadowTint);
+    // shadow depth: 0 = soft/light shadows, 1 = very dark
+    const soft = light.clone().multiplyScalar(0.62);
+    shadow.lerp(soft, 1 - s.shadow);
+    this.baseLight = light;
+    this.baseShadow = shadow;
+    toonUniforms.uLightTint.value.copy(light);
+    toonUniforms.uShadowTint.value.copy(shadow);
+
+    this.sun.intensity = Math.PI * 0.95 * s.int;
+    this.sun.color.copy(new THREE.Color(1, 1, 1).lerp(warm, 0.25));
+    this.hemi.intensity = Math.PI * 0.2;
+    this.hemi.color.set(p.sky);
+    this.hemi.groundColor.set(p.fogColor);
+
+    this.fogColor = new THREE.Color(p.fogColor);
+    this.skyColor = new THREE.Color(p.sky);
+    this.scene.fog.color.copy(this.fogColor);
+    this.baseFog = 0.0015 + s.fog * 0.0105;
+    this.scene.fog.density = this.baseFog;
+    this.scene.background = this.skyColor.clone();
+
+    this.sun.castShadow = !!s.shadows;
+    this.renderer.shadowMap.enabled = !!s.shadows;
+    this.sun.shadow.mapSize.set(s.hq ? 2048 : 1024, s.hq ? 2048 : 1024);
+    if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
+    this.scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => (m.needsUpdate = true)); });
+  }
+
+  follow(target) {
+    this.sun.target.position.copy(target);
+    this.sun.position.copy(target).addScaledVector(this.dir, 120);
+    this.sun.target.updateMatrixWorld();
+  }
+
+  /** Darken toward a tunnel interior (k: 0..1). */
+  setTunnel(k) {
+    if (Math.abs(k - this.tunnelDim) < 0.001) return;
+    this.tunnelDim = k;
+    const dark = new THREE.Color(0.05, 0.05, 0.06);
+    toonUniforms.uLightTint.value.copy(this.baseLight).lerp(new THREE.Color(0.75, 0.68, 0.55), k * 0.5);
+    toonUniforms.uShadowTint.value.copy(this.baseShadow).lerp(dark, k * 0.6);
+    this.scene.fog.color.copy(this.fogColor).lerp(dark, k);
+    this.scene.fog.density = this.baseFog + k * 0.02;
+    this.scene.background.copy(this.skyColor).lerp(dark, k);
+  }
+}

@@ -1,0 +1,288 @@
+import * as THREE from 'three';
+import { frameAt, LANE_W, SHOULDER, SEC } from './track.js';
+import { toonMaterial } from './materials.js';
+
+const FPS = 24;
+// Frames of the REF riding animation used as poses (see tools/blender/export_bike.py)
+const POSE = { neutral: 105, leanA: 151, leanB: 175 };
+const LEAN_RIGHT = 'leanB';
+const LEAN_LEFT = 'leanA';
+const WHEEL_R = 0.37;
+const G = 24;
+
+/** Freeze one frame of a clip into a single-key pose clip (robust to float32 key times). */
+function poseClip(clip, name, frame) {
+  const t = frame / FPS;
+  const tracks = clip.tracks.map((tr) => {
+    const v = Array.from(tr.createInterpolant().evaluate(t));
+    return new tr.constructor(tr.name, [0], v);
+  });
+  return new THREE.AnimationClip(name, 1 / FPS, tracks);
+}
+
+export class Player {
+  constructor(scene, gltf) {
+    this.root = new THREE.Group();
+    this.root.rotation.order = 'YXZ';
+    this.lean = new THREE.Group();
+    this.root.add(this.lean);
+    this.model = gltf.scene;
+    this.lean.add(this.model);
+    scene.add(this.root);
+
+    this.mixer = new THREE.AnimationMixer(this.model);
+    const clip = gltf.animations[0];
+    this.actions = {};
+    for (const [k, f] of Object.entries(POSE)) {
+      const sub = poseClip(clip, k, f);
+      const a = this.mixer.clipAction(sub);
+      a.setLoop(THREE.LoopRepeat);
+      a.play();
+      a.setEffectiveWeight(k === 'neutral' ? 1 : 0);
+      this.actions[k] = a;
+    }
+    this.mixer.update(0);
+
+    this.wheels = [];
+    this.model.updateMatrixWorld(true);
+    for (const n of ['wheel_front', 'wheel_back']) {
+      const w = this.model.getObjectByName(n);
+      if (!w) continue;
+      const q = w.getWorldQuaternion(new THREE.Quaternion()).invert();
+      this.wheels.push({ obj: w, axis: new THREE.Vector3(1, 0, 0).applyQuaternion(q).normalize() });
+    }
+    this.pov = this.model.getObjectByName('POV_CAM');
+    this.headBone = this.model.getObjectByName('head_DEF');
+    this.headHidden = false;
+    this.courier = this.model.getObjectByName('courier');
+
+    // Phone screen on the handlebars shows the live HUD canvas
+    this.phoneMats = [];
+    this.model.traverse((o) => {
+      if (!o.isMesh) return;
+      [].concat(o.material).forEach((m) => { if (m.name === 'UI') this.phoneMats.push(m); });
+    });
+
+    // Courier's package stack on the rear rack (cardboard colors from FinalGameLook.png)
+    const body = this.model.getObjectByName('Body') || this.model;
+    this.pkg = new THREE.Group();
+    const boxMats = ['#7e6048', '#8b7253', '#6a543f'].map((c) => toonMaterial({ color: c }));
+    const sizes = [[0.52, 0.34, 0.46, 0, 0], [0.46, 0.3, 0.4, 0.03, 0.34], [0.36, 0.26, 0.32, -0.04, 0.62]];
+    sizes.forEach(([w, h, d, ox, oy], i) => {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), boxMats[i]);
+      b.position.set(ox, oy + h / 2, 0);
+      b.rotation.y = (i - 1) * 0.12;
+      b.castShadow = true;
+      this.pkg.add(b);
+    });
+    this.pkgHome = { parent: body };
+    this.attachPackage();
+
+    this.F = {};
+    this.reset();
+  }
+
+  attachPackage() {
+    // place in world-space above the rear rack, then parent to the body bone so it leans with the bike
+    this.root.updateMatrixWorld(true);
+    const world = this.root.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0.98, -0.72));
+    const parent = this.pkgHome.parent;
+    parent.updateMatrixWorld(true);
+    const local = parent.matrixWorld.clone().invert().multiply(world);
+    local.decompose(this.pkg.position, this.pkg.quaternion, this.pkg.scale);
+    parent.add(this.pkg);
+    this.hasPackage = true;
+    this.pkg.visible = true;
+  }
+
+  detachPackage() {
+    this.pkg.visible = false;
+    this.hasPackage = false;
+  }
+
+  reset() {
+    this.s = 8;
+    this.x = 0;
+    this.v = 0;
+    this.xdot = 0;
+    this.steerVis = 0;
+    this.yAir = 0;
+    this.vy = 0;
+    this.boost = 0;
+    this.damage = 0;
+    this.invuln = 0;
+    this.crashT = 0;
+    this.wrecked = false;
+    this.wreckT = 0;
+    this.hazardIdx = 0;
+    this.scrape = 0;
+    this.events = [];
+    this.root.visible = true;
+    this.pkg.visible = true;
+    this.hasPackage = true;
+  }
+
+  setLevel(L) {
+    this.L = L;
+    this.reset();
+    this.vmax = L.D.vmax;
+  }
+
+  emit(type, data) { this.events.push({ type, ...data }); }
+
+  update(dt, input, extraHazards) {
+    const L = this.L;
+    const F = frameAt(L, this.s, this.F);
+    if (this.wrecked) return this.updateWreck(dt, F);
+
+    // ---- longitudinal ----
+    const vmax = this.vmax + this.boost;
+    let acc = 0;
+    if (input.gas) acc += 15 * (1 - this.v / vmax) + 1.5;
+    else acc -= 3 + this.v * 0.02;
+    if (input.brake) acc -= 26;
+    if (this.crashT > 0) acc = Math.min(acc, 0);
+    if (this.yAir > 0) acc *= 0.2;
+    acc -= F.slope * 9.8 * 0.6;
+    this.v = Math.max(0, Math.min(this.v + acc * dt, vmax + 2));
+    this.boost = Math.max(0, this.boost - dt * 2.2);
+
+    // ---- lateral ----
+    const steer = this.crashT > 0 ? 0 : input.steer;
+    const latMax = 3.5 + Math.min(this.v, 45) * 0.17;
+    const target = steer * latMax * (this.yAir > 0 ? 0.45 : 1);
+    this.xdot += (target - this.xdot) * Math.min(1, dt * 9);
+    // centrifugal drift through curves (heading increases to the left)
+    const curv = (L.hd[Math.min(L.n - 1, Math.floor(this.s) + 1)] - L.hd[Math.floor(this.s)]) || 0;
+    this.x += (this.xdot + curv * this.v * this.v * 0.035) * dt;
+
+    const lim = F.half + SHOULDER - 0.45;
+    this.scrape = 0;
+    if (Math.abs(this.x) > lim) {
+      this.x = Math.sign(this.x) * lim;
+      this.xdot *= -0.2;
+      this.v *= Math.pow(0.55, dt);
+      this.scrape = Math.sign(this.x);
+    }
+    this.steerVis += (steer * Math.min(1, this.v / 8) - this.steerVis) * Math.min(1, dt * 6);
+
+    // ---- vertical (jumps) ----
+    if (this.yAir > 0 || this.vy > 0) {
+      this.vy -= G * dt;
+      this.yAir += this.vy * dt;
+      if (this.yAir <= 0) {
+        this.yAir = 0;
+        this.vy = 0;
+        this.boost = 7;
+        this.v = Math.min(this.v + 5, this.vmax + 7);
+        this.emit('land');
+      }
+    }
+
+    this.s += this.v * dt;
+    this.invuln = Math.max(0, this.invuln - dt);
+    this.crashT = Math.max(0, this.crashT - dt);
+
+    this.collide(extraHazards);
+    this.pose(dt, F);
+  }
+
+  collide(extra) {
+    const L = this.L;
+    const hz = L.hazards;
+    while (this.hazardIdx < hz.length && hz[this.hazardIdx].s < this.s - 12) this.hazardIdx++;
+    const check = (h) => {
+      const ds = this.s - h.s;
+      const dx = this.x - h.x;
+      if (Math.abs(ds) > h.hl + 7) return false;
+      if (h.type === 'ramp') {
+        if (!h.used && Math.abs(dx) < 1.25 && ds > -6.6 && ds < -1.2 && this.yAir < 0.4) {
+          h.used = true;
+          this.vy = 5.2 + this.v * 0.11 + (h.rise || 1.3) * 1.2;
+          this.yAir = Math.max(this.yAir, 0.01 + (h.rise || 1.2) * Math.min(1, (ds + 6.6) / 5.4));
+          this.emit('jump');
+          return false;
+        }
+        if (h.used && this.yAir > 0) return false; // riding up and over the wreck we launched from
+        if (Math.abs(ds) < h.hl + 0.8 && Math.abs(dx) < h.hw + 0.45 && this.yAir < (h.rise || 1.3) + 0.3) return this.crash(h, dx);
+        return false;
+      }
+      if (h.type === 'hole') {
+        if (Math.abs(ds) < h.hl && Math.abs(dx) < h.hw && this.yAir < 0.15) return this.crash(h, dx);
+        return false;
+      }
+      const height = h.model === 'truck' ? 3.6 : h.type === 'debris' ? 1.2 : 1.6;
+      if (Math.abs(ds) < h.hl + 0.9 && Math.abs(dx) < h.hw + 0.4 && this.yAir < height) return this.crash(h, dx);
+      return false;
+    };
+    if (this.invuln > 0) return;
+    for (let i = this.hazardIdx; i < hz.length && hz[i].s < this.s + 12; i++) if (check(hz[i])) return;
+    if (extra) for (const h of extra) if (check(h)) return;
+  }
+
+  crash(h, dx) {
+    this.damage++;
+    this.invuln = 2.2;
+    this.crashT = 0.9;
+    this.v *= 0.22;
+    this.xdot = (Math.sign(dx) || 1) * 5;
+    this.emit('crash', { hazard: h, damage: this.damage });
+    if (this.damage >= 3) {
+      this.wrecked = true;
+      this.wreckT = 0;
+      this.emit('wrecked');
+    }
+    return true;
+  }
+
+  updateWreck(dt, F) {
+    this.wreckT += dt;
+    this.v = Math.max(0, this.v - 30 * dt);
+    this.s += this.v * dt;
+    const k = Math.min(1, this.wreckT / 0.6);
+    this.lean.rotation.z = (Math.sign(this.x) || 1) * 1.35 * k;
+    this.lean.position.y = 0.18 * k;
+    this.place(F);
+    this.mixer.update(0);
+  }
+
+  pose(dt, F) {
+    // blend REF lean poses from steering
+    const sv = this.steerVis;
+    const wR = Math.max(0, sv), wL = Math.max(0, -sv);
+    this.actions[LEAN_RIGHT].setEffectiveWeight(wR);
+    this.actions[LEAN_LEFT].setEffectiveWeight(wL);
+    this.actions.neutral.setEffectiveWeight(1 - wR - wL);
+    this.mixer.update(dt);
+    // in first person the camera sits in the rider's head: collapse it so it doesn't block the view
+    if (this.headBone) {
+      if (!this.headScale) this.headScale = this.headBone.scale.clone();
+      if (this.headHidden) this.headBone.scale.setScalar(0.001);
+      else if (this.headBone.scale.x < 0.01) this.headBone.scale.copy(this.headScale);
+    }
+
+    // procedural roll on top of the pose; wobble after a crash
+    const speedK = Math.min(1, this.v / 30);
+    let roll = sv * (0.12 + 0.28 * speedK);
+    if (this.crashT > 0) roll += Math.sin(this.crashT * 30) * 0.25 * this.crashT;
+    this.lean.rotation.z = roll;
+    this.lean.position.y = 0;
+    for (const w of this.wheels) w.obj.rotateOnAxis(w.axis, (this.v * dt) / WHEEL_R);
+    this.place(F);
+    // flash while invulnerable
+    this.model.visible = this.invuln > 0 && !this.wrecked ? Math.floor(this.invuln * 12) % 2 === 0 : true;
+  }
+
+  setHeadHidden(h) { this.headHidden = h; }
+
+  place(F) {
+    this.root.position.copy(F.pos).addScaledVector(F.right, this.x);
+    this.root.position.y += this.yAir;
+    const yawRel = Math.atan2(-this.xdot, Math.max(this.v, 4)) * 0.8;
+    this.root.rotation.y = F.heading + yawRel;
+    const pitch = this.yAir > 0 ? -Math.atan2(this.vy, Math.max(this.v, 5)) * 0.5 : -Math.atan(F.slope);
+    this.root.rotation.x += (pitch - this.root.rotation.x) * 0.25;
+  }
+
+  get speedKmh() { return this.v * 3.6; }
+}
