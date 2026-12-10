@@ -22,6 +22,7 @@ const C = {
   conc: '#bdb6a6', concDk: '#7a7468', asph: '#3e3d3b', asphLt: '#5c5a56', stripe: '#d8d2c0', brick: '#8a4a32', rebar: '#6b3a24',
   rubber: '#232422', rubberLt: '#45463f', leather: '#5a4a34', leatherDk: '#382d20', bag: '#30352f', bagLt: '#4d5449',
   sack: '#cfc9bd', sackDk: '#9d978b',
+  wood: '#6e5638', woodDk: '#3c2e1e', drum: '#2f4a63', helmet: '#d8b22c', tarp: '#2c3329',
 };
 
 // physics classes: gravity, air drag, bounce, ground friction, how hard a hit throws it, how far
@@ -231,6 +232,53 @@ const SWATCH = {
     fill(g, C.metal);
     streaks(g, R, 10, ['#8b8f92', '#45484b', C.rust], [3, 8], 0.3);
   },
+  wood(g, R) {
+    fill(g, C.wood);
+    for (let y = 4; y < 128; y += 21) bristles(g, R, [[0, y], [128, y + 2]], 3, C.woodDk, 0.9);
+    streaks(g, R, 10, ['#8a6e48', '#54412a'], [3, 8], 0, [0.4, 0.7]);
+    for (let i = 0; i < 3; i++) blob(g, R, R() * 128, R() * 128, 10, 7, C.olive, R() * 3, 0.5);
+  },
+  drum(g, R) {
+    fill(g, C.drum);
+    streaks(g, R, 8, ['#3d5d7a', '#22364a'], [4, 10], 1.57);
+    for (let i = 0; i < 6; i++) blob(g, R, R() * 128, R() * 128, 8 + R() * 10, 5 + R() * 8, C.rust, R() * 3, 0.85);
+    for (const y of [30, 98]) bristles(g, R, [[0, y], [128, y]], 5, '#1b2a38', 0.8);
+  },
+  mattress(g, R) {
+    fill(g, '#cdc6b5');
+    for (let x = 6; x < 128; x += 12) bristles(g, R, [[x, 0], [x, 128]], 3, '#8c9aa6', 0.7);
+    for (let i = 0; i < 5; i++) blob(g, R, R() * 128, R() * 128, 14 + R() * 14, 10 + R() * 10, '#86704a', R() * 3, 0.45);
+    for (let i = 0; i < 3; i++) blob(g, R, R() * 128, R() * 128, 10, 8, C.olive, R() * 3, 0.55);
+  },
+  cone(g, R) {
+    fill(g, '#c85a26');
+    bristles(g, R, [[0, 52], [128, 50]], 16, '#e3dccb', 0.95);
+    streaks(g, R, 6, ['#9a4519', '#de7637'], [3, 8], 1.57);
+  },
+  plastic(g, R) {
+    fill(g, '#959383');
+    streaks(g, R, 8, ['#b0ae9e', '#6c6a5e'], [3, 9], 0.3);
+  },
+  screen(g, R) {
+    fill(g, '#1f2523');
+    bristles(g, R, [[20, 24], [90, 60]], 8, '#3e4a46', 0.6);
+    for (let k = 0; k < 4; k++) bristles(g, R, [[60, 64], [60 + (R() - 0.5) * 100, 64 + (R() - 0.5) * 100]], 1.2, '#8d9893', 0.7);
+  },
+  // the dead couriers' kit: the same yellow as the courier's own helmet and bag
+  helmet(g, R) {
+    fill(g, C.helmet);
+    streaks(g, R, 8, ['#e9c84a', '#9c7f1e'], [3, 8], 0.5);
+    for (let i = 0; i < 8; i++) bristles(g, R, [[R() * 128, R() * 128], [R() * 128, R() * 128]], 1.4, '#3a3425', 0.6);
+  },
+  tarp(g, R) {
+    fill(g, C.tarp);
+    streaks(g, R, 12, ['#465041', '#191d17'], [3, 9], 0.8, [0.5, 0.8]);
+  },
+  courier(g, R) {
+    fill(g, C.acid);
+    streaks(g, R, 8, [C.acidDk, '#d9e25a'], [4, 10], 0.2);
+    bristles(g, R, [[0, 40], [128, 42]], 12, '#2a2c26', 0.9);
+  },
 };
 const CELLS = Object.keys(SWATCH);
 
@@ -424,6 +472,94 @@ function rubble() {
   return merge(parts);
 }
 
+function crate() {
+  const parts = [part(jitter(new THREE.BoxGeometry(0.6, 0.48, 0.6), 0.02, 40), 'wood')];
+  for (const z of [-1, 1]) for (const y of [-0.14, 0.14]) parts.push(part(jitter(new THREE.BoxGeometry(0.64, 0.08, 0.03).translate(0, y, z * 0.31), 0.01, 41), 'wood'));
+  for (const x of [-1, 1]) parts.push(part(new THREE.BoxGeometry(0.03, 0.08, 0.64).translate(x * 0.31, 0.14, 0), 'wood'));
+  return merge(parts);
+}
+
+function pallet() {
+  const parts = [];
+  for (let i = 0; i < 5; i++) parts.push(part(jitter(new THREE.BoxGeometry(0.17, 0.025, 1.0).translate(-0.48 + i * 0.24, 0.06, 0), 0.01, 42 + i), 'wood'));
+  for (const x of [-0.5, 0, 0.5]) parts.push(part(new THREE.BoxGeometry(0.1, 0.09, 1.0).translate(x, 0, 0), 'wood'));
+  return merge(parts);
+}
+
+/** An oil drum, dented and rusting through; up = standing on end. */
+function drum(up) {
+  const parts = [part(jitter(new THREE.CylinderGeometry(0.29, 0.29, 0.88, 12, 3), 0.025, 44), 'drum')];
+  for (const y of [-0.15, 0.15]) parts.push(part(new THREE.TorusGeometry(0.295, 0.018, 3, 12).rotateX(Math.PI / 2).translate(0, y, 0), 'drum'));
+  const g = merge(parts);
+  return up ? g : g.rotateZ(Math.PI / 2);
+}
+
+function mattress() {
+  const g = new THREE.BoxGeometry(1.85, 0.2, 0.9, 8, 1, 4);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + Math.sin(p.getX(i) * 1.7 + 0.5) * 0.06);
+  return part(jitter(g, 0.03, 46), 'mattress');
+}
+
+function cone() {
+  return merge([part(jitter(new THREE.ConeGeometry(0.15, 0.48, 8, 1).translate(0, 0.26, 0), 0.01, 47), 'cone'), part(new THREE.BoxGeometry(0.36, 0.04, 0.36).translate(0, 0.02, 0), 'rubber')]);
+}
+
+function tv() {
+  return merge([part(jitter(new THREE.BoxGeometry(0.56, 0.46, 0.5), 0.02, 48), 'plastic'), part(new THREE.BoxGeometry(0.44, 0.34, 0.02).translate(0, 0.02, 0.255), 'screen')]);
+}
+
+function bucket() {
+  const pts = [[0, 0], [0.12, 0], [0.155, 0.3], [0.14, 0.3], [0.108, 0.03], [0, 0.03]].map(([x, y]) => new THREE.Vector2(x, y));
+  return part(jitter(new THREE.LatheGeometry(pts, 9), 0.008, 50), 'plastic');
+}
+
+function cooler() {
+  return merge([part(jitter(new THREE.BoxGeometry(0.6, 0.34, 0.38), 0.015, 51), 'plastic'), part(new THREE.BoxGeometry(0.62, 0.07, 0.4).translate(0, 0.2, 0), 'drum')]);
+}
+
+function jerrycan() {
+  return merge([part(jitter(new THREE.BoxGeometry(0.2, 0.46, 0.36), 0.012, 52), 'rust'), part(new THREE.BoxGeometry(0.06, 0.06, 0.2).translate(0, 0.26, -0.04), 'rust')]);
+}
+
+function helmet() {
+  const r = 0.16;
+  const shell = new THREE.SphereGeometry(r, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.62).scale(1, 0.95, 1.15);
+  return merge([part(jitter(shell, 0.01, 49), 'helmet'), part(new THREE.BoxGeometry(r * 1.3, r * 0.35, 0.02).translate(0, r * 0.45, r * 1.02), 'screen')]);
+}
+
+function boot() {
+  return merge([
+    part(new THREE.BoxGeometry(0.12, 0.04, 0.3).translate(0, 0.02, 0.02), 'rubber'),
+    part(jitter(new THREE.BoxGeometry(0.11, 0.1, 0.26).translate(0, 0.09, 0.03), 0.01, 53), 'leather'),
+    part(jitter(new THREE.BoxGeometry(0.11, 0.24, 0.12).translate(0, 0.2, -0.07), 0.01, 54), 'leather'),
+  ]);
+}
+
+/** A courier's delivery bag, still strapped up. */
+function courierBag() {
+  return merge([
+    part(jitter(new THREE.BoxGeometry(0.44, 0.4, 0.3, 2, 2, 1), 0.03, 55), 'courier'),
+    part(jitter(new THREE.BoxGeometry(0.46, 0.05, 0.2).translate(0, 0.21, 0.06), 0.01, 56), 'courier'),
+    tube([[-0.15, -0.18, -0.16], [-0.17, 0.05, -0.22], [-0.12, 0.2, -0.16]], 0.02, 'rubber', 4),
+    tube([[0.15, -0.18, -0.16], [0.17, 0.05, -0.22], [0.12, 0.2, -0.16]], 0.02, 'rubber', 4),
+  ]);
+}
+
+function bodybag() {
+  return part(jitter(new THREE.CapsuleGeometry(0.22, 1.25, 3, 8).rotateX(Math.PI / 2).scale(1.15, 0.65, 1), 0.04, 57), 'tarp');
+}
+
+function spine() {
+  const parts = [];
+  for (let i = 0; i < 8; i++) {
+    const z = (i - 3.5) * 0.06 * B, y = Math.sin(i * 0.55) * 0.02 * B;
+    parts.push(part(jitter(new THREE.IcosahedronGeometry(0.032 * B, 0).scale(1.3, 0.8, 0.75).translate(0, y, z), 0.006, 60 + i), 'bone'));
+    parts.push(part(new THREE.ConeGeometry(0.012 * B, 0.05 * B, 4).translate(0, y + 0.035 * B, z), 'bone'));
+  }
+  return merge(parts);
+}
+
 // name: [builder, physics class]
 const PIECES = {
   skull: [skull, 'bone'], ribs: [ribcage, 'bone'], pelvis: [pelvis, 'bone'],
@@ -439,6 +575,10 @@ const PIECES = {
   asph: [() => part(jitter(new THREE.BoxGeometry(1.05, 0.1, 0.72, 3, 1, 2), 0.06, 20, 0.02), 'asph'), 'heavy'],
   brick: [() => part(jitter(new THREE.BoxGeometry(0.34, 0.12, 0.17), 0.015, 22), 'brick'), 'heavy'],
   rebar: [rebar, 'heavy'], rubble: [rubble, 'heavy'],
+  crate: [crate, 'heavy'], pallet: [pallet, 'heavy'], drum: [() => drum(false), 'heavy'], drumUp: [() => drum(true), 'heavy'],
+  mattress: [mattress, 'soft'], cone: [cone, 'light'], tv: [tv, 'heavy'], bucket: [bucket, 'light'], cooler: [cooler, 'light'],
+  jerry: [jerrycan, 'light'], helmet: [helmet, 'light'], boot: [boot, 'soft'], cbag: [courierBag, 'soft'], bodybag: [bodybag, 'soft'],
+  spine: [spine, 'bone'],
 };
 
 // a courier who never made it, lying on their back, head toward +v: [piece, across, along, turn] (life-size metres)
@@ -448,9 +588,15 @@ const SKELETON = [
   ['arm', -0.22, 0.36, 0.25], ['arm', 0.22, 0.36, -0.2], ['forearm', -0.29, 0.07, 0.1], ['forearm', 0.3, 0.07, -0.15],
   ['cap', 0.26, 0.92, 0.7],
 ];
-const LOOSE_BONES = ['skull', 'skull', 'femur', 'femur', 'shin', 'shin', 'arm', 'forearm', 'pelvis', 'ribs'];
-const TRASH = ['bag', 'bag', 'bag', 'bag', 'sack', 'sack', 'box', 'box', 'suitcase', 'tire', 'news', 'news', 'paper', 'paper', 'can', 'can', 'bottle', 'rag', 'jacket'];
-const SMALL_TRASH = ['news', 'paper', 'can', 'can', 'bottle', 'bag', 'sack', 'box', 'rag', 'tire'];
+const LOOSE_BONES = ['skull', 'skull', 'femur', 'femur', 'shin', 'shin', 'arm', 'forearm', 'pelvis', 'ribs', 'spine', 'helmet', 'boot'];
+// a heap of the dead: bones over the bulk of body bags, couriers' bags and whatever they fell on
+const BONE_PILE = ['skull', 'skull', 'skull', 'femur', 'femur', 'femur', 'shin', 'shin', 'arm', 'arm', 'forearm', 'forearm', 'pelvis', 'pelvis', 'ribs', 'ribs', 'ribs', 'spine', 'spine', 'helmet', 'helmet', 'boot', 'jacket'];
+const BONE_BULK = ['bodybag', 'bodybag', 'bodybag', 'bodybag', 'cbag', 'crate', 'tire', 'pallet'];
+const TRASH = [
+  'bag', 'bag', 'bag', 'bag', 'sack', 'sack', 'box', 'box', 'box', 'suitcase', 'tire', 'tire', 'crate', 'crate', 'crate', 'pallet', 'drum', 'drumUp', 'drumUp',
+  'mattress', 'cone', 'tv', 'tv', 'bucket', 'cooler', 'jerry', 'news', 'paper', 'can', 'can', 'bottle', 'rag', 'jacket',
+];
+const SMALL_TRASH = ['news', 'paper', 'can', 'can', 'bottle', 'bag', 'sack', 'box', 'rag', 'tire', 'cone', 'bucket', 'jerry', 'crate', 'drumUp', 'tv'];
 const RUBBLE = ['conc', 'conc', 'conc2', 'conc2', 'asph', 'brick', 'brick', 'rebar', 'rubble', 'rubble'];
 
 export class Litter {
@@ -461,14 +607,14 @@ export class Litter {
     this.geos = {};
     const built = Object.entries(PIECES).map(([name, [make]]) => [name, make()]);
     const verts = built.reduce((n, [, g]) => n + g.attributes.position.count, 0);
-    this.mesh = new THREE.BatchedMesh(1600, verts, 0, mat);
+    this.mesh = new THREE.BatchedMesh(2600, verts, 0, mat);
     for (const [name, g] of built) {
       g.computeBoundingBox();
       const bb = g.boundingBox;
       this.geos[name] = {
         id: this.mesh.addGeometry(g), cls: CLS[PIECES[name][1]],
         // resting height of its centre, and a hit radius from its footprint
-        base: -bb.min.y + 0.012, r: Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.4,
+        base: -bb.min.y + 0.012, r: Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.4, ht: bb.max.y - bb.min.y,
       };
     }
     this.mesh.castShadow = true;
@@ -523,22 +669,62 @@ export class Litter {
       return null;
     };
     const out = [];
-    const put = (name, s, x, yaw, o = {}) => out.push({ name, s, x, yaw, h: o.h || 0, tx: o.tx || 0, tz: o.tz || 0 });
+    const put = (name, s, x, yaw, o = {}) => {
+      const e = { name, s, x, yaw, h: o.h || 0, tx: o.tx || 0, tz: o.tz || 0, under: o.under || null };
+      out.push(e);
+      return e;
+    };
+    const names = (n, list) => Array.from({ length: n }, () => pick(list));
     const skeleton = (s, x, yaw, mess) => {
       const cy = Math.cos(yaw), sy = Math.sin(yaw);
       for (const [n, u, v, turn] of SKELETON) {
         if (R() < mess * 0.35) continue; // carried off
         const du = u * B + rand(-1, 1) * mess * 0.3, dv = v * B + rand(-1, 1) * mess * 0.3;
-        put(n, s + du * sy + dv * cy, x + du * cy - dv * sy, yaw + turn + rand(-1, 1) * mess * 0.6);
+        // some died in their helmets, some with the bag still on
+        const name = n === 'cap' && R() < 0.5 ? 'helmet' : n;
+        put(name, s + du * sy + dv * cy, x + du * cy - dv * sy, yaw + turn + rand(-1, 1) * mess * 0.6);
+      }
+      if (R() < 0.4) {
+        const a = rand(0, 6.28), d = rand(0.6, 1.1);
+        put('cbag', s + Math.sin(a) * d, x + Math.cos(a) * d, rand(-3.14, 3.14));
       }
     };
-    // a heap: pieces thrown around a centre, stacked higher toward the middle and tipped every which way
-    const heap = (s, x, rad, n, list, tall) => {
-      for (let i = 0; i < n; i++) {
-        const a = R() * 6.28, d = Math.sqrt(R()) * rad, k = Math.max(0, 1 - d / rad);
-        const lift = k * tall * rand(0.4, 1);
-        put(pick(list), s + Math.sin(a) * d, x + Math.cos(a) * d, rand(-3.14, 3.14),
-          { h: lift, tx: lift > 0.05 ? rand(-0.6, 0.6) : 0, tz: lift > 0.05 ? rand(-0.6, 0.6) : 0 });
+    // A heap: the big things go down first and the rest is piled on them, up to `layers` deep,
+    // each piece resting (tipped) on the highest thing under it. Every piece remembers what holds it
+    // up, so knocking that out brings it down.
+    const heap = (s, x, rad, list, layers = 1, tilt = 0.45, onto = 0.7) => {
+      const G = this.geos;
+      list.sort((a, b) => G[b].r * G[b].ht - G[a].r * G[a].ht);
+      const placed = [];
+      const under = (ps, px, r) => placed.filter((q) => Math.hypot(q.s - ps, q.x - px) < (q.r + r) * 0.8);
+      for (const name of list) {
+        const g = G[name];
+        let got = null;
+        for (let t = 0; t < 10 && !got; t++) {
+          let ps, px;
+          const open = placed.filter((q) => q.layer < layers);
+          if (layers > 1 && open.length && R() < onto) {
+            // drop it on something already in the heap, nearer the middle more often
+            open.sort((a, b) => Math.hypot(a.s - s, a.x - x) - Math.hypot(b.s - s, b.x - x));
+            const q = open[Math.floor(Math.pow(R(), 1.6) * open.length)];
+            ps = q.s + rand(-0.5, 0.5) * q.r;
+            px = q.x + rand(-0.5, 0.5) * q.r;
+          } else {
+            const a = R() * 6.28, d = Math.sqrt(R()) * rad;
+            ps = s + Math.sin(a) * d;
+            px = x + Math.cos(a) * d;
+          }
+          let h = 0, layer = 0;
+          for (const q of under(ps, px, g.r)) if (q.top > h) { h = q.top; layer = q.layer; }
+          // thin things (bones, sheets) nest into what's under them: half a layer each
+          const next = layer + (g.ht < 0.18 ? 0.5 : 1);
+          if (next <= layers) got = { ps, px, h, layer: next };
+        }
+        if (!got) continue;
+        const holds = under(got.ps, got.px, g.r).filter((q) => q.top > got.h - 0.2).map((q) => q.e);
+        const tl = got.layer > 1 ? tilt : 0;
+        const e = put(name, got.ps, got.px, rand(-3.14, 3.14), { h: got.h, tx: rand(-tl, tl), tz: rand(-tl, tl), under: holds });
+        placed.push({ s: got.ps, x: got.px, r: g.r, top: got.h + g.ht * 0.8, layer: got.layer, e });
       }
     };
     const N = int(5, 6), span = (S1 - S0) / N;
@@ -551,29 +737,29 @@ export class Litter {
           const a = R() * 6.28, d = rand(0.8, 2.8);
           skeleton(b.s + Math.sin(a) * d, b.x + Math.cos(a) * d, R() * 6.28, rand(0.1, 0.6));
         }
-        heap(b.s, b.x, 2, int(18, 28), LOOSE_BONES, 0.5);
-        heap(b.s, b.x, 3.2, int(1, 3), ['cap', 'jacket', 'rag'], 0);
+        heap(b.s, b.x, 1.6, [...names(int(6, 9), BONE_BULK), ...names(int(36, 50), BONE_PILE)], 4, 0.45, 0.85);
+        heap(b.s, b.x, 3.2, names(int(2, 4), ['cap', 'jacket', 'rag', 'helmet', 'boot']));
       }
       // trash
       const t = find(S0 + span * (i + 0.55), S0 + span * (i + 0.95), 3.5);
       if (t) {
-        heap(t.s, t.x, 2.8, int(24, 38), TRASH, 0.5);
-        heap(t.s, t.x, 4, int(4, 8), ['news', 'paper', 'can', 'bottle'], 0);
+        heap(t.s, t.x, 2.6, names(int(34, 50), TRASH), 4);
+        heap(t.s, t.x, 4, names(int(5, 9), ['news', 'paper', 'can', 'bottle', 'cone', 'bucket']));
       }
     }
     for (let i = int(8, 11); i > 0; i--) {
       const p = find(S0, S1, 1.6);
       if (!p) continue;
       if (R() < 0.65) skeleton(p.s, p.x, R() * 6.28, rand(0, 0.5));
-      else heap(p.s, p.x, 1, int(2, 5), LOOSE_BONES, 0.15);
+      else heap(p.s, p.x, 1, names(int(3, 7), LOOSE_BONES), 2);
     }
     for (let i = int(10, 14); i > 0; i--) {
       const p = find(S0, S1, 1.3);
-      if (p) heap(p.s, p.x, 1.2, int(2, 6), SMALL_TRASH, 0.2);
+      if (p) heap(p.s, p.x, 1.2, names(int(3, 8), SMALL_TRASH), 2);
     }
     for (let i = int(8, 12); i > 0; i--) {
       const p = find(S0, S1, 1.5);
-      if (p) heap(p.s, p.x, 1.5, int(3, 7), RUBBLE, 0.1);
+      if (p) heap(p.s, p.x, 1.5, names(int(3, 7), RUBBLE), 2);
     }
     out.sort((a, b) => a.s - b.s);
     for (const o of out) {
@@ -583,14 +769,17 @@ export class Litter {
       const p = {
         name: o.name, cls: G.cls, r: G.r, base: G.base, L,
         s: o.s, x: o.x, h: o.h, yaw: o.yaw, tx: o.tx, tz: o.tz,
-        vs: 0, vx: 0, vh: 0, wy: 0, wt: 0, wr: 0, cool: 0, seed: R() * 6.28,
+        vs: 0, vx: 0, vh: 0, wy: 0, wt: 0, wr: 0, cool: 0, seed: R() * 6.28, above: null,
       };
+      o.piece = p;
       p.id = this.mesh.addInstance(G.id);
       const tint = rand(0.82, 1.08);
       this.mesh.setColorAt(p.id, this.col.setRGB(tint, tint * rand(0.97, 1.02), tint));
       this.place(p);
       this.pieces.push(p);
     }
+    // tell each piece what rests on it
+    for (const o of out) if (o.piece && o.under) for (const u of o.under) if (u.piece) (u.piece.above ||= []).push(o.piece);
   }
 
   place(p) {
@@ -618,7 +807,28 @@ export class Litter {
     p.wr = (R() - 0.5) * 20 * k * c.spin;
     p.cool = 0.5;
     this.active.add(p);
+    this.release(p);
     if (strength > 0.9) this.hits.push(p);
+  }
+
+  /** Whatever rested on p loses its footing: it slides off and drops, and so on up the stack. */
+  release(p) {
+    const list = p.above;
+    if (!list) return;
+    p.above = null;
+    const R = Math.random;
+    for (const q of list) {
+      if (this.active.has(q)) continue;
+      q.vs = p.vs * 0.35 + (R() - 0.5) * 0.8;
+      q.vx = p.vx * 0.35 + (R() - 0.5) * 1.4;
+      q.vh = 0.3 + R() * 0.8;
+      q.wt = (R() - 0.5) * 5;
+      q.wr = (R() - 0.5) * 5;
+      q.wy = (R() - 0.5) * 3;
+      q.cool = 0.15;
+      this.active.add(q);
+      this.release(q);
+    }
   }
 
   /** Hit-test against the bike and fly whatever was hit. Returns pieces hit hard this frame. */
@@ -635,7 +845,7 @@ export class Litter {
       for (let i = lo; i < list.length && list[i].s < P.s + 6; i++) {
         const p = list[i];
         const ds = p.s - P.s;
-        if (ds < -1.1 || ds > 1.3 || p.cool > 0 || p.h > 0.9) continue;
+        if (ds < -1.1 || ds > 1.3 || p.cool > 0 || p.h > 1.7) continue;
         const dx = p.x - P.x, ax = Math.abs(dx);
         if (ax < 0.42 + p.r) this.kick(p, P, dx, 1);
         else if (ax < 1.5 + p.r && P.v > 10 && p.cls.wake) this.kick(p, P, dx, p.cls.wake);
