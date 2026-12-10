@@ -19,6 +19,7 @@ const ALT_KICK_LEAD = 12; // m of flat side deck already beside the route at the
 // m over which a side deck finds its way back: merging in (level out, close in, its lane runs out),
 // closing in to a broken edge you drop off, or closing in to a building fallen across it
 const ALT_EXIT = { merge: 100, drop: 70, block: 60 };
+export const LINK_GAP = 14; // m of barrier smashed out where you can drop between the freeway and a side deck
 export const BLOCK_LEAD = 20; // m before its end where a fallen building's rubble throws you back
 
 export const SEC = { ROAD: 0, TUNNEL: 1, NARROW: 2, RAMP_UP: 3, RAMP_DOWN: 4 };
@@ -342,38 +343,17 @@ export function generateLevel(level, seed) {
     const swA = kick + 40, swB = s1 - exitLen - 10;
     if (swB - swA > 90 && rng.chance(t ? 0.25 : 0.6)) Object.assign(par, { swing: rng.range(8, 22), swA, swB });
     parallels.push(par);
-    // the kicker: a wreck with a slab leaned on it in the lane nearest the side deck, turned toward it
-    const kx = side * (lanes[kick] * LANE_W / 2 - LANE_W / 2);
-    hazards.push({ type: 'ramp', model: 'car_sedan', s: kick, x: kx, hl: 2.3, hw: 1.3, rot: side * 0.2, alt: par });
-    // keep the run-up, the take-off and the way back clear
-    const backS = s1 - exitLen * (exit === 'merge' ? 0.35 : 0.65);
-    for (let i = hazards.length - 1; i >= 0; i--) {
-      const h = hazards[i];
-      if (h.alt === par) continue;
-      if ((h.s > kick - 22 && h.s < kick + 12 && Math.abs(h.x - kx) < 4.5) || (h.s > backS && h.s < s1 + 25 && side * h.x > -LANE_W)) hazards.splice(i, 1);
-    }
-    const clear = (a, b) => (g) => g.s1 < a || g.s0 > b;
-    for (const [a, b] of [[kick - 30, kick + 20], [backS - 10, s1 + 25]]) {
-      const keep = gaps.filter(clear(a, b));
-      gaps.length = 0;
-      gaps.push(...keep);
-    }
-    // no broken edge on that side: the barrier there is what you jump, and where you come back
-    const keepE = edges.filter((e) => e.side !== side || e.s1 < s0 || e.s0 > s1 + 25);
-    edges.length = 0;
-    edges.push(...keepE);
   }
-  hazards.sort((a, b) => a.s - b.s);
 
   // ---- 7) twin decks: a second freeway running beside the route at another height, its ends
   // peeling away as ramps (REF 050_anim.blend interchange) ----
   for (const d of districts) {
     if (!rng.chance({ stack: 0.95, canyon: 0.75, flooded: 0.6, jungle: 0.45 }[d.kind])) continue;
     for (let tries = 0; tries < 12; tries++) {
-      const len = Math.round(rng.range(150, 300));
+      const len = Math.round(rng.range(220, 340));
       const p0 = Math.round(rng.range(d.s0 - 60, d.s1 - 100));
       const p1 = Math.min(p0 + len, rampDownS - 190); // clear of the freeway that runs on past the exit
-      if (p0 < 220 || p1 - p0 < 130) continue;
+      if (p0 < 220 || p1 - p0 < 200) continue;
       if (sections.some((sc) => p1 > sc.s0 - 40 && p0 < sc.s1 + 40)) continue;
       if (parallels.some((q) => p1 > q.s0 - 30 && p0 < q.s1 + 30)) continue;
       // the peeling ramp ends must not run into a crossing deck
@@ -381,11 +361,54 @@ export function generateLevel(level, seed) {
       // on the right it can ride higher or lower; on the camera side only lower, so it never hides the road
       const side = rng.chance(0.72) ? 1 : -1;
       const dy = side > 0 ? rng.pick([-4, -3, 3.5, 4]) : rng.range(-4.8, -4);
-      parallels.push({ s0: p0, s1: p1, side, dy, gap: rng.range(1.2, 4.5), lanes: rng.int(2, 3), peel: 64, seed: rng.int(1, 1e9) });
+      // rideable like the side decks: it swings in from the ground and finds its way back to the route
+      const exit = rng.weighted({ merge: 4, drop: dy > 0 ? 4 : 0, block: 3 });
+      parallels.push({ s0: p0, s1: p1, side, dy, gap: rng.range(1.2, 4.5), lanes: rng.int(2, 3), peel: 64, merge: ALT_EXIT[exit], exit, alt: true, seed: rng.int(1, 1e9) });
       break;
     }
   }
   parallels.sort((a, b) => a.s0 - b.s0);
+
+  // ---- 8) ways on and off every side deck along its length. Up to a higher deck: a kicker ramp
+  // (a wreck with a slab on it). Down to a lower one: a gap smashed in the barrier to drop through.
+  // So the freeway gets ramps to higher decks and gaps beside lower ones, and each deck gets gaps
+  // down to the freeway if it runs higher, or ramps back up if it runs lower. ----
+  for (const par of parallels) {
+    const { side, s1 } = par;
+    const links = (par.links = []);
+    let s = par.kick ?? par.s0 + par.peel + rng.range(10, 30);
+    const end = s1 - par.merge - 8;
+    for (let dir = 'on'; s < end; s += rng.range(38, 65)) {
+      if (par.swing && s > par.swA - 15 && s < par.swB + 15) continue; // only where it runs close alongside
+      links.push({ s: Math.round(s), dir, kind: (dir === 'on') === par.dy > 0 ? 'ramp' : 'gap' });
+      dir = dir === 'on' ? 'off' : 'on';
+    }
+    const clearHz = (test) => { for (let i = hazards.length - 1; i >= 0; i--) if (!hazards[i].alt && test(hazards[i])) hazards.splice(i, 1); };
+    const clearGaps = (a, b) => { const keep = gaps.filter((g) => g.s1 < a || g.s0 > b); gaps.length = 0; gaps.push(...keep); };
+    for (const l of links) {
+      if (l.dir === 'on' && l.kind === 'ramp') {
+        // a kicker in the freeway's lane nearest the deck, turned toward it: keep its run-up clear
+        const kx = side * (lanes[l.s] * LANE_W / 2 - LANE_W / 2);
+        clearHz((h) => h.s > l.s - 22 && h.s < l.s + 12 && Math.abs(h.x - kx) < 4.5);
+        clearGaps(l.s - 30, l.s + 20);
+        hazards.push({ type: 'ramp', model: 'car_sedan', s: l.s, x: kx, hl: 2.3, hw: 1.3, rot: side * 0.2, alt: par });
+      } else if (l.dir === 'on') {
+        clearHz((h) => h.s > l.s - 15 && h.s < l.s + LINK_GAP + 5 && side * h.x > 0);
+      } else {
+        // coming back down (or up) onto the freeway: a clear lane to land in
+        clearHz((h) => h.s > l.s - 5 && h.s < l.s + 50 && side * h.x > -LANE_W);
+        clearGaps(l.s - 5, l.s + 50);
+      }
+    }
+    // the way home at the end, and no broken edge on that side: the barrier is what you jump or drop through
+    const backS = s1 - par.merge * (par.exit === 'merge' ? 0.35 : 0.65);
+    clearHz((h) => h.s > backS && h.s < s1 + 25 && side * h.x > -LANE_W);
+    clearGaps(backS - 10, s1 + 25);
+    const keepE = edges.filter((e) => e.side !== side || e.s1 < par.s0 || e.s0 > s1 + 25);
+    edges.length = 0;
+    edges.push(...keepE);
+  }
+  hazards.sort((a, b) => a.s - b.s);
 
   // scenery seed per chunk is derived from the level seed
   const avgSpeed = D.vmax * 0.66;

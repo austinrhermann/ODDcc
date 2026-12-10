@@ -2,7 +2,7 @@
 // crashes (they cost speed, never end the run), skid marks, the headlight (a spot light plus a
 // painted pool on the road) and exhaust. Moves along the route in track space (s along, x across).
 import * as THREE from 'three';
-import { frameAt, SHOULDER, GROUND_Y, LANE_W, gapSpan, edgeBite, deckShape, BLOCK_LEAD } from './track.js';
+import { frameAt, SHOULDER, GROUND_Y, LANE_W, gapSpan, edgeBite, deckShape, BLOCK_LEAD, LINK_GAP } from './track.js';
 import { toonMaterial, glowMaterial, glowSprite, beamTexture } from './materials.js';
 import { Skids } from './skids.js';
 import { LITTER_LAYER } from './litter.js';
@@ -295,7 +295,11 @@ export class Player {
       this.deckOff = sh.off;
       const par = this.deck, side = par.side;
       const edge = side * (sh.off * side - sh.half - SHOULDER + sh.bite); // a broken inner edge
-      if (sh.broken && side * (this.x - edge) < 0.15) this.hopBack(F, false);
+      const gap = this.linkAt(par, 'off', 'gap');
+      const ramp = this.offRamp(par);
+      if ((sh.broken || gap) && side * (this.x - edge) < 0.15) this.hopBack(F, false);
+      // a kicker on a lower deck: back up and over onto the freeway
+      else if (ramp) this.hopBack(F, true, ramp);
       // the deck runs out at its crumbled tip, or rubble from a fallen building throws you back
       else if (par.exit === 'drop' && this.s > par.s1 - 7) this.hopBack(F, false);
       else if (par.exit === 'block' && this.s > par.s1 - BLOCK_LEAD) this.hopBack(F, true);
@@ -310,12 +314,15 @@ export class Player {
         if (sh.joined) this.x += (outer - this.x) * Math.min(1, dt * 5);
         else this.wall(outer, dt);
       }
-      else if (!sh.joined && !sh.broken && side * (this.x - inner) < 0) this.wall(inner, dt);
+      else if (!sh.joined && !sh.broken && !this.linkAt(this.deck, 'off', 'gap') && side * (this.x - inner) < 0) this.wall(inner, dt);
       if ((sh.joined && side * this.x < lim) || this.s >= this.deck.s1) { this.deck = null; this.deckY = 0; this.deckOff = undefined; }
     } else if (!this.hop && !this.deck) {
       // where the edge has broken away there is no barrier to stop you riding off
       const open = this.brokenSide(this.x);
-      if (Math.abs(this.x) > lim && !open) this.wall(Math.sign(this.x) * lim, dt);
+      // a gap smashed in the barrier beside a lower side deck: ride through it and drop onto the deck
+      const below = Math.abs(this.x) > lim ? this.dropTo(Math.sign(this.x)) : null;
+      if (below) this.hopOn(below);
+      else if (Math.abs(this.x) > lim && !open) this.wall(Math.sign(this.x) * lim, dt);
     }
     this.steerVis += (steer * Math.min(1, this.v / 8) - this.steerVis) * Math.min(1, dt * 6);
 
@@ -359,8 +366,9 @@ export class Player {
    * Back to the route from a side deck: off its broken edge or crumbled end (a drop, or a small
    * hop down), or thrown up and over by the rubble of a building fallen across it.
    */
-  hopBack(F, rubble) {
+  hopBack(F, rubble, ramp = null) {
     const side = this.deck.side;
+    if (ramp) this.yAir += ramp.rise * 0.6;
     this.yAir += this.deckY;
     this.deck = null;
     this.deckY = 0;
@@ -371,7 +379,45 @@ export class Player {
       this.vy = 1.5;
       this.hop.T = (this.vy + Math.sqrt(this.vy * this.vy + 2 * G * this.yAir)) / G;
     } else this.vy = (G * HOP_TIME * HOP_TIME / 2 - this.yAir) / HOP_TIME;
-    this.emit(rubble ? 'bump' : 'jump', {});
+    this.emit(rubble && !ramp ? 'bump' : 'jump', {});
+  }
+
+  /** The link of this kind and direction on a side deck that the bike is beside now, if any. */
+  linkAt(par, dir, kind) {
+    for (const l of par.links || []) if (l.dir === dir && l.kind === kind && this.s >= l.s && this.s <= l.s + LINK_GAP) return l;
+    return null;
+  }
+
+  /** A lower side deck on this side with a gap in the freeway's barrier here. */
+  dropTo(side) {
+    for (const par of this.L.parallels) if (par.side === side && this.linkAt(par, 'on', 'gap')) return par;
+    return null;
+  }
+
+  /** Off the freeway through a barrier gap, down onto a lower side deck. */
+  hopOn(par) {
+    const sh = deckShape(this.L, par, this.s, this.sh || (this.sh = {}));
+    this.deck = par;
+    this.deckY = sh.dy;
+    this.deckOff = undefined;
+    this.yAir = Math.max(0, this.yAir) - sh.dy;
+    this.vy = 1.2;
+    this.hop = { t: 0, x0: this.x, T: (this.vy + Math.sqrt(this.vy * this.vy + 2 * G * Math.max(0.1, this.yAir))) / G };
+    this.emit('jump');
+  }
+
+  /**
+   * On a lower side deck: the kicker the bike is riding up now (null if none), or a crash if it
+   * ploughed into the wreck under it instead.
+   */
+  offRamp(par) {
+    for (const l of par.links || []) {
+      if (l.dir !== 'off' || l.kind !== 'ramp' || l.back === undefined || l.used) continue;
+      const ds = this.s - l.s, dx = this.x - l.x;
+      if (Math.abs(dx) < 1.25 && ds > l.back - 0.4 && ds < l.slabTop - 0.6) { l.used = true; return l; }
+      if (Math.abs(ds) < 2.4 && Math.abs(dx) < 1.45 && this.invuln <= 0) { l.used = true; this.crash(l, dx); }
+    }
+    return null;
   }
 
   /** Scrape along a barrier at x = at. */
@@ -460,6 +506,7 @@ export class Player {
     // ramps behind the drop can be used again
     this.hazardIdx = 0;
     for (const h of L.hazards) if (h.type === 'ramp' && h.s > this.s) h.used = false;
+    for (const par of L.parallels) for (const l of par.links || []) if (l.s > this.s) l.used = false;
     this.emit('respawn');
   }
 

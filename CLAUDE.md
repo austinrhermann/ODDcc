@@ -72,7 +72,10 @@ URL parameters:
     its wreck in world.js (`rampFit`), which sets `back`, `slabTop` and `rise` for the jump check.
   - **Side decks** (`parallels` with `alt: true`) run higher or lower beside the route: on the
     inside of a bend, where they are a real shortcut, or on a straight, where they may swing out
-    and back (`swing`). A kicker ramp (a hazard with `alt` set) hops the bike across. Each deck
+    and back (`swing`). Every twin deck is one too. Along each deck, `par.links` alternate ways
+    on and off every 40–65 m: kicker ramps up to a higher level (on the freeway, a hazard with
+    `alt` set; on a lower deck, built by `deckRamp`) and gaps smashed in the barrier to drop down
+    (`LINK_GAP` m long). Each deck
     has an `exit`: `merge` (joins the freeway), `drop` (a broken inner edge and crumbled end you
     fall off, higher decks only) or `block` (a building fallen across it; its rubble throws you
     back). `deckShape(L, par, s)` in track.js is the one source for the deck's offset, height,
