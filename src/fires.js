@@ -52,7 +52,7 @@ function haloMaterial(o) {
 // size in metres, op = opacity in daylight and the extra added in dark or fog, y above the roof
 const GLOW = [
   { color: '#ff6a1c', size: 17, op: [0.1, 0.32], y: 0.4, pull: 0.4 },
-  { color: '#ffb04a', size: 4.6, op: [0.35, 0.45], y: 0.2, pull: 0.5, add: true },
+  { color: '#ffb04a', size: 4.6, op: [0.21, 0.27], y: 0.2, pull: 0.5, add: true },
 ];
 
 function flameSheet() {
