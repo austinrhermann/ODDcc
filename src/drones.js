@@ -26,7 +26,7 @@ const RIVAL_PACE = 0.96; // its cruising speed, as a share of the bike's top spe
 const RIVAL_MAX_LEAD = 200; // m: the furthest ahead it gets before the last stretch
 const RIVAL_SPRINT = 320; // m from the exit where it boosts whenever the race is close
 // a smaller tank than the bike's (5 s), so a courier who boosts well can pull away from it
-const RIVAL_BOOST_TIME = 3, RIVAL_BOOST_REFILL = 10;
+const RIVAL_BOOST_TIME = 1.5, RIVAL_BOOST_REFILL = 20; // s a full tank lasts, s to refill it (halved and doubled from 3 and 10)
 const RIVAL_CHASE = 100; // m: how far ahead the courier gets before it starts chasing harder
 // Explosion palette from REF "crasehd drone.png": navy wreckage, acid-yellow and rust-red bits, plus flame.
 const FX = {
