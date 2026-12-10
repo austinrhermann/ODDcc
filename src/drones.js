@@ -433,6 +433,23 @@ export class Drones {
     }
   }
 
+  /** Boost: flame licks and dark smoke blown back out of the exhaust. fwd is the bike's heading. */
+  exhaust(p, fwd, v, dt) {
+    this.exT = (this.exT || 0) - dt;
+    if (this.exT > 0) return;
+    this.exT = 0.018;
+    const R = this.rng;
+    const back = (k) => [fwd.x * v * k + R.range(-0.3, 0.3), R.range(0.1, 0.6), fwd.z * v * k + R.range(-0.3, 0.3)];
+    // the flame trails a metre or two behind the pipe: it moves with the bike, just a little slower
+    this.sprite(this.v3.copy(p), { tex: 'flame', color: R.pick([FX.yellow, FX.orange, FX.orange]), size: [1.3, 0.35], max: R.range(0.14, 0.22), vel: back(0.8) });
+    if (R.chance(0.7)) {
+      this.sprite(this.v3.copy(p), {
+        tex: 'puff', color: R.chance(0.6) ? FX.smoke : FX.smoke2, size: [0.6, R.range(2.4, 3.6)], max: R.range(0.7, 1.1),
+        vel: back(0.7), drag: 1.6, opacity: 0.6, fadeIn: 0.05,
+      });
+    }
+  }
+
   /** Pale tyre smoke left hanging where the bike skids; k is skid strength (0..1). */
   tireSmoke(p, k, dt) {
     this.smokeT = (this.smokeT || 0) - dt;

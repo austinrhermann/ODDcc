@@ -5,6 +5,9 @@ export const LANE_W = 3.6;
 export const SHOULDER = 0.7;
 export const DECK_Y = 0;
 export const GROUND_Y = -14;
+// the off-ramp loop drops to this level, low enough to pass under the freeway it just left
+export const EXIT_Y = -8.5;
+const EXIT_LOOP = 120; // metres of the ~270° loop
 export const BARRIER_H = 0.95;
 
 export const SEC = { ROAD: 0, TUNNEL: 1, NARROW: 2, RAMP_UP: 3, RAMP_DOWN: 4 };
@@ -78,9 +81,12 @@ export function generateLevel(level, seed) {
   }
   push(SEC.ROAD, 140, 0, 2);
   push(SEC.ROAD, 60, 0, 1, { approach: true });
-  // off-ramp: bear right and drop to street level
-  push(SEC.RAMP_DOWN, 190, -0.5, 1, { dir: -1 });
-  push(SEC.RAMP_DOWN, 40, 0, 1, { tail: true });
+  // off-ramp after REF 050_anim.blend: peel off, then a ~270° loop to the right that drops
+  // and runs back under the freeway it left. The delivery counts at the start of the ramp;
+  // the ride down it is the closing shot.
+  push(SEC.RAMP_DOWN, 24, 0, 1, { exit: true });
+  push(SEC.RAMP_DOWN, EXIT_LOOP, -Math.PI * 1.5, 1, { exit: true });
+  push(SEC.RAMP_DOWN, 90, 0, 1, { tail: true });
 
   // ---- 2) sample the centerline ----
   const total = segs.reduce((a, s) => a + s.len, 0);
@@ -125,13 +131,22 @@ export function generateLevel(level, seed) {
       const t = (i - sg.s0) / sg.len;
       y = GROUND_Y + (DECK_Y - GROUND_Y) * smooth(t);
     } else if (sg.type === SEC.RAMP_DOWN) {
-      y = sg.tail ? GROUND_Y : DECK_Y + (GROUND_Y - DECK_Y) * smooth((i - sg.s0) / sg.len);
+      const e0 = segs[segs.length - 3].s0, e1 = segs[segs.length - 2].s1;
+      y = sg.tail ? EXIT_Y : DECK_Y + (EXIT_Y - DECK_Y) * smooth((i - e0) / (e1 - e0));
     }
     py[i] = y;
   }
 
-  const exitS = segs[segs.length - 1].s0 + 12;
-  const rampDownS = segs[segs.length - 2].s0;
+  // the delivery point is where the off-ramp leaves the freeway; endS is the bottom of the closing ride
+  const rampDownS = segs[segs.length - 3].s0;
+  const exitS = rampDownS;
+  const endS = segs[segs.length - 1].s0 + 45;
+  // closing shot: high and wide like REF 050's ISO camera, looking down on the loop
+  const loop = segs[segs.length - 2];
+  let cx = 0, cz = 0;
+  for (let i = loop.s0; i < loop.s1; i++) { cx += px[i]; cz += pz[i]; }
+  cx /= loop.len; cz /= loop.len;
+  const exitView = { x: cx, y: (DECK_Y + EXIT_Y) / 2, z: cz, heading: hd[rampDownS] };
 
   // ---- 3) hazards ----
   const hazards = [];
@@ -262,6 +277,12 @@ export function generateLevel(level, seed) {
       want--;
     }
   }
+  // the freeway carries straight on past the off-ramp, beside the courier's lane; the exit loop
+  // drops and runs back under it (REF 050). Built like an overpass, offset to the left.
+  crossings.push({
+    s: rampDownS, over: true, dy: 0, off: -13, ang: hd[rampDownS], lanes: 3, lenL: 96, lenR: 260,
+    seed: (seed * 7 + 13) >>> 0, wet: false, kind: 'canyon', keep: true,
+  });
   crossings.sort((a, b) => a.s - b.s);
 
   // ---- 6) twin decks: a second freeway running beside the route at another height, its ends
@@ -272,7 +293,7 @@ export function generateLevel(level, seed) {
     for (let tries = 0; tries < 12; tries++) {
       const len = Math.round(rng.range(150, 300));
       const p0 = Math.round(rng.range(d.s0 - 60, d.s1 - 100));
-      const p1 = Math.min(p0 + len, rampDownS - 120);
+      const p1 = Math.min(p0 + len, rampDownS - 190); // clear of the freeway that runs on past the exit
       if (p0 < 220 || p1 - p0 < 130) continue;
       if (sections.some((sc) => p1 > sc.s0 - 40 && p0 < sc.s1 + 40)) continue;
       if (parallels.some((q) => p1 > q.s0 - 30 && p0 < q.s1 + 30)) continue;
@@ -290,11 +311,12 @@ export function generateLevel(level, seed) {
   // scenery seed per chunk is derived from the level seed
   const avgSpeed = D.vmax * 0.66;
   const timeLimit = Math.ceil(exitS / avgSpeed + 14);
-  const rivalTime = timeLimit * 0.8;
+  // the 0-MEGA drone is twice as quick as it used to be: beating it is a bonus, not the goal
+  const rivalTime = timeLimit * 0.4;
 
   return {
     level, seed, D, n, total, px, pz, py, hd, lanes, type, turnIdx, segs, sections, turns, hazards,
-    districts, crossings, parallels, gaps, edges, exitS, rampDownS, timeLimit, rivalSpeed: exitS / rivalTime, turnCount: D.turns,
+    districts, crossings, parallels, gaps, edges, exitS, rampDownS, endS, exitView, timeLimit, rivalSpeed: exitS / rivalTime, turnCount: D.turns,
   };
 }
 

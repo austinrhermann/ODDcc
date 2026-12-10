@@ -9,9 +9,11 @@ export const CAM_DEFAULTS = { dist: 15.5, pull: 0.256, height: 26, swing: 39, fo
 // road runs out to a horizon near the top. eye is in the bike's own space (+z forward).
 // near clips away the rider's own back and neck right under the eye, leaving the arms and bars.
 // Portrait screens tilt up (pitchTall) so the road keeps the top of a tall screen.
-const FPV = { eye: new THREE.Vector3(0.17, 1.58, -0.14), pitch: -0.42, pitchTall: -0.26, fov: 64, near: 0.36 };
+const FPV = { eye: new THREE.Vector3(0.17, 1.72, -0.14), pitch: -0.42, pitchTall: -0.26, fov: 64, near: 0.36 };
 const BLEND_TIME = 1.7;
-const BLEND_OUT = 1.0; // lifting back out of first person after a tunnel is quicker, so the open sky is behind you sooner
+const BLEND_OUT = 1.0;
+const OUTRO_BLEND = 2.4; // seconds to lift into the closing shot
+const OUTRO = { elev: 44, dist: 92, fov: 36 }; // lifting back out of first person after a tunnel is quicker, so the open sky is behind you sooner
 
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
@@ -25,6 +27,11 @@ export class CameraRig {
     this.cam = new THREE.PerspectiveCamera(this.iso.fov, aspect, 0.5, 1200);
     this.mode = 'iso';
     this.k = 0; // 0 = iso, 1 = fpv
+    this.o = 0; // 0..1 into the closing shot over the off-ramp
+    this.outro = null; // { x, y, z, heading } of the exit loop while the closing shot plays
+    this.outroPos = new THREE.Vector3();
+    this.outroLook = new THREE.Vector3();
+    this.outroQ = new THREE.Quaternion();
     this.yaw = null;
     this.shake = 0;
     this.F = {};
@@ -112,6 +119,29 @@ export class CameraRig {
       : Math.min(100, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.fpv.fov) / 2) * 1.5 / a)));
     this.cam.fov = THREE.MathUtils.lerp(I.fov, fpvFov, e);
     this.cam.near = THREE.MathUtils.lerp(0.5, this.fpv.near, e);
+
+    // ---- closing shot: lift away to a high, wide view of the off-ramp loop, like REF 050's
+    // ISO camera, and watch the courier ride down it ----
+    const oT = this.outro ? 1 : 0;
+    this.o = instant ? oT : this.o + THREE.MathUtils.clamp(oT - this.o, -dt / OUTRO_BLEND, dt / OUTRO_BLEND);
+    if (this.o > 0 && this.outro) {
+      const V = this.outro, eo = ease(this.o);
+      const f = new THREE.Vector3(Math.sin(V.heading), 0, Math.cos(V.heading));
+      const r = new THREE.Vector3(-Math.cos(V.heading), 0, Math.sin(V.heading));
+      // from outside the loop, a little ahead of the split, so the freeway runs across the back of the frame
+      const dir = r.multiplyScalar(0.85).addScaledVector(f, 0.3).normalize();
+      const elev = THREE.MathUtils.degToRad(OUTRO.elev);
+      const dist = OUTRO.dist * (this.distScale || 1);
+      // keep the courier in frame: aim between the loop's middle and the bike
+      this.outroLook.set(V.x, V.y, V.z).lerp(P.root.position, 0.35);
+      this.outroPos.set(V.x, V.y, V.z).addScaledVector(dir, Math.cos(elev) * dist);
+      this.outroPos.y += Math.sin(elev) * dist;
+      this.m.lookAt(this.outroPos, this.outroLook, this.up);
+      this.outroQ.setFromRotationMatrix(this.m);
+      pos.lerp(this.outroPos, eo);
+      this.cam.quaternion.slerp(this.outroQ, eo);
+      this.cam.fov = THREE.MathUtils.lerp(this.cam.fov, OUTRO.fov, eo);
+    }
 
     if (this.shake > 0) {
       this.shake = Math.max(0, this.shake - dt * 2.5);

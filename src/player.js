@@ -5,8 +5,12 @@ import { Skids } from './skids.js';
 
 const WHEELIE_MAX = Math.PI / 4; // 45°
 // where the rear tyre touches the road, in the bike's own space: the wheelie pivot
-const REAR_CONTACT = new THREE.Vector3(0.07, -0.05, -0.76);
-const FRONT_CONTACT = new THREE.Vector3(0.08, -0.05, 0.85);
+// the REF bike's tyres reach 12-15 cm below its origin; lift it so only the rubber meets the road
+const RIDE_LIFT = 0.14;
+const REAR_CONTACT = new THREE.Vector3(0.07, 0.02, -0.76);
+const FRONT_CONTACT = new THREE.Vector3(0.08, 0.0, 0.85);
+// tip of the exhaust (rear of the Metal001 pipe, on the bike's left), in lean space
+const EXHAUST = new THREE.Vector3(0.32, 0.51, -0.64);
 // boost: a full tank lasts this many seconds of holding the button, and refills on its own after a pause
 const BOOST_TIME = 5;
 const BOOST_REFILL = 10;
@@ -47,7 +51,9 @@ export class Player {
     this.body.position.copy(REAR_CONTACT).negate();
     this.pivot.add(this.body);
     this.lean = new THREE.Group();
+    this.lean.position.y = RIDE_LIFT;
     this.body.add(this.lean);
+    this.exhaustPos = new THREE.Vector3();
     this.skids = new Skids(scene);
     this.skid = { rear: 0, front: 0 };
     this.rearPos = new THREE.Vector3();
@@ -224,6 +230,8 @@ export class Player {
     const cap = this.headHidden ? 0.26 : WHEELIE_MAX;
     let want = 0;
     if (throttle && this.yAir <= 0 && this.crashT <= 0) want = THREE.MathUtils.clamp((acc - 6) / 10, 0, 1) * cap * (1 - 0.5 * Math.abs(input.steer));
+    // boosting always stands the bike up on its back wheel
+    if (this.boosting && this.yAir <= 0) want = Math.max(want, cap * (0.72 + 0.06 * Math.sin(this.s * 0.15)) * (1 - 0.35 * Math.abs(input.steer)));
     this.wheelieV += ((want - this.wheelie) * 38 - this.wheelieV * 7.5) * dt;
     this.wheelie += this.wheelieV * dt;
     // the front tyre slaps back down with a little bounce
@@ -279,6 +287,8 @@ export class Player {
     this.checkFall(F);
     this.pose(dt, F);
     this.updateSkids(F);
+    this.lean.updateWorldMatrix(true, false);
+    this.lean.localToWorld(this.exhaustPos.copy(EXHAUST));
   }
 
   /** Is the barrier missing on the side of x here (a broken-off edge)? */

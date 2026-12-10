@@ -25,30 +25,31 @@ const DRESS = {
 
 // Building rows per district, after REF 050_anim.blend: mid-rise blocks packed tight against the
 // decks so the camera looks down onto their roofs (water towers, TV antennas), with a few taller
-// blocks behind. h is total height above the ground; the deck runs 14 m up. Near-left blocks stay
-// below the deck because the camera sits behind and left of the courier.
+// blocks behind. h is total height above the ground; the deck runs 14 m up. The camera sits behind
+// and left of the courier, so every left-hand (side -1) block is kept low: the near rows stay well
+// under the deck and the back rows barely clear it.
 const ROWS = {
   canyon: [
     { side: 1, gap: [1.2, 4], w: [14, 28], d: [14, 24], h: [12, 30], alley: [1, 4], p: 0.95, mats: [1, 0, 3, 2] },
     { side: 1, gap: [26, 40], w: [16, 30], d: [16, 26], h: [26, 52], alley: [2, 8], p: 0.8, mats: [1, 3, 2] },
-    { side: -1, gap: [1.5, 5], w: [12, 24], d: [12, 20], h: [7, 14.5], alley: [1, 5], p: 0.9, mats: [0, 2, 3] },
-    { side: -1, gap: [20, 32], w: [14, 28], d: [14, 24], h: [18, 40], alley: [2, 9], p: 0.8, mats: [1, 3, 0] },
+    { side: -1, gap: [1.5, 5], w: [12, 24], d: [12, 20], h: [5, 10], alley: [1, 5], p: 0.9, mats: [0, 2, 3] },
+    { side: -1, gap: [20, 32], w: [14, 28], d: [14, 24], h: [9, 19], alley: [2, 9], p: 0.8, mats: [1, 3, 0] },
   ],
   stack: [
     { side: 1, gap: [4, 12], w: [14, 26], d: [12, 22], h: [10, 26], alley: [4, 14], p: 0.7, mats: [0, 2, 1] },
     { side: 1, gap: [30, 46], w: [16, 28], d: [14, 24], h: [24, 46], alley: [4, 12], p: 0.6, mats: [1, 3] },
-    { side: -1, gap: [3, 8], w: [10, 20], d: [10, 18], h: [6, 13], alley: [4, 12], p: 0.6, mats: [0, 2, 3] },
-    { side: -1, gap: [24, 38], w: [12, 24], d: [12, 22], h: [16, 36], alley: [4, 12], p: 0.6, mats: [0, 1, 2] },
+    { side: -1, gap: [3, 8], w: [10, 20], d: [10, 18], h: [4, 9], alley: [4, 12], p: 0.6, mats: [0, 2, 3] },
+    { side: -1, gap: [24, 38], w: [12, 24], d: [12, 22], h: [8, 18], alley: [4, 12], p: 0.6, mats: [0, 1, 2] },
   ],
   flooded: [
     { side: 1, gap: [5, 14], w: [12, 24], d: [10, 20], h: [10, 26], alley: [6, 20], p: 0.6, mats: [0, 1, 2, 3] },
-    { side: -1, gap: [5, 14], w: [10, 18], d: [8, 16], h: [5, 12], alley: [6, 18], p: 0.5, mats: [0, 2, 3] },
-    { side: -1, gap: [26, 40], w: [12, 24], d: [12, 22], h: [14, 34], alley: [6, 18], p: 0.5, mats: [1, 3] },
+    { side: -1, gap: [5, 14], w: [10, 18], d: [8, 16], h: [4, 8], alley: [6, 18], p: 0.5, mats: [0, 2, 3] },
+    { side: -1, gap: [26, 40], w: [12, 24], d: [12, 22], h: [7, 17], alley: [6, 18], p: 0.5, mats: [1, 3] },
   ],
   jungle: [
     { side: 1, gap: [8, 24], w: [10, 20], d: [8, 16], h: [6, 18], alley: [10, 30], p: 0.4, mats: [0, 2, 3] },
-    { side: -1, gap: [6, 20], w: [8, 16], d: [8, 14], h: [4, 10], alley: [10, 30], p: 0.35, mats: [0, 2] },
-    { side: -1, gap: [26, 44], w: [12, 22], d: [12, 20], h: [10, 24], alley: [10, 26], p: 0.3, mats: [1, 3] },
+    { side: -1, gap: [6, 20], w: [8, 16], d: [8, 14], h: [3, 7], alley: [10, 30], p: 0.35, mats: [0, 2] },
+    { side: -1, gap: [26, 44], w: [12, 22], d: [12, 20], h: [6, 15], alley: [10, 26], p: 0.3, mats: [1, 3] },
   ],
 };
 
@@ -211,7 +212,9 @@ export class World {
     const L = this.L;
     if (!L) return;
     toonUniforms.uTime.value = performance.now() / 1000;
-    const first = Math.max(0, Math.floor((s - 70) / CHUNK));
+    let first = Math.max(0, Math.floor((s - 70) / CHUNK));
+    // the closing shot looks back over the whole off-ramp: keep it standing behind the courier
+    if (s > L.rampDownS - 60) first = Math.min(first, Math.floor((L.rampDownS - 200) / CHUNK));
     const last = Math.min(Math.floor((L.n - 2) / CHUNK), Math.floor((s + 300) / CHUNK));
     for (const [k, c] of this.chunks) if (k < first || k > last) { this.disposeGroup(c.group); this.chunks.delete(k); }
     let built = false;
@@ -219,7 +222,7 @@ export class World {
       if (!this.chunks.has(k)) { this.chunks.set(k, this.buildChunk(k)); built = true; break; }
     }
     for (const c of L.crossings) {
-      const live = c.s > s - 130 && c.s < s + 330;
+      const live = c.keep ? c.s < s + 330 : c.s > s - 130 && c.s < s + 330;
       if (live && !this.crossObjs.has(c) && !built) { this.crossObjs.set(c, this.buildCrossing(c)); built = true; }
       else if (!live && this.crossObjs.has(c)) { this.disposeGroup(this.crossObjs.get(c)); this.crossObjs.delete(c); }
     }
@@ -515,6 +518,8 @@ export class World {
       frameAt(this.L, s, F);
       const h = F.pos.y - DECK_T - GROUND_Y;
       if (h < 2) continue;
+      // the exit loop runs back under its own ramp: no bent where it passes
+      if (s > this.L.rampDownS && this.overExitTail(F.pos.x, F.pos.z, F.pos.y)) continue;
       const xs = F.half > 6 ? [-F.half * 0.55, F.half * 0.55] : [0];
       for (const x of xs) list.push({ x: F.pos.x + F.right.x * x, z: F.pos.z + F.right.z * x, h, yaw: F.heading, top: F.pos.y - DECK_T });
       list.push({ x: F.pos.x, z: F.pos.z, h: 1.1, yaw: F.heading, top: F.pos.y - DECK_T, beam: F.half * 2 + 1 });
@@ -543,6 +548,7 @@ export class World {
     const fwd = new THREE.Vector3(Math.sin(c.ang), 0, Math.cos(c.ang));
     const right = new THREE.Vector3(-Math.cos(c.ang), 0, Math.sin(c.ang));
     const C = F.pos.clone();
+    if (c.off) C.addScaledVector(F.right, c.off);
     C.y += c.dy;
     return { C, fwd, right, half: c.lanes * LANE_W / 2, mainHalf: F.half + EDGE };
   }
@@ -613,6 +619,18 @@ export class World {
   }
 
   /** Is a footprint of radius r at (x, z) clear of the route deck, the twin decks and every crossing deck nearby? */
+  /** True if the off-ramp's lower run passes under (x, z), well below height y. */
+  overExitTail(x, z, y) {
+    const L = this.L;
+    for (let i = L.rampDownS; i < L.n; i += 2) {
+      if (L.py[i] > y - 4) continue;
+      const lim = L.lanes[i] * LANE_W / 2 + EDGE + 2;
+      const dx = x - L.px[i], dz = z - L.pz[i];
+      if (dx * dx + dz * dz < lim * lim) return true;
+    }
+    return false;
+  }
+
   clearOfRoute(x, z, r, sHint, skip = null) {
     const L = this.L;
     const a = Math.max(0, Math.floor(sHint - 170)), b = Math.min(L.n - 1, Math.ceil(sHint + 170));
@@ -893,16 +911,6 @@ export class World {
       g.position.copy(F.pos);
       g.rotation.y = F.heading;
       group.add(g);
-    }
-    // REF interchange loop beside the street-level end of the off-ramp
-    const es = L.exitS;
-    if (es >= s0 && es < s1 && this.assets.models.interchange) {
-      frameAt(L, es, F);
-      const ic = this.assets.models.interchange.clone(true);
-      ic.position.copy(F.pos).addScaledVector(F.right, 48);
-      ic.position.y = GROUND_Y - 0.4;
-      ic.rotation.y = F.heading + Math.PI / 2;
-      group.add(ic);
     }
   }
 }

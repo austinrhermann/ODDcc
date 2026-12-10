@@ -41,6 +41,7 @@ let L = null;
 let level = 1;
 let t = 0;
 let endTimer = 0;
+const OUTRO_SPEED = 21; // m/s down the off-ramp, about the pace of the REF 050 animation
 let pendingEnd = null;
 let fpvK = 0;
 const shadowFocus = new THREE.Vector3();
@@ -101,6 +102,8 @@ function prepareLevel(n) {
   t = 0;
   endTimer = 0;
   pendingEnd = null;
+  rig.outro = null;
+  rig.o = 0;
   rig.setMode('iso');
   world.prewarm(player.s);
   player.update(0.001, { steer: 0, gas: false, brake: false }, []);
@@ -130,7 +133,14 @@ function startRide() {
 function endRun(kind) {
   if (pendingEnd) return;
   pendingEnd = kind;
-  endTimer = kind === 'done' ? 0.2 : 1.3;
+  endTimer = kind === 'done' ? 16 : 1.3;
+  if (kind === 'done') {
+    // delivered: hand the bike to the autopilot and lift the camera into the closing shot
+    $('touch').classList.add('hidden');
+    $('boost').classList.add('hidden');
+    input.releaseStick();
+    rig.outro = L.exitView;
+  }
 }
 
 function finishEnd() {
@@ -234,12 +244,21 @@ function updateBoostButton() {
   if (st !== shownState) { el.classList.toggle('on', st === 'on'); el.classList.toggle('empty', st === 'empty'); shownState = st; }
 }
 
+/** Autopilot for the closing ride down the off-ramp: hold the lane centre at a steady pace. */
+function outroDrive() {
+  const steer = THREE.MathUtils.clamp(-player.x * 0.6 - player.xdot * 0.12, -1, 1);
+  return { steer, gas: player.v < OUTRO_SPEED, brake: player.v > OUTRO_SPEED + 4, boost: false };
+}
+
 function step(dt) {
-  const inp = pendingEnd && pendingEnd !== 'done' ? { steer: 0, gas: false, brake: true } : input.read();
+  // after the delivery the courier rides the off-ramp on their own for the closing shot
+  const inp = pendingEnd === 'done' ? outroDrive()
+    : pendingEnd ? { steer: 0, gas: false, brake: true } : input.read();
   player.update(dt, inp, drones.debrisHazards);
   updateBoostButton();
   if (player.skid.rear > 0.25) drones.tireSmoke(player.rearPos, player.skid.rear, dt);
-  t += dt;
+  if (player.boosting) drones.exhaust(player.exhaustPos, player.F.fwd, player.v, dt);
+  if (!pendingEnd) t += dt; // the clock stops at the delivery
   const events = [];
   drones.update(dt, t, player, events);
 
@@ -272,6 +291,8 @@ function step(dt) {
   // portals and the way out never show open sky; it brightens as the camera lifts back out
   const dark = Math.max(tunnelK, fpvK);
   lighting.setTunnel(dark);
+  // thin the fog for the closing shot so the whole off-ramp reads from up high
+  scene.fog.density = (lighting.baseFog + dark * 0.02) * (1 - 0.7 * rig.o);
   player.setLights(Math.max(lighting.dark ?? 0.3, dark));
 
   if (!pendingEnd) {
@@ -279,7 +300,7 @@ function step(dt) {
     if (player.s >= L.exitS) endRun('done');
   } else {
     endTimer -= dt;
-    if (endTimer <= 0) finishEnd();
+    if (endTimer <= 0 || (pendingEnd === 'done' && player.s >= L.endS)) finishEnd();
   }
 }
 
