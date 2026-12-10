@@ -19,7 +19,6 @@ const ALT_KICK_LEAD = 12; // m of flat side deck already beside the route at the
 // m over which a side deck finds its way back: merging in (level out, close in, its lane runs out),
 // closing in to a broken edge you drop off, or closing in to a building fallen across it
 const ALT_EXIT = { merge: 100, drop: 70, block: 60 };
-export const LINK_GAP = 14; // m of barrier smashed out where you can drop between the freeway and a side deck
 export const BLOCK_LEAD = 20; // m before its end where a fallen building's rubble throws you back
 
 export const SEC = { ROAD: 0, TUNNEL: 1, NARROW: 2, RAMP_UP: 3, RAMP_DOWN: 4 };
@@ -370,18 +369,24 @@ export function generateLevel(level, seed) {
   parallels.sort((a, b) => a.s0 - b.s0);
 
   // ---- 8) ways on and off every side deck along its length. Up to a higher deck: a kicker ramp
-  // (a wreck with a slab on it). Down to a lower one: a gap smashed in the barrier to drop through.
-  // So the freeway gets ramps to higher decks and gaps beside lower ones, and each deck gets gaps
-  // down to the freeway if it runs higher, or ramps back up if it runs lower. ----
+  // (a wreck with a slab on it). Down to a lower one: the barrier is gone, drop off anywhere.
+  // So the freeway gets ramps to higher decks and an open edge beside lower ones, and each deck an
+  // open edge down to the freeway if it runs higher, or ramps back up if it runs lower. ----
   for (const par of parallels) {
     const { side, s1 } = par;
     const links = (par.links = []);
-    let s = par.kick ?? par.s0 + par.peel + rng.range(10, 30);
+    const high = par.dy > 0;
+    const start = par.kick ?? par.s0 + par.peel + rng.range(10, 30);
+    // Down is open the whole way: the barrier on the low side has fallen away along the full run
+    // beside the deck (split where it swings away), so you can drop off whenever you like
+    const gapEnd = s1 - par.merge * (par.exit === 'merge' ? 0.55 : 0.6);
+    const spans = par.swing ? [[start, par.swA - 15], [par.swB + 15, gapEnd]] : [[start, gapEnd]];
+    for (const [a, b] of spans) if (b - a > 20) links.push({ s: Math.round(a), len: Math.round(b - a), dir: high ? 'off' : 'on', kind: 'gap' });
+    // up takes a ramp, every 40-65 m along the run
     const end = s1 - par.merge - 8;
-    for (let dir = 'on'; s < end; s += rng.range(38, 65)) {
+    for (let s = high ? start : start + rng.range(30, 50); s < end; s += rng.range(38, 65)) {
       if (par.swing && s > par.swA - 15 && s < par.swB + 15) continue; // only where it runs close alongside
-      links.push({ s: Math.round(s), dir, kind: (dir === 'on') === par.dy > 0 ? 'ramp' : 'gap' });
-      dir = dir === 'on' ? 'off' : 'on';
+      links.push({ s: Math.round(s), len: 0, dir: high ? 'on' : 'off', kind: 'ramp' });
     }
     const clearHz = (test) => { for (let i = hazards.length - 1; i >= 0; i--) if (!hazards[i].alt && test(hazards[i])) hazards.splice(i, 1); };
     const clearGaps = (a, b) => { const keep = gaps.filter((g) => g.s1 < a || g.s0 > b); gaps.length = 0; gaps.push(...keep); };
@@ -392,10 +397,8 @@ export function generateLevel(level, seed) {
         clearHz((h) => h.s > l.s - 22 && h.s < l.s + 12 && Math.abs(h.x - kx) < 4.5);
         clearGaps(l.s - 30, l.s + 20);
         hazards.push({ type: 'ramp', model: 'car_sedan', s: l.s, x: kx, hl: 2.3, hw: 1.3, rot: side * 0.2, alt: par });
-      } else if (l.dir === 'on') {
-        clearHz((h) => h.s > l.s - 15 && h.s < l.s + LINK_GAP + 5 && side * h.x > 0);
-      } else {
-        // coming back down (or up) onto the freeway: a clear lane to land in
+      } else if (l.kind === 'ramp') {
+        // coming back up onto the freeway: a clear lane to land in
         clearHz((h) => h.s > l.s - 5 && h.s < l.s + 50 && side * h.x > -LANE_W);
         clearGaps(l.s - 5, l.s + 50);
       }

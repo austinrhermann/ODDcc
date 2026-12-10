@@ -4,7 +4,7 @@
 // the freeway, flood water, vegetation (instanced, with lighter far versions), wrecks
 // (vehicles.js) and their fires (fires.js), plus the litter (litter.js) and set pieces.
 import * as THREE from 'three';
-import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite, deckShape, BLOCK_LEAD, LINK_GAP } from './track.js';
+import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite, deckShape, BLOCK_LEAD } from './track.js';
 import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
@@ -312,16 +312,16 @@ export class World {
     const near = (list) => list.filter((g) => g.s1 > s0 - 8 && g.s0 < s1 + 8);
     const gaps = near(L.gaps), edges = near(L.edges);
     const alts = L.parallels.filter((p) => p.alt && p.exit === 'merge' && p.s1 > s0 - 2 && p.s1 - p.merge < s1 + 2);
-    // gaps smashed in the barrier beside a lower side deck, to drop down onto it
+    // where the barrier beside a lower side deck has fallen away, to drop down onto it
     const drops = [];
-    for (const p of L.parallels) for (const l of p.links || []) if (l.dir === 'on' && l.kind === 'gap' && l.s + LINK_GAP > s0 && l.s < s1) drops.push({ l, side: p.side });
+    for (const p of L.parallels) for (const l of p.links || []) if (l.dir === 'on' && l.kind === 'gap' && l.s + l.len > s0 && l.s < s1) drops.push({ l, side: p.side });
     const sh = {};
     // finer rows where the deck is broken, so the jagged outline reads
     const fine = (s) => gaps.some((g) => s > g.s0 - 1.5 && s < g.s1 + 1.5) || edges.some((e) => s > e.s0 - 1.5 && s < e.s1 + 1.5);
     const S = [];
     for (let s = s0; s < s1; s += fine(s) ? 0.5 : ROW) S.push(s);
     for (const g of [...gaps, ...edges]) for (const k of [g.s0, g.s1]) if (k > s0 && k < s1) S.push(k);
-    for (const { l } of drops) for (const k of [l.s, l.s + LINK_GAP]) if (k > s0 && k < s1) S.push(k);
+    for (const { l } of drops) for (const k of [l.s, l.s + l.len]) if (k > s0 && k < s1) S.push(k);
     S.push(s1);
     S.sort((a, b) => a - b);
     const rows = S.filter((s, i) => i === 0 || s - S[i - 1] > 0.05).map((s) => {
@@ -332,7 +332,7 @@ export class World {
         row.split = gapSpan(g, s) || [g.xc, g.xc];
         row.holeRow = s >= g.s0 && s <= g.s1;
       }
-      for (const { l, side } of drops) if (s >= l.s && s <= l.s + LINK_GAP) row[side > 0 ? 'barR' : 'barL'] = false;
+      for (const { l, side } of drops) if (s >= l.s && s <= l.s + l.len) row[side > 0 ? 'barR' : 'barL'] = false;
       for (const par of alts) {
         if (s < par.s1 - par.merge || s > par.s1 + 0.5) continue;
         if (deckShape(L, par, s, sh).open || s > par.s1 - 0.5) row[par.side > 0 ? 'barR' : 'barL'] = false;
@@ -435,9 +435,9 @@ export class World {
       const brokeFrom = par.alt && par.exit !== 'merge' ? par.s1 - par.merge * 0.7 : Infinity;
       for (let s = a; s < b; s += s > brokeFrom ? 0.7 : ROW) S.push(s);
       S.push(b);
-      // gaps smashed in a higher deck's inner barrier, to drop down to the freeway
+      // where a higher deck's inner barrier has fallen away, to drop down to the freeway
       const offGaps = (par.links || []).filter((l) => l.dir === 'off' && l.kind === 'gap');
-      for (const l of offGaps) for (const k of [l.s, l.s + LINK_GAP]) if (k > a && k < b) S.push(k);
+      for (const l of offGaps) for (const k of [l.s, l.s + l.len]) if (k > a && k < b) S.push(k);
       S.sort((p, q) => p - q);
       const t0 = new THREE.Vector3(), t1 = new THREE.Vector3();
       const frame = (s) => {
@@ -454,7 +454,7 @@ export class World {
         const row = { pos: f.pos, right: f.right, half: sh.half, lanes: par.lanes, s: s + 1000, H: BARRIER_H };
         // where a side deck meets the freeway, or its edge has broken away, its inner barrier is gone
         const inner = par.side > 0 ? 'L' : 'R', outer = par.side > 0 ? 'R' : 'L';
-        if (sh.open || offGaps.some((l) => s >= l.s && s <= l.s + LINK_GAP)) row['bar' + inner] = false;
+        if (sh.open || offGaps.some((l) => s >= l.s && s <= l.s + l.len)) row['bar' + inner] = false;
         if (sh.bite || sh.tip) {
           // the broken inner edge, and at the very end both edges crumbling in to a point
           const w = sh.half + SHOULDER;

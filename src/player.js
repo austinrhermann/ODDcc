@@ -2,7 +2,7 @@
 // crashes (they cost speed, never end the run), skid marks, the headlight (a spot light plus a
 // painted pool on the road) and exhaust. Moves along the route in track space (s along, x across).
 import * as THREE from 'three';
-import { frameAt, SHOULDER, GROUND_Y, LANE_W, gapSpan, edgeBite, deckShape, BLOCK_LEAD, LINK_GAP } from './track.js';
+import { frameAt, SHOULDER, GROUND_Y, LANE_W, gapSpan, edgeBite, deckShape, BLOCK_LEAD } from './track.js';
 import { toonMaterial, glowMaterial, glowSprite, beamTexture } from './materials.js';
 import { Skids } from './skids.js';
 import { LITTER_LAYER } from './litter.js';
@@ -319,7 +319,7 @@ export class Player {
     } else if (!this.hop && !this.deck) {
       // where the edge has broken away there is no barrier to stop you riding off
       const open = this.brokenSide(this.x);
-      // a gap smashed in the barrier beside a lower side deck: ride through it and drop onto the deck
+      // no barrier beside a lower side deck: ride off the edge and drop onto the deck
       const below = Math.abs(this.x) > lim ? this.dropTo(Math.sign(this.x)) : null;
       if (below) this.hopOn(below);
       else if (Math.abs(this.x) > lim && !open) this.wall(Math.sign(this.x) * lim, dt);
@@ -384,17 +384,17 @@ export class Player {
 
   /** The link of this kind and direction on a side deck that the bike is beside now, if any. */
   linkAt(par, dir, kind) {
-    for (const l of par.links || []) if (l.dir === dir && l.kind === kind && this.s >= l.s && this.s <= l.s + LINK_GAP) return l;
+    for (const l of par.links || []) if (l.dir === dir && l.kind === kind && this.s >= l.s && this.s <= l.s + l.len) return l;
     return null;
   }
 
-  /** A lower side deck on this side with a gap in the freeway's barrier here. */
+  /** A lower side deck on this side with no freeway barrier between here. */
   dropTo(side) {
     for (const par of this.L.parallels) if (par.side === side && this.linkAt(par, 'on', 'gap')) return par;
     return null;
   }
 
-  /** Off the freeway through a barrier gap, down onto a lower side deck. */
+  /** Off the freeway's open edge, down onto a lower side deck. */
   hopOn(par) {
     const sh = deckShape(this.L, par, this.s, this.sh || (this.sh = {}));
     this.deck = par;
