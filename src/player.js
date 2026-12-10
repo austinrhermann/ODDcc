@@ -139,6 +139,8 @@ export class Player {
     this.boost = 0;
     this.invuln = 0;
     this.crashT = 0;
+    this.kick = 0; // sideways shove from bouncing off a car, decays fast
+    this.bumpCool = 0;
     this.trouble = 0; // recent-crash meter; thief drones only come for a courier who keeps hitting things
     this.hazardIdx = 0;
     this.scrape = 0;
@@ -182,6 +184,8 @@ export class Player {
     // centrifugal drift through curves (heading increases to the left)
     const curv = (L.hd[Math.min(L.n - 1, Math.floor(this.s) + 1)] - L.hd[Math.floor(this.s)]) || 0;
     this.x += (this.xdot + curv * this.v * this.v * 0.035) * dt;
+    this.x += this.kick * dt;
+    this.kick *= Math.exp(-dt * 4.5);
 
     const lim = F.half + SHOULDER - 0.45;
     this.scrape = 0;
@@ -211,6 +215,7 @@ export class Player {
     this.s += this.v * dt;
     this.invuln = Math.max(0, this.invuln - dt);
     this.crashT = Math.max(0, this.crashT - dt);
+    this.bumpCool = Math.max(0, this.bumpCool - dt);
     this.trouble = Math.max(0, this.trouble - dt * 0.04);
 
     this.collide(extraHazards);
@@ -323,20 +328,61 @@ export class Player {
         return false;
       }
       const height = h.model === 'truck' ? 3.6 : h.type === 'debris' ? 1.2 : 1.6;
-      if (Math.abs(ds) < h.hl + 0.9 && Math.abs(dx) < h.hw + 0.4 && this.yAir < height) return this.crash(h, dx);
+      if (this.yAir >= height) return false;
+      if (h.type === 'car' && h.rot !== undefined) return this.hitCar(h);
+      if (Math.abs(ds) < h.hl + 0.9 && Math.abs(dx) < h.hw + 0.4) return this.crash(h, dx);
       return false;
     };
-    if (this.invuln > 0) return;
+    if (this.invuln > 0 || this.bumpCool > 0) return;
     for (let i = this.hazardIdx; i < hz.length && hz[i].s < this.s + 12; i++) if (check(hz[i])) return;
     if (extra) for (const h of extra) if (check(h)) return;
   }
 
-  // Hitting something costs speed and a moment of control, never the run.
+  /**
+   * Test the bike (front wheel, seat, back wheel) against the car's own rotated outline, not a
+   * road-aligned box around it, so a car parked at an angle only counts where it really is.
+   * Side swipes and glancing hits bounce you off with your speed; only ploughing square into
+   * the back of a car is a crash.
+   */
+  hitCar(h) {
+    const c = Math.cos(h.rot), sn = Math.sin(h.rot);
+    const halfL = h.hl, halfW = h.model === 'truck' ? 1.3 : 1.0, R = 0.38;
+    let hit = null;
+    for (const off of [0.9, 0, -0.8]) {
+      const dx = this.x - h.x, ds = this.s + off - h.s;
+      const u = -dx * sn + ds * c; // along the car
+      const w = dx * c + ds * sn; // across the car
+      const pu = halfL + R - Math.abs(u), pw = halfW + R - Math.abs(w);
+      if (pu <= 0 || pw <= 0) continue;
+      // outward normal of the face we came through, in road terms (x, s). A shallow overlap
+      // across the car (clipping a corner or a flank) is always a side hit, at any speed.
+      const n = pw < pu || pw < 0.55
+        ? { x: Math.sign(w) * c, s: Math.sign(w) * sn, pen: pw }
+        : { x: -Math.sign(u) * sn, s: Math.sign(u) * c, pen: pu };
+      if (!hit || n.pen > hit.pen) hit = n;
+    }
+    if (!hit) return false;
+    const intoIt = Math.max(0, -hit.s); // 1 = straight into the back of it, 0 = along its side
+    if (intoIt > 0.82) return this.crash(h, this.x - h.x);
+    // bounce: step out of the car, shove sideways, keep almost all the speed
+    const side = Math.sign(hit.x) || Math.sign(this.x - h.x) || 1;
+    this.x += side * Math.min(1.2, hit.pen / Math.max(0.35, Math.abs(hit.x)) + 0.05);
+    this.kick = side * (3.4 + this.v * 0.1);
+    this.xdot = 0;
+    this.v *= 1 - 0.3 * intoIt;
+    this.bumpCool = 0.3;
+    this.trouble += 0.25;
+    this.emit('bump', { hazard: h });
+    return true;
+  }
+
+  // Hitting something square-on costs speed and a moment of control, never the run.
   crash(h, dx) {
     this.invuln = 1.4;
     this.crashT = 0.5;
     this.v *= 0.4;
-    this.xdot = (Math.sign(dx) || 1) * 4;
+    // glance off to the side you hit on, so you're not left parked behind it
+    this.kick = (Math.sign(dx) || 1) * 3.5;
     this.trouble += 1;
     this.emit('crash', { hazard: h });
     return true;

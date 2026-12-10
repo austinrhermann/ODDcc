@@ -220,6 +220,7 @@ function step(dt) {
     switch (ev.type) {
       // the world tells the story: no pop-up text during the ride
       case 'crash': rig.shake = 1; break;
+      case 'bump': rig.shake = Math.max(rig.shake, 0.35); break;
       case 'fall': rig.shake = 0.5; break;
       case 'stolen': rig.shake = 0.4; break;
       case 'lost': endRun('lost'); break;
