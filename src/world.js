@@ -108,7 +108,9 @@ export class World {
       sign: toonMaterial({ map: T.exit_sign }),
       metal: toonMaterial({ color: 0x5d625f }),
       slab: toonMaterial({ map: rep(T.barrier, 1, 1), color: 0xd8d2c4 }),
-      water: toonMaterial({ color: 0x4b4d44 }, { water: true }),
+      // jump ramps are painted safety orange so they read at a glance
+      ramp: toonMaterial({ map: rep(T.barrier, 1, 1), color: 0xf07a1e }),
+      water: toonMaterial({ color: 0x2f5a72 }, { water: true }),
       // REF moss is black strands whose density lives in alpha: blend it so the wisps show
       moss: enableCutout(toonMaterial({ name: 'hanging moss', map: T.hanging_moss, transparent: true, depthWrite: false, alphaTest: 0.03, side: THREE.DoubleSide }, { foliage: true })),
     };
@@ -744,7 +746,7 @@ export class World {
       obj.add(car);
       if (hz.type === 'ramp') {
         // broken highway slab leaned onto the wreck = jump
-        const slab = new THREE.Mesh(this.slabGeo || (this.slabGeo = new THREE.BoxGeometry(2.3, 0.28, 6.4)), this.mats.slab);
+        const slab = new THREE.Mesh(this.slabGeo || (this.slabGeo = new THREE.BoxGeometry(2.3, 0.28, 6.4)), this.mats.ramp);
         const rise = hz.model === 'car_suv' ? 1.75 : 1.25;
         const ang = Math.atan2(rise, 5.6);
         slab.rotation.x = -ang;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { frameAt, LANE_W, SHOULDER, SEC, GROUND_Y, gapSpan, edgeBite } from './track.js';
-import { toonMaterial } from './materials.js';
+import { toonMaterial, glowMaterial, glowSprite, beamTexture } from './materials.js';
 
 const FPS = 24;
 // Frames of the REF riding animation used as poses (see tools/blender/export_bike.py)
@@ -62,6 +62,27 @@ export class Player {
     this.headBone = this.model.getObjectByName('neck_DEF') || this.model.getObjectByName('head_DEF');
     this.headHidden = false;
     this.courier = this.model.getObjectByName('courier');
+
+    // Lights: headlight glow and the pool it throws down the road, a real spot light for
+    // shadowed stretches (added once, so shaders compile once), and a red tail light.
+    this.headGlow = glowSprite(glowMaterial('#ffe7b8', 0.9), 0.9);
+    this.headGlow.position.set(0.16, 1.03, 0.88);
+    this.tailGlow = glowSprite(glowMaterial('#ff3b2a', 0.85), 0.55);
+    this.tailGlow.position.set(0.12, 0.8, -1.14);
+    this.lean.add(this.headGlow, this.tailGlow);
+    this.beam = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 16), new THREE.MeshBasicMaterial({
+      map: beamTexture(), color: '#ffe2a8', transparent: true, opacity: 0.3, depthWrite: false,
+      blending: THREE.AdditiveBlending, fog: false, toneMapped: false,
+    }));
+    this.beam.rotation.x = -Math.PI / 2;
+    this.beam.position.set(0.16, 0.06, 8.9);
+    this.beam.renderOrder = 3;
+    this.root.add(this.beam);
+    this.spot = new THREE.SpotLight('#ffe2b0', 20, 45, 0.42, 0.7, 1.3);
+    this.spot.position.set(0.16, 1.05, 0.9);
+    this.spot.target.position.set(0.16, 0, 14);
+    this.lean.add(this.spot, this.spot.target);
+    this.setLights(0.3);
 
     // Phone screen on the handlebars shows the live HUD canvas
     this.phoneMats = [];
@@ -144,7 +165,7 @@ export class Player {
     // ---- longitudinal ----
     const vmax = this.vmax + this.boost;
     let acc = 0;
-    if (input.gas) acc += 15 * (1 - this.v / vmax) + 1.5;
+    if (input.gas) acc += (15 * (1 - this.v / vmax) + 1.5) * 1.2;
     else acc -= 3 + this.v * 0.02;
     if (input.brake) acc -= 26;
     if (this.crashT > 0) acc = Math.min(acc, 0);
@@ -351,11 +372,21 @@ export class Player {
     this.model.visible = this.invuln > 0 ? Math.floor(this.invuln * 12) % 2 === 0 : true;
   }
 
-  setHeadHidden(h) { this.headHidden = h; }
+  setHeadHidden(h) { this.headHidden = h; this.headGlow.visible = !h; }
+
+  /** dark: 0 in daylight, 1 at night or deep in a tunnel. Lights read stronger the darker it is. */
+  setLights(dark) {
+    this.beam.material.opacity = 0.16 + 0.5 * dark;
+    this.spot.intensity = 12 + 60 * dark;
+    this.headGlow.material.opacity = 0.65 + 0.35 * dark;
+  }
 
   place(F) {
     this.root.position.copy(F.pos).addScaledVector(F.right, this.x);
     this.root.position.y += this.yAir;
+    // the light pool stays on the road under a jump, and goes out with a fall
+    this.beam.position.y = 0.06 - Math.max(0, this.yAir);
+    this.beam.visible = !this.falling;
     const yawRel = Math.atan2(-this.xdot, Math.max(this.v, 4)) * 0.8;
     this.root.rotation.y = F.heading + yawRel;
     const pitch = this.yAir > 0 ? -Math.atan2(this.vy, Math.max(this.v, 5)) * 0.5 : -Math.atan(F.slope);

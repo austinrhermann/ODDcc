@@ -48,7 +48,7 @@ const WATER_COLOR = /* glsl */ `
   vec2 _wp = vWPos.xz + vec2(uTime * 0.6, 0.0);
   float _st = _vn(vec2(_wp.x * 0.03, _wp.y * 0.5)) * 0.65 + _vn(vec2(_wp.x * 0.12, _wp.y * 1.7)) * 0.35;
   float _streak = smoothstep(0.6, 0.78, _st);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.58, 0.5), _streak * 0.75);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.58, 0.7, 0.76), _streak * 0.75);
 `;
 
 const FOLIAGE_GLSL = /* glsl */ `
@@ -188,4 +188,60 @@ export function toonifyScene(root, { shadows = true } = {}) {
     o.material = Array.isArray(o.material) ? o.material.map(conv) : conv(o.material);
   });
   return root;
+}
+
+// ---- lights: soft additive glows (bike lamps, drone nav lights) and the headlight's pool on the road ----
+let _glowTex = null, _beamTex = null;
+export function glowTexture() {
+  if (_glowTex) return _glowTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, 'rgba(255,255,255,1)');
+  grd.addColorStop(0.22, 'rgba(255,255,255,0.8)');
+  grd.addColorStop(0.5, 'rgba(255,255,255,0.22)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grd;
+  g.fillRect(0, 0, 64, 64);
+  _glowTex = new THREE.CanvasTexture(c);
+  _glowTex.colorSpace = THREE.SRGBColorSpace;
+  return _glowTex;
+}
+
+/** Additive glow that faces the camera and shows through fog, like a lamp in haze. */
+export function glowMaterial(color, opacity = 1) {
+  return new THREE.SpriteMaterial({ map: glowTexture(), color, opacity, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false });
+}
+export function glowSprite(material, size) {
+  const s = new THREE.Sprite(material);
+  s.scale.setScalar(size);
+  s.renderOrder = 4;
+  return s;
+}
+
+/** Headlight pool: narrow and bright at the top row (nearest the bike), widening and fading away. */
+export function beamTexture() {
+  if (_beamTex) return _beamTex;
+  const W = 64, H = 128;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const img = g.createImageData(W, H);
+  for (let y = 0; y < H; y++) {
+    const t = y / (H - 1);
+    const hw = (0.16 + 0.84 * Math.sqrt(t)) * (W / 2);
+    const fall = Math.pow(1 - t, 1.4) * Math.min(1, t * 9);
+    for (let x = 0; x < W; x++) {
+      const e = Math.abs(x + 0.5 - W / 2) / hw;
+      const a = fall * Math.max(0, 1 - e * e);
+      const i = (y * W + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+      img.data[i + 3] = Math.round(a * 255);
+    }
+  }
+  g.putImageData(img, 0, 0);
+  _beamTex = new THREE.CanvasTexture(c);
+  _beamTex.colorSpace = THREE.SRGBColorSpace;
+  return _beamTex;
 }

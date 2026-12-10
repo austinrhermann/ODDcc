@@ -141,6 +141,10 @@ export function generateLevel(level, seed) {
     return Math.abs(a - b) < 0.01 && Math.abs(a - Math.round(a)) < 0.01 ? Math.round(a) : 0;
   };
   const laneX = (ln, i) => -ln * LANE_W / 2 + (i + 0.5) * LANE_W;
+  // how hard the road bends around ss (radians over 50 m)
+  const bendAt = (ss) => Math.abs(hd[Math.min(n - 1, ss + 25)] - hd[Math.max(0, ss - 25)]);
+  // the less room to ride, the fewer hazards: spacing grows on narrow and winding stretches
+  const ROOM = { 1: 1.9, 2: 1.45, 3: 1.0, 4: 0.75, 5: 0.62, 6: 0.55 };
 
   const gaps = [], edges = [];
   let hs = 230;
@@ -154,11 +158,18 @@ export function generateLevel(level, seed) {
       // the chute's deck has caved in along one side: squeeze past or drop through
       const side = rng.chance(0.5) ? -1 : 1;
       gaps.push(makeGap(rng, hs, rng.range(6, 8), side * 1.05, 0.85));
-      hs += Math.round(D.spacing * rng.range(0.9, 1.4));
+      hs += Math.round(D.spacing * 1.7 * rng.range(0.9, 1.4));
       continue;
     }
-    // no holes inside tunnels: round a blind bend into one and there is no way to react
-    let kind = rng.weighted({ gap: L >= 2 && sec !== SEC.TUNNEL ? 15 : 0, edge: sec === SEC.ROAD ? 12 : 0, car: 26, truck: L >= 2 ? 9 : 0, row: L >= 2 ? 15 : 0, ramp: 14, pair: L >= 3 ? 10 : 0 });
+    const winding = sec === SEC.TUNNEL || bendAt(hs) > 0.18;
+    const open = L >= 4 && !winding;
+    // no holes inside tunnels: round a blind bend into one and there is no way to react.
+    // Narrow or winding roads get single cars; wide open freeway gets strewn abandoned traffic.
+    let kind = rng.weighted({
+      gap: L >= 2 && sec !== SEC.TUNNEL ? 15 : 0, edge: sec === SEC.ROAD ? 12 : 0, car: 26,
+      truck: L >= 3 && !winding ? 9 : 0, row: L >= 3 && !winding ? 15 : 0, ramp: 14,
+      pair: L >= 3 && !winding ? 10 : 0, scatter: open ? 30 : L === 3 && !winding ? 8 : 0,
+    });
     if (sec === SEC.TUNNEL && (kind === 'row' || kind === 'ramp')) kind = 'car';
     const lane = rng.int(0, L - 1);
     const lx = laneX(L, lane);
@@ -196,8 +207,19 @@ export function generateLevel(level, seed) {
       hs += count * 6.4;
     } else if (kind === 'ramp') {
       hazards.push({ type: 'ramp', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs, x: lx, hl: 2.3, hw: 1.05, rot: 0 });
+    } else if (kind === 'scatter') {
+      // abandoned traffic left at odd angles across a wide freeway, always leaving a lane through
+      const len = rng.range(18, 36);
+      for (const li of pickDistinct(rng, L, rng.int(2, L - 1))) {
+        const truck = rng.chance(0.12);
+        const yaw = truck ? rng.range(-0.25, 0.25) : rng.range(-0.8, 0.8);
+        hazards.push(truck
+          ? { type: 'car', model: 'truck', s: hs + rng.range(0, len), x: laneX(L, li), hl: 3.8, hw: 1.3 + Math.abs(Math.sin(yaw)) * 2.5, rot: yaw }
+          : { type: 'car', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs + rng.range(0, len), x: laneX(L, li) + rng.range(-0.5, 0.5), hl: 2.3, hw: 0.95 + Math.abs(Math.sin(yaw)) * 1.3, rot: yaw });
+      }
+      hs += len;
     }
-    hs += Math.round(D.spacing * rng.range(0.75, 1.35));
+    hs += Math.round(D.spacing * ROOM[L] * (winding ? 1.4 : 1) * rng.range(0.75, 1.35));
   }
   hazards.sort((a, b) => a.s - b.s);
   gaps.sort((a, b) => a.s0 - b.s0);

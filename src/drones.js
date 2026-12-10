@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { frameAt, SEC, sectionAt } from './track.js';
 import { mulberry32 } from './rng.js';
-import { toonMaterial } from './materials.js';
+import { toonMaterial, glowMaterial, glowSprite, glowTexture } from './materials.js';
 
 const FPS = 24;
 const SCALE = 0.72;
@@ -21,20 +21,6 @@ function blobTexture() {
   grd.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = grd;
   g.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(c);
-}
-
-function ringTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d');
-  g.strokeStyle = '#ff5a36';
-  g.lineWidth = 9;
-  g.setLineDash([16, 10]);
-  g.beginPath(); g.arc(64, 64, 52, 0, Math.PI * 2); g.stroke();
-  g.setLineDash([]);
-  g.lineWidth = 6;
-  g.beginPath(); g.moveTo(64, 30); g.lineTo(64, 98); g.moveTo(30, 64); g.lineTo(98, 64); g.stroke();
   return new THREE.CanvasTexture(c);
 }
 
@@ -83,8 +69,15 @@ export class Drones {
     const claw = new THREE.AnimationClip('claw', -1, clip.tracks.filter((t) => /^(Ropeup|rail)/.test(t.name)));
     this.clawClip = THREE.AnimationUtils.subclip(claw, 'claw', 22, 45, FPS);
     this.blobMat = new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false, fog: false });
-    this.ringMat = new THREE.MeshBasicMaterial({ map: ringTexture(), transparent: true, depthWrite: false, side: THREE.DoubleSide });
     this.blobGeo = new THREE.PlaneGeometry(2.6, 2.6);
+    // drone lights: nav lights blink together on every drone; a belly lamp lights the road below
+    this.lightMats = { red: glowMaterial('#ff3826'), green: glowMaterial('#62ff7e'), belly: glowMaterial('#fff1cf', 0.9) };
+    this.poolMat = new THREE.MeshBasicMaterial({ map: glowTexture(), color: '#ffe9c0', transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false });
+    this.blink = 0;
+    // the stolen and delivered packages are the courier's own cardboard boxes
+    this.src.getObjectByName('drone_package')?.traverse((o) => {
+      if (o.isMesh) [].concat(o.material).forEach((m) => m.color.set('#8b7253'));
+    });
     this.tex = { puff: brushTexture(3, 0.85), flame: brushTexture(11, 1.35), shock: shockTexture() };
     this.debrisGeo = new THREE.BoxGeometry(1, 1, 1);
     this.debrisMats = [FX.navy, FX.navy, FX.rust, FX.acid, FX.metal].map((c) => toonMaterial({ color: c }));
@@ -112,8 +105,16 @@ export class Drones {
     const blob = new THREE.Mesh(this.blobGeo, this.blobMat);
     blob.rotation.x = -Math.PI / 2;
     blob.renderOrder = 2;
-    this.scene.add(g, blob);
-    return { g, m, mixer, claw, pkg, blob, spin };
+    const navR = glowSprite(this.lightMats.red, 1.0), navG = glowSprite(this.lightMats.green, 1.0), belly = glowSprite(this.lightMats.belly, 1.4);
+    navR.position.set(1.35, 0.2, 0);
+    navG.position.set(-1.35, 0.2, 0);
+    belly.position.set(0, -0.2, 0);
+    g.add(navR, navG, belly);
+    const pool = new THREE.Mesh(this.blobGeo, this.poolMat);
+    pool.rotation.x = -Math.PI / 2;
+    pool.renderOrder = 3;
+    this.scene.add(g, blob, pool);
+    return { g, m, mixer, claw, pkg, blob, pool, spin };
   }
 
   setLevel(L, seed) {
@@ -129,7 +130,7 @@ export class Drones {
   }
 
   clear() {
-    for (const d of this.list) { this.scene.remove(d.g, d.blob); if (d.ring) this.scene.remove(d.ring); }
+    for (const d of this.list) this.scene.remove(d.g, d.blob, d.pool);
     for (const d of this.debris) this.scene.remove(d.obj);
     for (const p of this.fx) this.dropFx(p);
     this.list = [];
@@ -173,6 +174,11 @@ export class Drones {
       if (clear && P.s + reach < L.rampDownS - 60) this.spawnCrasher(P, events);
     }
 
+    // nav lights: steady, with a double flash every second or so
+    this.blink = (this.blink + dt) % 1.2;
+    const flash = this.blink < 0.07 || (this.blink > 0.16 && this.blink < 0.23);
+    this.lightMats.red.opacity = this.lightMats.green.opacity = flash ? 1 : 0.5;
+
     for (const d of this.list) {
       if (d.kind === 'thief') this.updateThief(d, dt, P, events, sheltered);
       else if (d.kind === 'crasher') this.updateCrasher(d, dt, P, events);
@@ -180,7 +186,7 @@ export class Drones {
     }
     // forget drones that are done
     this.list = this.list.filter((d) => {
-      if (d.state === 'gone') { this.scene.remove(d.g, d.blob); if (d.ring) this.scene.remove(d.ring); return false; }
+      if (d.state === 'gone') { this.scene.remove(d.g, d.blob, d.pool); return false; }
       return true;
     });
     this.debris = this.debris.filter((h) => {
@@ -210,9 +216,12 @@ export class Drones {
     d.g.position.y += d.alt;
     d.g.rotation.set(d.pitch || 0, F.heading + (d.yaw || 0), d.roll || 0);
     d.blob.position.copy(target).y += 0.05;
+    d.pool.position.copy(target).y += 0.08;
+    d.pool.scale.setScalar(1.1 + d.alt * 0.09);
     const near = Math.abs(d.s - P.s) < 160;
     d.g.visible = near;
     d.blob.visible = near && d.alt < 16;
+    d.pool.visible = near && d.alt < 18;
     d.blob.material.opacity = 1;
     d.blob.scale.setScalar(0.6 + d.alt * 0.05);
     d.mixer.update(dt);
@@ -241,12 +250,6 @@ export class Drones {
     };
     d.s = P.s + d.rel0; d.x = d.x0; d.alt = d.alt0;
     d.spin.timeScale = 0.9;
-    d.ring = new THREE.Mesh(this.blobGeo, this.ringMat);
-    d.ring.rotation.x = -Math.PI / 2;
-    d.ring.renderOrder = 3;
-    d.ring.scale.setScalar(1.6);
-    d.ring.visible = false;
-    this.scene.add(d.ring);
     this.list.push(d);
     events.push({ type: 'crasher' });
   }
@@ -358,14 +361,6 @@ export class Drones {
       const p = d.g.position;
       this.sprite(p, { tex: 'puff', color: this.rng.chance(0.7) ? FX.smoke : FX.smoke2, size: [1.2, 4.2], max: 1.6, vel: [0, 1.2, 0], drag: 0.6, opacity: 0.85, fadeIn: 0.08 });
       if (this.rng.chance(0.6)) this.sprite(p, { tex: 'flame', color: this.rng.pick([FX.yellow, FX.orange, FX.acid]), size: [1.3, 0.3], max: 0.28 });
-    }
-    // landing reticle where it will hit, once it is committed
-    const rem = d.dur - d.t;
-    if (d.ring) {
-      d.ring.visible = rem < 2.4;
-      const F = frameAt(this.L, P.s + P.v * rem + d.rel1, this.F);
-      d.ring.position.copy(F.pos).addScaledVector(F.right, d.impactX).y += 0.08;
-      d.ring.material.opacity = 0.5 + 0.5 * Math.sin(d.t * 14);
     }
     if (k >= 1) {
       d.state = 'gone';

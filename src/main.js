@@ -242,6 +242,7 @@ function step(dt) {
   if (params.has('fpv')) fpv = true;
   rig.setMode(fpv ? 'fpv' : 'iso');
   lighting.setTunnel(tunnelK);
+  player.setLights(Math.max(lighting.dark ?? 0.3, tunnelK));
 
   if (!pendingEnd) {
     if (t >= L.timeLimit) endRun('time');

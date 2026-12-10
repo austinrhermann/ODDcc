@@ -88,10 +88,12 @@ export class Lighting {
     this.hemi.color.set(p.sky);
     this.hemi.groundColor.set(p.fogColor);
 
+    // how dark the scene reads, for the bike's lights (0 daylight .. 1 night)
+    this.dark = { dusk: 0.35, sunset: 0.25, overcast: 0.15, night: 1 }[s.preset] ?? 0.3;
     this.fogColor = new THREE.Color(p.fogColor);
     this.skyColor = new THREE.Color(p.sky);
     this.scene.fog.color.copy(this.fogColor);
-    this.baseFog = 0.0015 + s.fog * 0.0105;
+    this.baseFog = 0.0045 + s.fog * 0.02;
     this.scene.fog.density = this.baseFog;
     this.scene.background = this.skyColor.clone();
 
