@@ -7,6 +7,10 @@ const WHEELIE_MAX = Math.PI / 4; // 45°
 // where the rear tyre touches the road, in the bike's own space: the wheelie pivot
 const REAR_CONTACT = new THREE.Vector3(0.07, -0.05, -0.76);
 const FRONT_CONTACT = new THREE.Vector3(0.08, -0.05, 0.85);
+// boost: a full tank lasts this many seconds of holding the button, and refills on its own after a pause
+const BOOST_TIME = 5;
+const BOOST_REFILL = 10;
+const BOOST_DELAY = 0.8;
 const BEAM_DOWN = Math.atan2(1.05, 8.9); // the lamp's aim below level: its pool lands about 9 m ahead
 
 const FPS = 24;
@@ -159,7 +163,10 @@ export class Player {
     this.steerVis = 0;
     this.yAir = 0;
     this.vy = 0;
-    this.boost = 0;
+    this.boost = 0; // brief top-speed bump after landing a jump
+    this.nitro = 1; // boost tank, 0..1
+    this.nitroWait = 0;
+    this.boosting = false;
     this.invuln = 0;
     this.crashT = 0;
     this.wheelie = 0; // front-wheel lift, radians
@@ -181,6 +188,7 @@ export class Player {
     this.L = L;
     this.reset();
     this.vmax = L.D.vmax;
+    this.boostTop = L.D.boostTop || L.D.vmax * 2;
   }
 
   emit(type, data) { this.events.push({ type, ...data }); }
@@ -191,27 +199,37 @@ export class Player {
     if (this.falling) { this.updateFall(dt, F); return; }
     const s0 = this.s, x0 = this.x;
 
+    // ---- boost: pushes the bike up to its real top speed while the tank lasts ----
+    this.boosting = !!input.boost && this.nitro > 0 && this.crashT <= 0;
+    if (this.boosting) {
+      this.nitro = Math.max(0, this.nitro - dt / BOOST_TIME);
+      this.nitroWait = BOOST_DELAY;
+    } else if ((this.nitroWait -= dt) <= 0) this.nitro = Math.min(1, this.nitro + dt / BOOST_REFILL);
+    const throttle = input.gas || this.boosting;
+
     // ---- longitudinal ----
-    const vmax = this.vmax + this.boost;
+    const vmax = (this.boosting ? this.boostTop : this.vmax) + this.boost;
     let acc = 0;
-    if (input.gas) acc += (15 * (1 - this.v / vmax) + 1.5) * 1.2;
+    if (this.boosting) acc += 22 * (1 - this.v / vmax) + 4;
+    else if (this.v > vmax + 0.5) acc -= 4 + (this.v - vmax) * 0.3; // easing back down once the boost is spent
+    else if (input.gas) acc += (15 * (1 - this.v / vmax) + 1.5) * 1.2;
     else acc -= 3 + this.v * 0.02;
     if (input.brake) acc -= 26;
     if (this.crashT > 0) acc = Math.min(acc, 0);
     if (this.yAir > 0) acc *= 0.2;
     acc -= F.slope * 9.8 * 0.6;
-    this.v = Math.max(0, Math.min(this.v + acc * dt, vmax + 2));
+    this.v = Math.max(0, Math.min(this.v + acc * dt, Math.max(vmax + 2, this.v)));
 
     // ---- wheelies: hard acceleration lifts the front wheel, up to 45° (less in first person) ----
     const cap = this.headHidden ? 0.26 : WHEELIE_MAX;
     let want = 0;
-    if (input.gas && this.yAir <= 0 && this.crashT <= 0) want = THREE.MathUtils.clamp((acc - 6) / 10, 0, 1) * cap * (1 - 0.5 * Math.abs(input.steer));
+    if (throttle && this.yAir <= 0 && this.crashT <= 0) want = THREE.MathUtils.clamp((acc - 6) / 10, 0, 1) * cap * (1 - 0.5 * Math.abs(input.steer));
     this.wheelieV += ((want - this.wheelie) * 38 - this.wheelieV * 7.5) * dt;
     this.wheelie += this.wheelieV * dt;
     // the front tyre slaps back down with a little bounce
     if (this.wheelie < 0) { this.wheelie = 0; this.wheelieV = Math.abs(this.wheelieV) * 0.25; }
     if (this.wheelie > cap) { this.wheelie = cap; this.wheelieV = 0; }
-    this.launch = input.gas ? acc : 0;
+    this.launch = throttle ? acc : 0;
     this.braking = input.brake && this.v > 5;
     this.boost = Math.max(0, this.boost - dt * 2.2);
 
@@ -246,7 +264,7 @@ export class Player {
         this.yAir = 0;
         this.vy = 0;
         this.boost = 7;
-        this.v = Math.min(this.v + 5, this.vmax + 7);
+        this.v = Math.max(this.v, Math.min(this.v + 5, this.vmax + 7));
         this.emit('land');
       }
     }

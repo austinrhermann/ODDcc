@@ -123,6 +123,7 @@ function startRide() {
   show(null);
   $('hud').classList.remove('hidden');
   $('touch').classList.toggle('hidden', !input.isTouch);
+  $('boost').classList.remove('hidden');
   state = 'play';
 }
 
@@ -135,6 +136,7 @@ function endRun(kind) {
 function finishEnd() {
   $('hud').classList.add('hidden');
   $('touch').classList.add('hidden');
+  $('boost').classList.add('hidden');
   hud.toastEl.classList.remove('show');
   if (pendingEnd === 'done') {
     const remaining = Math.max(0, L.timeLimit - t);
@@ -187,6 +189,7 @@ function loop(now) {
 
   if (state === 'play') step(dt);
   world.update(player.s, player.root.position);
+  world.fires.update(performance.now() / 1000, Math.max(lighting.dark ?? 0.3, lighting.tunnelDim || 0, THREE.MathUtils.clamp(settings.fog, 0, 1)));
   const e = rig.update(state === 'play' ? dt : 0.0001, L, player);
   // center the shadow map between the courier and the stretch of road the camera looks down
   lighting.follow(shadowFocus.lerpVectors(player.root.position, rig.look, 0.6));
@@ -221,9 +224,20 @@ function updateCutout(e) {
   U.uCutR2.value = m * 0.42;
 }
 
+// the boost button's ring shows what's left in the tank
+let shownCharge = -1, shownState = '';
+function updateBoostButton() {
+  const el = $('boost');
+  const c = Math.round(player.nitro * 100) / 100;
+  if (c !== shownCharge) { el.style.setProperty('--charge', c); shownCharge = c; }
+  const st = player.boosting ? 'on' : player.nitro <= 0.01 ? 'empty' : '';
+  if (st !== shownState) { el.classList.toggle('on', st === 'on'); el.classList.toggle('empty', st === 'empty'); shownState = st; }
+}
+
 function step(dt) {
   const inp = pendingEnd && pendingEnd !== 'done' ? { steer: 0, gas: false, brake: true } : input.read();
   player.update(dt, inp, drones.debrisHazards);
+  updateBoostButton();
   if (player.skid.rear > 0.25) drones.tireSmoke(player.rearPos, player.skid.rear, dt);
   t += dt;
   const events = [];
@@ -284,7 +298,7 @@ function wireButtons() {
   $('btn-pause-settings').onclick = () => { settingsBack = 'pause'; show('settings'); };
   $('btn-pause-camera').onclick = () => show('camera');
   $('cam-done').onclick = () => show('pause');
-  $('btn-quit').onclick = () => { $('hud').classList.add('hidden'); $('touch').classList.add('hidden'); state = 'title'; show('title'); };
+  $('btn-quit').onclick = () => { $('hud').classList.add('hidden'); $('touch').classList.add('hidden'); $('boost').classList.add('hidden'); state = 'title'; show('title'); };
   $('btn-retry').onclick = () => prepareLevel(level);
   $('btn-death-title').onclick = () => { state = 'title'; show('title'); };
   $('btn-next').onclick = () => prepareLevel(level + 1);

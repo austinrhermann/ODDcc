@@ -65,6 +65,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
 #stick.gas .knob { background: rgba(201,212,58,.8); border-color: var(--acid); }
 #stick.brake .knob { background: rgba(255,90,54,.7); border-color: #ff5a36; }
 
+/* boost: bottom right, a ring that empties while held and refills on its own */
+#boost { --charge: 1; position: fixed; z-index: 7; right: max(22px, calc(env(safe-area-inset-right) + 14px)); bottom: max(28px, calc(env(safe-area-inset-bottom) + 18px));
+  width: 92px; height: 92px; padding: 0; border: none; border-radius: 50%; color: var(--cream); cursor: pointer;
+  background: radial-gradient(circle, rgba(20,18,15,.6) 0 57%, transparent 58%), conic-gradient(var(--acid) calc(var(--charge) * 360deg), rgba(230,220,196,.2) 0);
+  opacity: .85; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; transition: transform .08s, opacity .15s; }
+#boost svg { width: 44%; height: 44%; display: block; margin: auto; }
+#boost.on, #boost.held { color: var(--acid); transform: scale(.94); opacity: 1; }
+#boost.empty { opacity: .45; }
+
 /* ---------- screens ---------- */
 .screen { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background-size: cover; background-position: center; }
 .bg-loading { background-image: linear-gradient(rgba(10,14,20,.35), rgba(10,14,20,.75)), var(--img-loading); }

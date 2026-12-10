@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { frameAt, LANE_W, SHOULDER, BARRIER_H, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite } from './track.js';
 import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
+import { Fires } from './fires.js';
 
 const CHUNK = 80;
 const ROW = 2;
@@ -178,6 +179,7 @@ export class World {
     this.roadMat = L.level % 2 ? this.mats.road : this.mats.road2;
     this.crossRoad = this.mats.cross.roads[L.level % 2];
     this.hazardObjs = [];
+    this.fires = new Fires();
     // footprint polyline of each twin deck, for keeping buildings, palms and pillars off it
     const v = new THREE.Vector3();
     for (const par of L.parallels) {
@@ -755,6 +757,7 @@ export class World {
         obj.add(slab);
         hz.rise = rise;
       }
+      if (this.fires && this.fires.burns(hz)) this.fires.ignite(obj, car, hz.model, hz);
       obj.position.copy(p);
       obj.rotation.y = F.heading;
       obj.userData.hazard = hz;

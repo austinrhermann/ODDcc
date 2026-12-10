@@ -7,7 +7,20 @@ export class Input {
   constructor() {
     this.keys = new Set();
     this.stick = { id: null, cx: 0, cy: 0, x: 0, y: 0 };
-    this.state = { steer: 0, gas: false, brake: false };
+    this.state = { steer: 0, gas: false, brake: false, boost: false };
+    // boost button (bottom right): held with the right thumb while the left one steers
+    this.boostHeld = false;
+    this.boostEl = document.getElementById('boost');
+    if (this.boostEl) {
+      const b = this.boostEl;
+      const down = (e) => { e.preventDefault(); this.boostHeld = true; b.classList.add('held'); try { b.setPointerCapture(e.pointerId); } catch { /* gone */ } };
+      const up = () => { this.boostHeld = false; b.classList.remove('held'); };
+      b.addEventListener('pointerdown', down);
+      b.addEventListener('pointerup', up);
+      b.addEventListener('pointercancel', up);
+      b.addEventListener('lostpointercapture', up);
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
     this.onPause = null;
     addEventListener('keydown', (e) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
@@ -15,7 +28,7 @@ export class Input {
       this.keys.add(e.key.toLowerCase());
     });
     addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
-    addEventListener('blur', () => { this.keys.clear(); this.releaseStick(); });
+    addEventListener('blur', () => { this.keys.clear(); this.releaseStick(); this.boostHeld = false; });
 
     // The stick rests at the bottom left; a touch anywhere in the lower part of the screen grabs it there.
     this.zone = document.getElementById('touch');
@@ -82,6 +95,7 @@ export class Input {
     if (Math.abs(this.state.steer) < 0.01) this.state.steer = 0;
     this.state.gas = k.has('w') || k.has('arrowup') || s.y < GAS_Y;
     this.state.brake = k.has('s') || k.has('arrowdown') || k.has(' ') || s.y > BRAKE_Y;
+    this.state.boost = this.boostHeld || k.has('shift');
     return this.state;
   }
 }

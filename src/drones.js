@@ -5,7 +5,11 @@ import { toonMaterial, glowMaterial, glowSprite, glowTexture } from './materials
 
 const FPS = 24;
 const SCALE = 0.72;
-const GRAB_T = 1.23; // seconds the claw needs over the courier to take the package
+const GRAB_T = 1.23;
+// after a grab the thief hangs just out of reach this long, so the courier can ride it down and
+// snatch the box back; then it makes a run for it that only a boost can catch
+const THIEF_TEASE = 11;
+const THIEF_RUN = 5; // seconds the claw needs over the courier to take the package
 const MAX_FX = 320;
 // Explosion palette from REF "crasehd drone.png": navy wreckage, acid-yellow and rust-red bits, plus flame.
 const FX = {
@@ -305,18 +309,22 @@ export class Drones {
         d.state = 'escape';
         d.t = 0;
         this.stolen = true;
-        this.chase = { d, timer: 13 };
+        this.chase = { d, timer: THIEF_TEASE + THIEF_RUN };
         events.push({ type: 'stolen' });
       } else if (d.t > 9 || sheltered || P.s - d.s > 6) {
         this.leave(d);
         events.push({ type: 'shook' });
       }
     } else if (d.state === 'escape') {
-      // phase 1: dart 28 m ahead; phase 2: flee at a steady speed a flat-out courier can beat
-      if (!d.fleeing && d.s > P.s + 28) d.fleeing = true;
-      const spd = d.fleeing ? Math.max(this.L.D.vmax * 0.78, 18) : P.v + 8;
-      d.s += spd * dt;
-      d.x = Math.sin(d.t * 0.9) * Math.max(0, frameAt(this.L, d.s, this.F).half - 2.2);
+      // Teasing: it stays 5-13 m ahead, matching the courier's speed up to a cap below the bike's
+      // cruising top speed, so riding flat out (or boosting) closes the gap. Then it runs.
+      const vmax = this.L.D.vmax;
+      const teasing = d.t < THIEF_TEASE;
+      const cap = teasing ? vmax * 0.82 : vmax * 1.15;
+      const lead = 9 + Math.sin(d.t * 0.7) * 4;
+      const want = teasing ? P.v + THREE.MathUtils.clamp((P.s + lead - d.s) * 1.5, -6, 10) : cap;
+      d.s += THREE.MathUtils.clamp(want, 0, cap) * dt;
+      d.x = Math.sin(d.t * 0.9) * Math.max(0, frameAt(this.L, d.s, this.F).half - 2.2) * (teasing ? 0.6 : 1);
       d.alt += (2.9 - d.alt) * Math.min(1, dt * 1.5);
       d.pitch = 0.22;
       this.chase.timer -= dt;
