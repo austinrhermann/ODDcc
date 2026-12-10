@@ -11,6 +11,7 @@ const REAR_CONTACT = new THREE.Vector3(0.07, 0.02, -0.76);
 const FRONT_CONTACT = new THREE.Vector3(0.08, 0.0, 0.85);
 // tip of the exhaust (rear of the Metal001 pipe, on the bike's left), in lean space
 const EXHAUST = new THREE.Vector3(0.32, 0.51, -0.64);
+const EXHAUST_DIR = new THREE.Vector3(0, 0.08, -1).normalize(); // out of the muffler, along its length
 // boost: a full tank lasts this many seconds of holding the button, and refills on its own after a pause
 const BOOST_TIME = 5;
 const BOOST_REFILL = 10;
@@ -54,6 +55,7 @@ export class Player {
     this.lean.position.y = RIDE_LIFT;
     this.body.add(this.lean);
     this.exhaustPos = new THREE.Vector3();
+    this.exhaustDir = new THREE.Vector3();
     this.skids = new Skids(scene);
     this.skid = { rear: 0, front: 0 };
     this.rearPos = new THREE.Vector3();
@@ -289,6 +291,7 @@ export class Player {
     this.updateSkids(F);
     this.lean.updateWorldMatrix(true, false);
     this.lean.localToWorld(this.exhaustPos.copy(EXHAUST));
+    this.exhaustDir.copy(EXHAUST_DIR).transformDirection(this.lean.matrixWorld);
   }
 
   /** Is the barrier missing on the side of x here (a broken-off edge)? */

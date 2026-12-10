@@ -67,6 +67,19 @@ function shockTexture() {
 const RIVAL_ALT = 3.4; // metres over the deck: below the overpasses and the 6.2 m tunnel roof
 const WRECK_TOP = { car_sedan: 1.6, car_suv: 1.9, truck: 3.7 };
 
+/** A plain square for pixel-art sparks: tiny, hard-edged and unfiltered. */
+function pixelTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 4;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, 4, 4);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = t.minFilter = THREE.NearestFilter;
+  t.generateMipmaps = false;
+  return t;
+}
+
 /** 0-MEGA drones: the rival delivery drone, thieves and kamikaze crashers. */
 export class Drones {
   constructor(scene, gltf) {
@@ -86,7 +99,7 @@ export class Drones {
     this.src.getObjectByName('drone_package')?.traverse((o) => {
       if (o.isMesh) [].concat(o.material).forEach((m) => m.color.set('#8b7253'));
     });
-    this.tex = { puff: brushTexture(3, 0.85), flame: brushTexture(11, 1.35), shock: shockTexture() };
+    this.tex = { puff: brushTexture(3, 0.85), flame: brushTexture(11, 1.35), shock: shockTexture(), pixel: pixelTexture() };
     this.debrisGeo = new THREE.BoxGeometry(1, 1, 1);
     this.debrisMats = [FX.navy, FX.navy, FX.rust, FX.acid, FX.metal].map((c) => toonMaterial({ color: c }));
     this.list = [];
@@ -514,7 +527,13 @@ export class Drones {
     // start behind the pipe tip by `back` metres, less the step the FX update will carry it before
     // it's first drawn, so the flame grows out of the tip instead of floating over the bike
     const at = (back, k) => this.v3.copy(p).addScaledVector(fwd, -back - v * k * dt);
-    this.sprite(at(0.28, 0.8), { tex: 'flame', color: R.pick([FX.yellow, FX.orange, FX.orange]), size: [0.5, 0.95], max: R.range(0.12, 0.2), vel: vel(0.8) });
+    // the flame itself is BoostFlame (fires.js); here just hot pixel embers spat out of it
+    if (R.chance(0.6)) {
+      this.sprite(at(0.5, 0.75), {
+        tex: 'pixel', color: R.pick(['#fff1a8', '#ffd056', '#f8a531', '#ee7a1f']), size: [R.range(0.06, 0.1), 0.03], max: R.range(0.18, 0.32),
+        vel: [fwd.x * v * 0.75 + R.range(-0.8, 0.8), R.range(0.3, 1.6), fwd.z * v * 0.75 + R.range(-0.8, 0.8)],
+      });
+    }
     if (R.chance(0.7)) {
       this.sprite(at(0.55, 0.7), {
         tex: 'puff', color: R.chance(0.6) ? FX.smoke : FX.smoke2, size: [0.5, R.range(2.4, 3.6)], max: R.range(0.7, 1.1),

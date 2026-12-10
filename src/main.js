@@ -5,6 +5,7 @@ import { generateLevel, SEC, sectionAt, frameAt } from './track.js';
 import { World } from './world.js';
 import { Player } from './player.js';
 import { Drones } from './drones.js';
+import { BoostFlame } from './fires.js';
 import { CameraRig, CAM_DEFAULTS } from './camera.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
@@ -35,7 +36,7 @@ const input = new Input();
 const save = JSON.parse(localStorage.getItem('oddcc.save.v1') || '{"credits":0,"best":0}');
 const persist = () => localStorage.setItem('oddcc.save.v1', JSON.stringify(save));
 
-let assets, world, player, drones, hud;
+let assets, world, player, drones, hud, boostFlame;
 let state = 'loading';
 let L = null;
 let level = 1;
@@ -69,6 +70,7 @@ resize();
   player = new Player(scene, assets.gltf.courier_bike);
   drones = new Drones(scene, assets.gltf.drone);
   drones.cam = rig.cam;
+  boostFlame = new BoostFlame(scene);
   hud = new Hud(assets);
   // the handlebar phone shows the live 0-MEGA HUD
   player.model.traverse((o) => {
@@ -201,6 +203,8 @@ function loop(now) {
   world.update(player.s, player.root.position);
   world.fires.update(performance.now() / 1000, Math.max(lighting.dark ?? 0.3, lighting.tunnelDim || 0, THREE.MathUtils.clamp(settings.fog, 0, 1)));
   const e = rig.update(state === 'play' ? dt : 0.0001, L, player);
+  boostFlame.update(state === 'play' ? dt : 0, performance.now() / 1000, state === 'play' && player.boosting,
+    player.exhaustPos, player.exhaustDir, player.v, rig.cam, Math.max(lighting.dark ?? 0.3, lighting.tunnelDim || 0));
   // center the shadow map between the courier and the stretch of road the camera looks down
   lighting.follow(shadowFocus.lerpVectors(player.root.position, rig.look, 0.6));
   updateCutout(e);

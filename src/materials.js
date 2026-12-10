@@ -16,6 +16,10 @@ export const toonUniforms = {
   uFoliageLit: { value: new THREE.Color('#7a6b32') },
   // see-through hole around the courier for anything between the camera and the bike (buildings, overpasses)
   uCutOn: { value: 0 },
+  // the boost flame's warm light (view space; colour pre-multiplied by strength, black when off)
+  uBoostPos: { value: new THREE.Vector3() },
+  uBoostCol: { value: new THREE.Color(0, 0, 0) },
+  uBoostR: { value: 5 },
   uCutPx: { value: new THREE.Vector2() },
   uCutR: { value: 100 },
   uCutDepth: { value: 0 },
@@ -73,6 +77,11 @@ const TOON_GLSL = /* glsl */ `
   float _t = smoothstep(uRampLo, uRampHi, _litL);
   _t = floor(_t * uPosterize + 0.5) / uPosterize;
   outgoingLight = diffuseColor.rgb * mix(uShadowTint, uLightTint, _t) + totalEmissiveRadiance;
+  // the boost flame lights what's near it in its own colour (the ramp above only keeps brightness)
+  vec3 _bd = uBoostPos + vViewPosition;
+  float _br = length(_bd);
+  float _ba = 1.0 - smoothstep(0.0, uBoostR, _br);
+  outgoingLight += diffuseColor.rgb * uBoostCol * (_ba * _ba * (0.35 + 0.65 * max(dot(normal, _bd / max(_br, 1e-3)), 0.0)));
 `;
 
 /**
@@ -127,7 +136,8 @@ export function toonify(mat, { road = false, foliage = false, water = false } = 
         `#include <common>
         uniform vec3 uShadowTint; uniform vec3 uLightTint; uniform float uRampLo; uniform float uRampHi; uniform float uPosterize; uniform vec3 uFoliageDark; uniform vec3 uFoliageLit;
         uniform float uCutOn; uniform vec2 uCutPx; uniform float uCutR; uniform float uCutDepth; uniform float uTime;
-        uniform vec2 uCutAhead; uniform float uCutR2; uniform float uCutDepth2;`
+        uniform vec2 uCutAhead; uniform float uCutR2; uniform float uCutDepth2;
+        uniform vec3 uBoostPos; uniform vec3 uBoostCol; uniform float uBoostR;`
       )
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${cut ? CUT_GLSL : ''}`)
       .replace(
