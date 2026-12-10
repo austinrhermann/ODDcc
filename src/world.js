@@ -3,6 +3,7 @@ import { frameAt, LANE_W, SHOULDER, BARRIER_H, GROUND_Y, WATER_Y, SEC, districtA
 import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
+import { Litter } from './litter.js';
 
 const CHUNK = 80;
 const ROW = 2;
@@ -68,6 +69,7 @@ export class World {
     this.protos = this.makeProtos();
     this.tmp = {};
     this.tmp2 = {};
+    this.litter = new Litter();
     this.makeGround();
     // tall palms and moss trees crowd the deck edge; let the courier show through them too
     for (const k of ['palm', 'moss_tree']) {
@@ -181,6 +183,7 @@ export class World {
     this.crossRoad = this.mats.cross.roads[L.level % 2];
     this.hazardObjs = [];
     this.fires = new Fires();
+    this.litter.clear();
     // footprint polyline of each twin deck, for keeping buildings, palms and pillars off it
     const v = new THREE.Vector3();
     for (const par of L.parallels) {
@@ -270,6 +273,8 @@ export class World {
     this.buildWater(group, s0, s1);
     this.buildScenery(group, s0, s1, rng, foot);
     this.buildSetPieces(group, s0, s1);
+    // its own stream of numbers, so adding litter doesn't reshuffle the city
+    this.litter.build(L, group, s0, s1, mulberry32((L.seed * 31337 + k * 7907) >>> 0));
     this.root.add(group);
     return { group, s0, s1 };
   }

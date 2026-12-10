@@ -433,6 +433,20 @@ export class Drones {
     }
   }
 
+  /** A puff of grit where the bike smashes through rubble or bones. p is a litter piece. */
+  dust(p, v) {
+    const F = frameAt(p.ch.L, p.s, this.F);
+    const at = this.v3.copy(F.pos).addScaledVector(F.right, p.x);
+    at.y += 0.3;
+    const R = this.rng;
+    for (let i = 0; i < 2; i++) {
+      this.sprite(at, {
+        tex: 'puff', color: R.chance(0.6) ? '#d9d3c6' : '#bdb6a8', size: [0.5, R.range(1.6, 2.6)], max: R.range(0.5, 0.9),
+        vel: [F.fwd.x * v * 0.3 + R.range(-1, 1), R.range(0.6, 1.6), F.fwd.z * v * 0.3 + R.range(-1, 1)], drag: 2.5, opacity: 0.55, fadeIn: 0.04,
+      });
+    }
+  }
+
   /** Boost: flame licks and dark smoke blown back out of the exhaust. fwd is the bike's heading. */
   exhaust(p, fwd, v, dt) {
     this.exT = (this.exT || 0) - dt;

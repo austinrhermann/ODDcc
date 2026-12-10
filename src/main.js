@@ -258,6 +258,7 @@ function step(dt) {
   updateBoostButton();
   if (player.skid.rear > 0.25) drones.tireSmoke(player.rearPos, player.skid.rear, dt);
   if (player.boosting) drones.exhaust(player.exhaustPos, player.F.fwd, player.v, dt);
+  for (const p of world.litter.update(dt, player)) if (p.cls.wake === 0 || p.name === 'ribs' || p.name === 'skull') drones.dust(p, player.v);
   if (!pendingEnd) t += dt; // the clock stops at the delivery
   const events = [];
   drones.update(dt, t, player, events);

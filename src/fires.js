@@ -9,7 +9,88 @@ const ALPHA = [0, 0.5, 0.8, 1, 1, 1, 1, 1, 1];
 const VARIANTS = 3; // flames animate out of step with each other
 const HALO = 9; // metres across
 
-let sheet = null, poolTex = null;
+// Glow looks to choose between (?glow=soft|bloom|pixel; default is the original):
+//  now   - original 64 px halo, flat billboard that slices into the road and car
+//  soft  - smooth, dithered gaussian haze, drawn nearer the camera so fogged-out buildings,
+//          overpasses and road crests behind that point can't cut boxy holes in it
+//  bloom - small hot additive core plus a wide faint haze
+//  pixel - dithered pixel-art rings in the flame palette, to match the pixel flames
+const GLOW = new URLSearchParams(location.search).get('glow') || 'now';
+
+let sheet = null, poolTex = null, softTex = null, pixelTex = null;
+
+/** Smooth gaussian falloff, 256 px with noise dithering so it doesn't band when blown up. */
+function softGlowTexture() {
+  if (softTex) return softTex;
+  const S = 256, c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d'), img = g.createImageData(S, S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const r = Math.hypot(x + 0.5 - S / 2, y + 0.5 - S / 2) / (S / 2);
+    const a = Math.exp(-(r * r) / (2 * 0.33 * 0.33)) * (1 - THREE.MathUtils.smoothstep(r, 0.75, 1));
+    const i = (y * S + x) * 4;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+    img.data[i + 3] = Math.max(0, Math.min(255, Math.round(a * 255 + Math.random() - 0.5)));
+  }
+  g.putImageData(img, 0, 0);
+  softTex = new THREE.CanvasTexture(c);
+  softTex.colorSpace = THREE.SRGBColorSpace;
+  return softTex;
+}
+
+/** Pixel-art glow: three rings of the flame palette, ordered-dithered into each other. */
+function pixelGlowTexture() {
+  if (pixelTex) return pixelTex;
+  const S = 64, c = document.createElement('canvas'); // ~0.15 m a pixel, near the flames' own
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  const rings = [['#ffd056', 0.85], ['#ee7a1f', 0.6], ['#a3290f', 0.35]]; // inner to outer
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const r = Math.hypot(x + 0.5 - S / 2, y + 0.5 - S / 2) / (S / 2);
+    const v = Math.max(0, 1 - r) * 3; // 3 = centre, 0 = edge
+    const th = (BAYER[(y % 4) * 4 + (x % 4)] + 0.5) / 16;
+    const band = Math.min(3, Math.floor(v + th)); // 0 = nothing, 3 = inner ring
+    if (!band) continue;
+    const [col, al] = rings[3 - band];
+    g.globalAlpha = al;
+    g.fillStyle = col;
+    g.fillRect(x, y, 1, 1);
+  }
+  pixelTex = new THREE.CanvasTexture(c);
+  pixelTex.magFilter = pixelTex.minFilter = THREE.NearestFilter;
+  pixelTex.generateMipmaps = false;
+  pixelTex.colorSpace = THREE.SRGBColorSpace;
+  return pixelTex;
+}
+
+/** A glow sprite drawn part of the way toward the camera (same place and size on screen), so
+ * geometry the fog has already swallowed can't slice the glow into boxes. pull is the fraction of
+ * the distance it keeps (never nearer than 9 m). */
+function haloMaterial(o) {
+  const m = new THREE.SpriteMaterial({
+    map: o.map, color: o.color, transparent: true, depthWrite: false, fog: false, toneMapped: false,
+    blending: o.add ? THREE.AdditiveBlending : THREE.NormalBlending,
+  });
+  if (o.pull) {
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('mvPosition.xy += rotatedPosition;',
+        `mvPosition.xy += rotatedPosition;\n  mvPosition.xyz *= min(1.0, max(${o.pull.toFixed(2)}, 9.0 / length(mvPosition.xyz)));`);
+    };
+  }
+  m.userData = o;
+  return m;
+}
+
+const GLOW_STYLES = {
+  now: () => [{ map: glowTexture(), color: '#ff7a26', size: HALO, op: [0.22, 0.5], y: 1.1 }],
+  soft: () => [{ map: softGlowTexture(), color: '#ff7a26', size: 13, op: [0.2, 0.45], y: 0.6, pull: 0.4 }],
+  bloom: () => [
+    { map: softGlowTexture(), color: '#ff6a1c', size: 17, op: [0.1, 0.32], y: 0.4, pull: 0.4 },
+    { map: softGlowTexture(), color: '#ffb04a', size: 4.6, op: [0.35, 0.45], y: 0.2, pull: 0.5, add: true },
+  ],
+  pixel: () => [{ map: pixelGlowTexture(), color: '#ffffff', size: 10, op: [0.2, 0.35], y: 0.5, pull: 0.4 }],
+};
 
 function flameSheet() {
   if (sheet) return sheet;
@@ -85,7 +166,7 @@ export class Fires {
     });
     this.poolGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     // the halo ignores fog: it's what you see of a fire through the murk before the fire itself
-    this.halo = new THREE.SpriteMaterial({ map: glowTexture(), color: '#ff7a26', opacity: 0.4, transparent: true, depthWrite: false, fog: false, toneMapped: false });
+    this.halos = (GLOW_STYLES[GLOW] || GLOW_STYLES.now)().map(haloMaterial);
     this.live = new Set();
     this.heights = new Map();
   }
@@ -124,17 +205,20 @@ export class Fires {
     pool.scale.setScalar(long * 4.2);
     pool.renderOrder = 2;
     obj.add(pool);
-    const halo = glowSprite(this.halo, HALO);
-    halo.renderOrder = 6; // over the flames, so in thick fog they glow orange rather than fading to white
-    halo.position.y = top + 1.1;
-    obj.add(halo);
-    this.live.add({ parts, pool, halo, poolSize: long * 4.2, seed: (hz.s * 7.13) % 6.28, obj });
+    const halos = this.halos.map((m, i) => {
+      const halo = glowSprite(m, m.userData.size);
+      halo.renderOrder = 6 + i; // over the flames, so in thick fog they glow orange rather than fading to white
+      halo.position.y = top + m.userData.y;
+      obj.add(halo);
+      return halo;
+    });
+    this.live.add({ parts, pool, halos, poolSize: long * 4.2, seed: (hz.s * 7.13) % 6.28, obj });
   }
 
   /** Animate the flames and flicker their light; dim 0..1 says how dark or foggy it is (glow reads stronger). */
   update(t, dim) {
     for (const m of this.flames) m.map.offset.x = (Math.floor(t * 11 + m.map.userData.phase) % FRAMES) / FRAMES;
-    this.halo.opacity = 0.22 + 0.5 * dim;
+    for (const m of this.halos) m.opacity = m.userData.op[0] + m.userData.op[1] * dim;
     this.pool.opacity = 0.15 + 0.4 * dim;
     for (const f of this.live) {
       // a wreck whose chunk was streamed out is gone from the scene
@@ -144,7 +228,7 @@ export class Fires {
       const k = 1 + Math.sin(t * 9 + f.seed) * 0.06 + Math.sin(t * 23 + f.seed * 2) * 0.04;
       for (const s of f.parts) s.scale.set(s.userData.size * k, s.userData.size * (FH / FW) * k, 1);
       f.pool.scale.setScalar(f.poolSize * (0.94 + 0.06 * k));
-      f.halo.scale.setScalar(HALO * k);
+      for (const h of f.halos) h.scale.setScalar(h.material.userData.size * k);
     }
   }
 }
