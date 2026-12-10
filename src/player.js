@@ -115,9 +115,11 @@ export class Player {
     this.root.add(this.beamRig);
     this.beamBase = 0.3;
     this.spot = new THREE.SpotLight('#ffe2b0', 20, 45, 0.42, 0.7, 1.3);
-    this.spot.position.set(0.16, 1.05, 0.9);
-    this.spot.target.position.set(0.16, 0, 14);
-    this.lean.add(this.spot, this.spot.target);
+    // the lamp rides the wheelie pivot; place() carries it round with the lean and swings its aim
+    // exactly like the pool on the road, so the bright centre and the pool turn together
+    this.spot.position.set(0.16, RIDE_LIFT + 1.05, 0.9);
+    this.spot.target.position.set(0.16, RIDE_LIFT, 14);
+    this.body.add(this.spot, this.spot.target);
     // the headlight throws shadows of the road litter only (a cheap pass: one small batched mesh)
     this.spot.castShadow = true;
     this.spot.shadow.mapSize.set(512, 512);
@@ -556,6 +558,10 @@ export class Player {
     const roll = this.lean.rotation.z;
     R.position.set(0.16 - Math.sin(roll) * 1.05, 0.06 - Math.max(0, this.yAir), 0.9);
     R.rotation.y = -roll * 1.1;
+    // the spot light: at the lamp as the lean carries it, aimed along the pool's swing
+    const c = Math.cos(roll), sn = Math.sin(roll), sw = -roll * 1.1;
+    const lp = this.spot.position.set(0.16 * c - 1.05 * sn, RIDE_LIFT + 0.16 * sn + 1.05 * c, 0.9);
+    this.spot.target.position.set(lp.x + Math.sin(sw) * 13.1, lp.y - 1.05, lp.z + Math.cos(sw) * 13.1);
     const aim = BEAM_DOWN - this.wheelie; // how far the lamp points below level
     const reach = Math.min(3, Math.tan(BEAM_DOWN) / Math.tan(Math.max(aim, 0.02)));
     R.scale.set(1, 1, reach);
