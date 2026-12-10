@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { frameAt, LANE_W, SHOULDER, SEC, GROUND_Y, gapSpan, edgeBite } from './track.js';
 import { toonMaterial, glowMaterial, glowSprite, beamTexture } from './materials.js';
 import { Skids } from './skids.js';
+import { LITTER_LAYER } from './litter.js';
 
 const WHEELIE_MAX = Math.PI / 4; // 45°
 // where the rear tyre touches the road, in the bike's own space: the wheelie pivot
@@ -117,6 +118,14 @@ export class Player {
     this.spot.position.set(0.16, 1.05, 0.9);
     this.spot.target.position.set(0.16, 0, 14);
     this.lean.add(this.spot, this.spot.target);
+    // the headlight throws shadows of the road litter only (a cheap pass: one small batched mesh)
+    this.spot.castShadow = true;
+    this.spot.shadow.mapSize.set(512, 512);
+    this.spot.shadow.camera.near = 0.4;
+    this.spot.shadow.camera.far = 40;
+    this.spot.shadow.bias = -0.0006;
+    this.spot.shadow.normalBias = 0.03;
+    this.spot.shadow.camera.layers.set(LITTER_LAYER);
     this.setLights(0.3);
 
     // Phone screen on the handlebars shows the live HUD canvas

@@ -505,7 +505,7 @@ export class Drones {
 
   /** A puff of grit where the bike smashes through rubble or bones. p is a litter piece. */
   dust(p, v) {
-    const F = frameAt(p.ch.L, p.s, this.F);
+    const F = frameAt(p.L, p.s, this.F);
     const at = this.v3.copy(F.pos).addScaledVector(F.right, p.x);
     at.y += 0.3;
     const R = this.rng;

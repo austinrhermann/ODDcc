@@ -1,12 +1,16 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { frameAt, SEC } from './track.js';
 import { toonify } from './materials.js';
 import { mulberry32 } from './rng.js';
 
-// Road litter: trash, rubble and dead couriers' skeletons painted as flat 2D sprites lying on the
-// deck. Riding through them never slows the bike; they scatter, tumble and fall apart instead.
-// The skeletons follow REF deathscreen.png: slate grey-green bones, yellow-green courier caps and
-// jacket rags. Everything is brush-painted into one atlas and drawn as one instanced mesh a chunk.
+// Road litter in 3D: dead couriers' skeletons heaped in piles, trash and rubble. Riding through
+// never slows the bike; pieces scatter, tumble and settle instead. Low-poly shapes with jittered,
+// faceted silhouettes and brush-painted surfaces (bones in the REF deathscreen.png palette, trash
+// after the highway debris in REF cars_Highway), shaded by the toon ramp. They cast shadows from
+// the sun and the headlight. Every piece in the level is one BatchedMesh, so one draw call.
+
+export const LITTER_LAYER = 3; // the headlight's shadow pass draws only this layer
 
 const COLS = 8, ROWS = 4, CELL = 128;
 
@@ -14,15 +18,20 @@ const C = {
   bone: '#8d9a92', boneLt: '#b9c3bb', boneDk: '#55625c', socket: '#161b1a',
   acid: '#c3d03a', acidDk: '#7d8a22', olive: '#4b4330',
   paper: '#d9d3c6', paperDk: '#a39d90', ink: '#5f5a52',
-  rust: '#8a3b2a', metal: '#6b6f73', navy: '#2b3140', card: '#8a6a48', cardDk: '#5d452c', tape: '#c8b48a', glass: '#3d5a45',
+  rust: '#8a3b2a', metal: '#6b6f73', card: '#8a6a48', cardDk: '#5d452c', tape: '#c8b48a', glass: '#3d5a45',
   conc: '#bdb6a6', concDk: '#7a7468', asph: '#3e3d3b', asphLt: '#5c5a56', stripe: '#d8d2c0', brick: '#8a4a32', rebar: '#6b3a24',
+  rubber: '#232422', rubberLt: '#45463f', leather: '#5a4a34', leatherDk: '#382d20', bag: '#30352f', bagLt: '#4d5449',
+  sack: '#cfc9bd', sackDk: '#9d978b',
 };
 
-// physics classes: gravity, air drag, bounce, ground friction, how hard a hit throws it, lift, spin
+// physics classes: gravity, air drag, bounce, ground friction, how hard a hit throws it, how far
+// it's carried on, lift, spin, and how much the bike's wake moves it when it passes close by
 const CLS = {
   bone: { grav: 9.8, drag: 0.5, bounce: 0.35, fric: 5, kick: 1, carry: 1, lift: 1, spin: 1, wake: 0.35 },
   paper: { grav: 3, drag: 1.5, bounce: 0.1, fric: 4, kick: 1.15, carry: 1, lift: 1.7, spin: 0.7, wake: 0.6, flutter: true },
   light: { grav: 9.8, drag: 0.4, bounce: 0.45, fric: 1.8, kick: 1.1, carry: 1.05, lift: 1, spin: 1.2, wake: 0.25 },
+  soft: { grav: 9.8, drag: 0.8, bounce: 0.15, fric: 6, kick: 0.9, carry: 0.85, lift: 0.8, spin: 0.5, wake: 0.15 },
+  rubber: { grav: 9.8, drag: 0.3, bounce: 0.55, fric: 3, kick: 0.8, carry: 0.8, lift: 0.8, spin: 0.9, wake: 0 },
   heavy: { grav: 9.8, drag: 0.3, bounce: 0.22, fric: 7, kick: 0.55, carry: 0.6, lift: 0.45, spin: 0.6, wake: 0 },
 };
 
@@ -97,198 +106,133 @@ function dry(g, R, n, ang = 0) {
   g.globalAlpha = 1;
 }
 
-function bone(g, R, x0, y0, x1, y1, w) {
-  bristles(g, R, [[x0, y0], [(x0 + x1) / 2, (y0 + y1) / 2], [x1, y1]], w, C.bone);
-  const dx = x1 - x0, dy = y1 - y0, l = Math.hypot(dx, dy), nx = -dy / l, ny = dx / l;
-  for (const [x, y] of [[x0, y0], [x1, y1]]) {
-    blob(g, R, x + nx * w * 0.45, y + ny * w * 0.45, w * 0.62, w * 0.62, C.bone);
-    blob(g, R, x - nx * w * 0.45, y - ny * w * 0.45, w * 0.62, w * 0.62, C.bone);
-  }
-  bristles(g, R, [[x0 + nx * w * 0.3, y0 + ny * w * 0.3], [x1 + nx * w * 0.3, y1 + ny * w * 0.3]], w * 0.3, C.boneDk, 0.8);
-  bristles(g, R, [[x0 - nx * w * 0.25, y0 - ny * w * 0.25], [x1 - nx * w * 0.25, y1 - ny * w * 0.25]], w * 0.22, C.boneLt, 0.7);
+function fill(g, col) {
+  g.globalAlpha = 1;
+  g.fillStyle = col;
+  g.fillRect(0, 0, CELL, CELL);
 }
 
-// each painter works in a 128 px cell; the top of the cell lies toward the road ahead
-const PAINT = {
+/** Loose brush streaks across a swatch. */
+function streaks(g, R, n, cols, w = [3, 9], ang = 0, a = [0.4, 0.8]) {
+  for (let i = 0; i < n; i++) {
+    const x = R() * CELL, y = R() * CELL, l = 20 + R() * 60, t = ang + (R() - 0.5) * 0.6;
+    bristles(g, R, [[x, y], [x + Math.cos(t) * l * 0.5, y + Math.sin(t) * l * 0.5 + (R() - 0.5) * 8], [x + Math.cos(t) * l, y + Math.sin(t) * l]],
+      w[0] + R() * (w[1] - w[0]), cols[i % cols.length], a[0] + R() * (a[1] - a[0]));
+  }
+}
+
+// surface swatches, one 128 px cell each. Solid ones fill the whole cell; the sheets (cloth, rag,
+// news) are ragged shapes with transparent surrounds, so the alpha cut gives them torn edges.
+const SWATCH = {
+  bone(g, R) {
+    fill(g, C.bone);
+    streaks(g, R, 16, [C.boneLt, C.boneDk, C.bone], [3, 10], 0);
+    for (let i = 0; i < 5; i++) bristles(g, R, [[R() * 128, R() * 128], [R() * 128, R() * 128]], 1.5, C.socket, 0.5);
+  },
+  // the skull's sphere is mapped equirectangular: the face looks out at u = 0.25 (x 32), equator y 64
   skull(g, R) {
-    blob(g, R, 64, 52, 36, 40, C.bone);
-    blob(g, R, 64, 92, 25, 17, C.bone);
-    bristles(g, R, [[36, 30], [30, 56], [40, 84]], 8, C.boneDk, 0.8);
-    bristles(g, R, [[70, 20], [90, 30], [96, 50]], 6, C.boneLt, 0.7);
-    blob(g, R, 49, 62, 11, 10, C.socket);
-    blob(g, R, 79, 62, 11, 10, C.socket);
-    shape(g, R, [[64, 70], [58, 82], [70, 82]], C.socket, 2);
-    for (let x = 48; x <= 80; x += 6) bristles(g, R, [[x, 86], [x + 1, 100]], 4, C.boneLt, 0.9);
-    bristles(g, R, [[46, 93], [82, 93]], 2, C.socket, 0.8);
-    dry(g, R, 18, -1.2);
+    fill(g, C.bone);
+    streaks(g, R, 12, [C.boneLt, C.boneDk], [3, 8], 0);
+    blob(g, R, 32, 56, 8, 9, C.boneDk);
+    blob(g, R, 23, 57, 6.5, 6, C.socket);
+    blob(g, R, 41, 57, 6.5, 6, C.socket);
+    shape(g, R, [[32, 64], [28, 73], [36, 73]], C.socket, 1.5);
+    for (let x = 24; x <= 40; x += 3.2) bristles(g, R, [[x, 79], [x + 0.5, 86]], 2.4, C.boneLt, 0.9);
+    bristles(g, R, [[23, 82.5], [41, 82.5]], 1.2, C.socket, 0.8);
   },
-  ribs(g, R) {
-    for (let i = 0; i < 6; i++) {
-      const y = 20 + i * 16, sp = 44 - Math.abs(i - 2) * 4;
-      bristles(g, R, [[60, y], [64 - sp, y + 6], [64 - sp + 4, y + 20]], 7, C.bone);
-      bristles(g, R, [[68, y], [64 + sp, y + 6], [64 + sp - 4, y + 20]], 7, C.bone);
-    }
-    bristles(g, R, [[64, 10], [64, 64], [64, 118]], 11, C.boneDk);
-    for (let y = 16; y < 118; y += 9) bristles(g, R, [[59, y], [69, y]], 3, C.boneLt, 0.8);
-    dry(g, R, 14, 0);
-  },
-  pelvis(g, R) {
-    blob(g, R, 40, 58, 26, 32, C.bone, -0.45);
-    blob(g, R, 88, 58, 26, 32, C.bone, 0.45);
-    blob(g, R, 64, 56, 13, 26, C.boneDk);
-    blob(g, R, 50, 86, 9, 8, C.socket);
-    blob(g, R, 78, 86, 9, 8, C.socket);
-    bristles(g, R, [[22, 42], [40, 30], [56, 40]], 5, C.boneLt, 0.7);
-    dry(g, R, 14, 0.6);
-  },
-  femur(g, R) { bone(g, R, 64, 18, 64, 110, 15); dry(g, R, 10, 1.57); },
-  shin(g, R) { bone(g, R, 62, 22, 66, 106, 10); dry(g, R, 8, 1.57); },
-  cap(g, R) {
-    blob(g, R, 64, 52, 40, 34, C.acid);
-    blob(g, R, 64, 92, 36, 17, C.olive);
-    blob(g, R, 64, 88, 32, 13, C.acidDk);
-    bristles(g, R, [[34, 46], [64, 24], [94, 46]], 6, C.acidDk, 0.8);
-    bristles(g, R, [[64, 22], [64, 70]], 4, C.acidDk, 0.7);
-    blob(g, R, 64, 24, 5, 5, C.acidDk);
-    dry(g, R, 14, 0.3);
-  },
-  jacket(g, R) {
-    shape(g, R, [[14, 20], [110, 14], [116, 70], [98, 108], [70, 96], [44, 114], [12, 92]], C.acid, 8);
-    bristles(g, R, [[20, 40], [70, 30], [112, 44]], 12, C.acidDk, 0.8);
-    bristles(g, R, [[24, 80], [60, 74], [104, 84]], 10, C.olive, 0.85);
-    bristles(g, R, [[62, 18], [60, 104]], 5, C.olive, 0.7);
-    dry(g, R, 22, 0.1);
-  },
-  hand(g, R) {
-    blob(g, R, 64, 84, 18, 14, C.bone);
-    for (let i = 0; i < 5; i++) {
-      const a = -2.3 + i * 0.4, l = 34 + (i === 2 ? 8 : 0);
-      bristles(g, R, [[64, 80], [64 + Math.cos(a) * l * 0.5, 80 + Math.sin(a) * l * 0.5], [64 + Math.cos(a) * l, 80 + Math.sin(a) * l]], 6, C.bone);
-    }
-    dry(g, R, 6, 1.2);
-  },
-  news(g, R) {
-    shape(g, R, [[12, 22], [116, 14], [118, 104], [10, 112]], C.paper, 5);
-    bristles(g, R, [[64, 16], [66, 110]], 3, C.paperDk, 0.8);
-    bristles(g, R, [[20, 28], [56, 26]], 7, C.ink, 0.9);
-    for (let y = 42; y < 104; y += 7) {
-      bristles(g, R, [[20, y], [56, y - 1]], 2, C.ink, 0.55);
-      bristles(g, R, [[72, y - 2], [108, y - 3]], 2, C.ink, 0.55);
-    }
-    dry(g, R, 10, 0);
-  },
-  ball(g, R) {
-    blob(g, R, 64, 64, 38, 34, C.paper);
-    for (let i = 0; i < 7; i++) {
-      const a = R() * 6.28, b = a + 1 + R();
-      bristles(g, R, [[64 + Math.cos(a) * 30, 64 + Math.sin(a) * 26], [64 + Math.cos(b) * 10, 64 + Math.sin(b) * 9]], 3, i % 2 ? C.paperDk : C.ink, 0.7);
-    }
-    dry(g, R, 8, 0.8);
-  },
-  can(g, R) {
-    bristles(g, R, [[64, 26], [64, 102]], 36, C.rust);
-    blob(g, R, 64, 24, 18, 7, C.metal);
-    blob(g, R, 64, 104, 18, 7, C.metal);
-    bristles(g, R, [[47, 58], [81, 62]], 10, C.acid, 0.9);
-    bristles(g, R, [[54, 34], [56, 96]], 4, '#b06048', 0.7);
-    dry(g, R, 8, 1.57);
-  },
-  bag(g, R) {
-    blob(g, R, 64, 70, 46, 38, '#cfc9bd');
-    blob(g, R, 50, 58, 24, 22, '#e2ddd2');
-    bristles(g, R, [[34, 34], [40, 14], [52, 32]], 5, '#cfc9bd');
-    bristles(g, R, [[76, 32], [88, 12], [94, 34]], 5, '#cfc9bd');
-    for (let i = 0; i < 5; i++) bristles(g, R, [[30 + i * 15, 50 + R() * 10], [36 + i * 14, 96 + R() * 10]], 3, '#9d978b', 0.6);
-    dry(g, R, 10, 1.3);
-  },
-  card(g, R) {
-    shape(g, R, [[14, 16], [114, 20], [110, 110], [22, 114], [12, 70]], C.card, 6);
-    bristles(g, R, [[16, 62], [112, 66]], 12, C.tape, 0.9);
-    bristles(g, R, [[62, 18], [60, 112]], 3, C.cardDk, 0.8);
-    bristles(g, R, [[20, 24], [110, 30]], 4, C.cardDk, 0.6);
-    dry(g, R, 14, 0);
-  },
-  bottle(g, R) {
-    bristles(g, R, [[64, 46], [64, 112]], 26, C.glass);
-    bristles(g, R, [[64, 14], [64, 46]], 11, C.glass);
-    bristles(g, R, [[56, 54], [56, 104]], 4, '#7fa08a', 0.8);
-    dry(g, R, 6, 1.57);
+  cloth(g, R) {
+    shape(g, R, [[8, 14], [118, 8], [122, 64], [116, 118], [70, 110], [40, 122], [6, 112], [12, 60]], C.acid, 10);
+    streaks(g, R, 9, [C.acidDk, C.olive, C.acidDk], [6, 14], 0.2, [0.6, 0.9]);
+    dry(g, R, 26, 0.1);
   },
   rag(g, R) {
-    blob(g, R, 64, 64, 50, 40, '#6a6248', 0.3);
-    bristles(g, R, [[24, 50], [64, 62], [102, 46]], 9, C.olive, 0.9);
-    bristles(g, R, [[30, 84], [70, 76], [104, 90]], 8, '#8c8466', 0.8);
-    bristles(g, R, [[40, 30], [44, 98]], 6, C.acidDk, 0.7);
-    dry(g, R, 16, 0.2);
+    shape(g, R, [[10, 24], [60, 8], [120, 20], [114, 80], [98, 120], [44, 112], [8, 96]], '#6a6248', 10);
+    streaks(g, R, 8, [C.olive, '#8c8466', C.acidDk], [6, 12], 0.3, [0.6, 0.9]);
+    dry(g, R, 20, 0.3);
+  },
+  news(g, R) {
+    shape(g, R, [[8, 12], [120, 8], [122, 118], [6, 122]], C.paper, 6);
+    bristles(g, R, [[64, 10], [66, 118]], 3, C.paperDk, 0.8);
+    bristles(g, R, [[16, 20], [56, 18]], 8, C.ink, 0.9);
+    for (let y = 36; y < 112; y += 7) {
+      bristles(g, R, [[16, y], [56, y - 1]], 2, C.ink, 0.55);
+      bristles(g, R, [[74, y - 2], [112, y - 3]], 2, C.ink, 0.55);
+    }
+    dry(g, R, 12, 0);
+  },
+  paper(g, R) {
+    fill(g, C.paper);
+    streaks(g, R, 10, [C.paperDk, C.ink], [1.5, 4], 0, [0.4, 0.7]);
+  },
+  card(g, R) {
+    fill(g, C.card);
+    streaks(g, R, 8, [C.cardDk, '#9b7a55'], [3, 8], 0);
+    bristles(g, R, [[0, 60], [128, 64]], 16, C.tape, 0.9);
+    bristles(g, R, [[60, 0], [64, 128]], 3, C.cardDk, 0.8);
+  },
+  can(g, R) {
+    fill(g, C.rust);
+    streaks(g, R, 6, ['#b06048', '#5e2a1c'], [3, 8], 1.57);
+    bristles(g, R, [[50, 0], [54, 128]], 26, C.acid, 0.9);
+    bristles(g, R, [[0, 6], [128, 6]], 10, C.metal, 0.9);
+    bristles(g, R, [[0, 122], [128, 122]], 10, C.metal, 0.9);
+  },
+  glass(g, R) {
+    fill(g, C.glass);
+    bristles(g, R, [[20, 10], [24, 118]], 6, '#7fa08a', 0.7);
+    streaks(g, R, 4, ['#2b4233'], [4, 8], 1.57);
+  },
+  bag(g, R) {
+    fill(g, C.bag);
+    streaks(g, R, 12, [C.bagLt, '#1d201c'], [2, 6], 0.9, [0.5, 0.8]);
+  },
+  sack(g, R) {
+    fill(g, C.sack);
+    streaks(g, R, 10, [C.sackDk, '#e2ddd2'], [2, 6], 1.2, [0.5, 0.8]);
   },
   conc(g, R) {
-    shape(g, R, [[18, 34], [58, 12], [108, 26], [116, 76], [84, 112], [30, 104], [10, 70]], C.conc, 7);
-    shape(g, R, [[64, 66], [116, 76], [84, 112], [40, 104]], C.concDk, 5);
-    bristles(g, R, [[30, 40], [58, 56], [64, 66]], 2, '#4f4a42', 0.8);
-    bristles(g, R, [[70, 30], [64, 66]], 2, '#4f4a42', 0.7);
-    for (let i = 0; i < 12; i++) blob(g, R, 20 + R() * 88, 20 + R() * 80, 2, 2, C.concDk, 0, 0.7);
-    dry(g, R, 10, 0.4);
+    fill(g, C.conc);
+    streaks(g, R, 8, [C.concDk, '#d1cabb'], [4, 12], 0.4);
+    for (let i = 0; i < 22; i++) blob(g, R, R() * 128, R() * 128, 1.6, 1.6, C.concDk, 0, 0.7);
+    for (let i = 0; i < 3; i++) bristles(g, R, [[R() * 128, R() * 128], [R() * 128, R() * 128]], 1.5, '#4f4a42', 0.8);
   },
-  conc2(g, R) {
-    shape(g, R, [[30, 22], [96, 30], [112, 88], [62, 108], [18, 84]], C.conc, 6);
-    shape(g, R, [[18, 84], [62, 108], [70, 70], [30, 60]], C.concDk, 4);
-    bristles(g, R, [[40, 30], [70, 70]], 2, '#4f4a42', 0.8);
-    dry(g, R, 8, -0.4);
+  concDk(g, R) {
+    fill(g, C.concDk);
+    streaks(g, R, 8, [C.conc, '#5f5a50'], [4, 12], -0.4);
+    for (let i = 0; i < 18; i++) blob(g, R, R() * 128, R() * 128, 1.6, 1.6, C.conc, 0, 0.6);
   },
   asph(g, R) {
-    shape(g, R, [[10, 30], [70, 10], [118, 30], [110, 96], [60, 116], [14, 96]], C.asph, 8);
-    bristles(g, R, [[20, 96], [62, 112], [108, 92]], 6, C.asphLt, 0.8);
-    bristles(g, R, [[56, 20], [62, 70]], 12, C.stripe, 0.9);
-    for (let i = 0; i < 16; i++) blob(g, R, 18 + R() * 92, 20 + R() * 80, 1.5, 1.5, C.asphLt, 0, 0.8);
-    dry(g, R, 10, 0.2);
+    fill(g, C.asph);
+    for (let i = 0; i < 30; i++) blob(g, R, R() * 128, R() * 128, 1.4, 1.4, C.asphLt, 0, 0.8);
+    bristles(g, R, [[54, 0], [60, 128]], 22, C.stripe, 0.85);
+    streaks(g, R, 4, [C.asphLt], [4, 8], 0.2);
   },
   brick(g, R) {
-    shape(g, R, [[16, 34], [112, 30], [114, 96], [14, 100]], C.brick, 4);
-    bristles(g, R, [[18, 40], [110, 36]], 6, '#a8644a', 0.8);
-    bristles(g, R, [[18, 90], [110, 88]], 8, '#5e2c1d', 0.8);
-    blob(g, R, 30, 64, 6, 5, C.conc, 0, 0.8);
-    dry(g, R, 10, 0);
+    fill(g, C.brick);
+    streaks(g, R, 8, ['#a8644a', '#5e2c1d'], [5, 12], 0);
+    for (let i = 0; i < 4; i++) blob(g, R, R() * 128, R() * 128, 5, 4, C.conc, 0, 0.7);
   },
-  rebar(g, R) {
-    blob(g, R, 60, 104, 26, 18, C.conc);
-    blob(g, R, 70, 110, 16, 10, C.concDk);
-    bristles(g, R, [[62, 100], [58, 60], [70, 30], [86, 12]], 7, C.rebar);
-    bristles(g, R, [[66, 100], [76, 66], [72, 40]], 6, C.rebar, 0.9);
-    dry(g, R, 6, 1.4);
+  rust(g, R) {
+    fill(g, C.rebar);
+    streaks(g, R, 10, [C.rust, '#4a2618'], [3, 8], 1.57);
   },
-  rubble(g, R) {
-    for (let i = 0; i < 5; i++) {
-      const x = 28 + R() * 72, y = 28 + R() * 72, r = 10 + R() * 12;
-      shape(g, R, [...Array(6)].map((_, k) => [x + Math.cos(k * 1.05 + R()) * r, y + Math.sin(k * 1.05 + R()) * r * 0.8]), i % 2 ? C.conc : C.concDk, 3);
-    }
-    dry(g, R, 6, 0.5);
+  rubber(g, R) {
+    fill(g, C.rubber);
+    for (let x = 4; x < 128; x += 12) bristles(g, R, [[x, 10], [x + 6, 64], [x, 118]], 4, C.rubberLt, 0.8);
+    streaks(g, R, 4, ['#55564d'], [2, 5], 0);
+  },
+  leather(g, R) {
+    fill(g, C.leather);
+    streaks(g, R, 8, [C.leatherDk, '#6e5c42'], [3, 9], 0);
+    bristles(g, R, [[0, 40], [128, 42]], 9, C.leatherDk, 0.9);
+    bristles(g, R, [[0, 88], [128, 86]], 9, C.leatherDk, 0.9);
+  },
+  metal(g, R) {
+    fill(g, C.metal);
+    streaks(g, R, 10, ['#8b8f92', '#45484b', C.rust], [3, 8], 0.3);
   },
 };
-
-// name: [painter, metres the square cell covers on the road, class]. A bit larger than life so
-// they read from the chase camera.
-const PIECES = {
-  skull: ['skull', 0.68, 'bone'], ribs: ['ribs', 1.08, 'bone'], pelvis: ['pelvis', 0.76, 'bone'],
-  femur: ['femur', 1.05, 'bone'], shin: ['shin', 0.84, 'bone'], cap: ['cap', 0.62, 'paper'],
-  jacket: ['jacket', 0.97, 'paper'], hand: ['hand', 0.46, 'bone'],
-  news: ['news', 0.94, 'paper'], ball: ['ball', 0.41, 'light'], can: ['can', 0.43, 'light'],
-  bag: ['bag', 0.81, 'paper'], card: ['card', 0.94, 'paper'], bottle: ['bottle', 0.54, 'light'],
-  rag: ['rag', 0.81, 'paper'],
-  conc: ['conc', 1.01, 'heavy'], conc2: ['conc2', 0.74, 'heavy'], asph: ['asph', 1.22, 'heavy'],
-  brick: ['brick', 0.46, 'heavy'], rebar: ['rebar', 1.22, 'heavy'], rubble: ['rubble', 0.74, 'heavy'],
-};
-const SK = 1.6; // skeleton layout scale, to match the bones' size
-const CELLS = Object.keys(PAINT);
-
-// a courier who never made it: [piece, across, along, turn]; the hit flings each bone its own way
-const SKELETON = [
-  ['jacket', -0.04, 0.34, 0.1], ['ribs', 0, 0.36, 0], ['skull', 0.02, 0.86, 0.15], ['cap', 0.3, 1.1, 0.7],
-  ['pelvis', 0, -0.12, 0], ['femur', -0.13, -0.5, 0.12], ['femur', 0.13, -0.5, -0.12], ['shin', -0.16, -1.0, 0.05],
-  ['shin', 0.17, -0.98, -0.08], ['shin', -0.34, 0.28, 0.35], ['shin', 0.34, 0.3, -0.3], ['shin', -0.42, -0.04, 0.15],
-  ['shin', 0.43, 0.0, -0.2], ['hand', -0.46, -0.24, 0.3], ['hand', 0.47, -0.2, -0.4],
-];
-const TRASH = ['news', 'news', 'ball', 'ball', 'can', 'can', 'bag', 'card', 'bottle', 'rag'];
-const RUBBLE = ['conc', 'conc', 'conc2', 'conc2', 'asph', 'brick', 'brick', 'rebar', 'rubble', 'rubble'];
+const CELLS = Object.keys(SWATCH);
 
 let atlas = null;
 function atlasTexture() {
@@ -301,9 +245,9 @@ function atlasTexture() {
     g.save();
     g.translate((i % COLS) * CELL, Math.floor(i / COLS) * CELL);
     g.beginPath();
-    g.rect(4, 4, CELL - 8, CELL - 8); // keep a clear margin so mip levels don't bleed between cells
+    g.rect(0, 0, CELL, CELL);
     g.clip();
-    PAINT[name](g, mulberry32(1000 + i * 77));
+    SWATCH[name](g, mulberry32(1000 + i * 77));
     g.restore();
   });
   atlas = new THREE.CanvasTexture(c);
@@ -312,103 +256,350 @@ function atlasTexture() {
   return atlas;
 }
 
+// ---------------- geometry ----------------
+/** The inner part of a swatch in atlas UVs (a margin keeps mip levels from bleeding across). */
+function cellRect(name) {
+  const i = CELLS.indexOf(name), m = 8 / CELL;
+  const c = i % COLS, r = Math.floor(i / COLS);
+  return [(c + m) / COLS, 1 - (r + 1 - m) / ROWS, (1 - 2 * m) / COLS, (1 - 2 * m) / ROWS];
+}
+
+/** Deterministic -0.5..0.5 from a position, so vertices that share a corner move together (no cracks). */
+function hash(x, y, z, k) {
+  let h = (Math.round(x * 997) * 73856093) ^ (Math.round(y * 997) * 19349663) ^ (Math.round(z * 997) * 83492791) ^ Math.imul(k, 2654435761);
+  h = Math.imul(h ^ (h >>> 13), 0x5bd1e995);
+  h ^= h >>> 15;
+  return ((h >>> 0) % 10000) / 10000 - 0.5;
+}
+function jitter(geo, amt, k = 1, ay = amt) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    p.setXYZ(i, x + hash(x, y, z, k) * amt, y + hash(x, y, z, k + 7) * ay, z + hash(x, y, z, k + 13) * amt);
+  }
+  return geo;
+}
+
+/** Faceted (flat-normal), non-indexed, position + normal + uv. Box-projects UVs into a swatch,
+ * each face along its own main axis, unless keepUV (the skull sphere keeps its own). */
+function part(geo, cell, keepUV = false) {
+  let g = geo.index ? geo.toNonIndexed() : geo;
+  for (const k of Object.keys(g.attributes)) if (k !== 'position' && !(keepUV && k === 'uv')) g.deleteAttribute(k);
+  g.computeVertexNormals();
+  const [u0, v0, du, dv] = cellRect(cell);
+  const p = g.attributes.position;
+  if (keepUV) {
+    const uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * du, v0 + uv.getY(i) * dv);
+    return g;
+  }
+  g.computeBoundingBox();
+  const lo = g.boundingBox.min, sz = g.boundingBox.getSize(new THREE.Vector3()).max(new THREE.Vector3(1e-3, 1e-3, 1e-3));
+  const uv = new Float32Array(p.count * 2);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let t = 0; t < p.count; t += 3) {
+    a.fromBufferAttribute(p, t); b.fromBufferAttribute(p, t + 1); c.fromBufferAttribute(p, t + 2);
+    n.subVectors(c, b).cross(b.clone().sub(a));
+    const ax = Math.abs(n.x), ay = Math.abs(n.y), az = Math.abs(n.z);
+    for (let j = 0; j < 3; j++) {
+      const q = [a, b, c][j];
+      let s, r;
+      if (ay >= ax && ay >= az) { s = (q.x - lo.x) / sz.x; r = (q.z - lo.z) / sz.z; }
+      else if (ax >= az) { s = (q.z - lo.z) / sz.z; r = (q.y - lo.y) / sz.y; }
+      else { s = (q.x - lo.x) / sz.x; r = (q.y - lo.y) / sz.y; }
+      uv[(t + j) * 2] = u0 + s * du;
+      uv[(t + j) * 2 + 1] = v0 + r * dv;
+    }
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
+}
+const merge = (parts) => mergeGeometries(parts, false);
+const tube = (pts, r, cell, seg = 6) => part(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), seg, r, 4), cell);
+
+const B = 1.6; // bones are drawn this much larger than life so they read from the chase camera
+
+function longBone(len, r, k) {
+  const parts = [part(jitter(new THREE.CylinderGeometry(r * 0.5, r * 0.56, len, 6, 2).rotateX(Math.PI / 2), r * 0.12, k), 'bone')];
+  for (const end of [-1, 1]) for (const side of [-1, 1]) {
+    parts.push(part(jitter(new THREE.IcosahedronGeometry(r * 0.62, 0).translate(side * r * 0.4, 0, end * len * 0.5), r * 0.15, k + 3), 'bone'));
+  }
+  return merge(parts);
+}
+
+/** A skull lying face up, the top of the head toward +z. */
+function skull() {
+  const r = 0.1 * B;
+  const face = (g) => g.rotateX(-Math.PI / 2).rotateY(Math.PI);
+  const sph = face(new THREE.SphereGeometry(r, 10, 8).scale(0.86, 0.9, 1.1));
+  const p = sph.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setY(i, Math.max(p.getY(i), -0.62 * r));
+  const jaw = face(new THREE.BoxGeometry(r * 1.1, r * 0.32, r * 0.7, 2, 1, 1).translate(0, -0.58 * r, 0.5 * r));
+  return merge([part(sph, 'skull', true), part(jitter(jaw, r * 0.1, 5), 'bone')]);
+}
+
+function ribcage() {
+  const parts = [part(new THREE.CylinderGeometry(0.024 * B, 0.026 * B, 0.42 * B, 5).rotateX(Math.PI / 2).translate(0, 0.012 * B, 0), 'bone')];
+  for (let i = 0; i < 6; i++) {
+    const z = (-0.17 + i * 0.066) * B, w = (0.135 - Math.abs(i - 2.2) * 0.012) * B, h = (0.115 - Math.abs(i - 2.5) * 0.01) * B;
+    for (const s of [-1, 1]) {
+      parts.push(tube([[0, 0.015 * B, z], [s * w * 0.55, h, z + 0.01 * B], [s * w, h * 0.55, z + 0.02 * B], [s * w * 1.02, 0.008 * B, z + 0.035 * B]], 0.012 * B, 'bone'));
+    }
+  }
+  return merge(parts);
+}
+
+function pelvis() {
+  const wing = (s) => part(jitter(new THREE.IcosahedronGeometry(0.09 * B, 1).scale(1, 0.35, 0.78).rotateZ(s * 0.5).translate(s * 0.075 * B, 0.03 * B, 0), 0.012 * B, 2), 'bone');
+  return merge([wing(-1), wing(1), part(new THREE.IcosahedronGeometry(0.05 * B, 0).translate(0, 0.02 * B, -0.04 * B), 'bone')]);
+}
+
+function cap() {
+  const r = 0.13;
+  const crown = new THREE.SphereGeometry(r, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.75, 1.12);
+  const brim = new THREE.CylinderGeometry(r * 0.85, r * 0.9, 0.014, 8).scale(1, 1, 1.25).translate(0, 0.007, r * 0.75);
+  return merge([part(jitter(crown, 0.012, 3), 'cloth'), part(brim, 'cloth')]);
+}
+
+/** A crumpled sheet (cloth, rag, newspaper): a few centimetres of folds over the road. */
+function sheet(w, l, segW, segL, fold, cell, k) {
+  const g = new THREE.PlaneGeometry(w, l, segW, segL).rotateX(-Math.PI / 2);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i);
+    p.setY(i, fold * (0.6 + hash(x, 0, z, k) * 1.6 + 0.5 * Math.sin(x * 9 + k) * Math.cos(z * 7 - k)));
+  }
+  return part(g, cell);
+}
+
+function bottle() {
+  const pts = [[0, 0], [0.07, 0], [0.078, 0.025], [0.078, 0.24], [0.036, 0.31], [0.026, 0.39], [0.03, 0.41], [0, 0.41]].map(([x, y]) => new THREE.Vector2(x, y));
+  return part(new THREE.LatheGeometry(pts, 7).translate(0, -0.2, 0).rotateZ(Math.PI / 2), 'glass');
+}
+
+function bag(r, cell, k) {
+  const body = jitter(new THREE.IcosahedronGeometry(r, 1).scale(1, 0.55, 1.15), r * 0.25, k);
+  const knot = new THREE.ConeGeometry(r * 0.18, r * 0.45, 5).rotateX(Math.PI / 2).translate(0, r * 0.15, r * 1.25);
+  return merge([part(body, cell), part(jitter(knot, r * 0.05, k + 1), cell)]);
+}
+
+function box() {
+  const g = new THREE.BoxGeometry(0.62, 0.42, 0.5, 2, 2, 2);
+  const p = g.attributes.position;
+  // the lid caves in
+  for (let i = 0; i < p.count; i++) if (p.getY(i) > 0.1 && Math.abs(p.getX(i)) < 0.2 && Math.abs(p.getZ(i)) < 0.2) p.setY(i, p.getY(i) - 0.08);
+  return part(jitter(g, 0.04, 4), 'card');
+}
+
+function suitcase() {
+  const body = jitter(new THREE.BoxGeometry(0.72, 0.24, 0.5, 2, 1, 2), 0.012, 6);
+  const handle = new THREE.TorusGeometry(0.08, 0.018, 4, 8, Math.PI).rotateX(-Math.PI / 2).translate(0, 0.02, 0.25);
+  return merge([part(body, 'leather'), part(handle, 'metal')]);
+}
+
+function tire() {
+  const t = jitter(new THREE.TorusGeometry(0.34, 0.13, 6, 14).rotateX(Math.PI / 2), 0.02, 8);
+  const rim = new THREE.CylinderGeometry(0.21, 0.21, 0.1, 10).translate(0, -0.02, 0);
+  return merge([part(t, 'rubber'), part(rim, 'metal')]);
+}
+
+function chunk(r, cell, k, sy = 0.55) {
+  return part(jitter(new THREE.DodecahedronGeometry(r, 0).scale(1.2, sy, 1), r * 0.3, k), cell);
+}
+
+function rebar() {
+  return merge([
+    chunk(0.3, 'conc', 21),
+    tube([[0.05, 0, 0], [0.1, 0.25, 0.08], [0.06, 0.5, 0.26], [-0.05, 0.6, 0.48]], 0.018, 'rust', 8),
+    tube([[-0.08, 0, -0.04], [-0.16, 0.22, -0.04], [-0.3, 0.36, 0.1]], 0.016, 'rust', 6),
+  ]);
+}
+
+function rubble() {
+  const parts = [];
+  for (let i = 0; i < 5; i++) {
+    const a = i * 1.3, d = 0.1 + (i % 3) * 0.12, r = 0.07 + (i % 2) * 0.06;
+    parts.push(part(jitter(new THREE.IcosahedronGeometry(r, 0).scale(1, 0.6, 1).translate(Math.cos(a) * d, 0, Math.sin(a) * d), r * 0.3, 30 + i), i % 2 ? 'conc' : 'concDk'));
+  }
+  return merge(parts);
+}
+
+// name: [builder, physics class]
+const PIECES = {
+  skull: [skull, 'bone'], ribs: [ribcage, 'bone'], pelvis: [pelvis, 'bone'],
+  femur: [() => longBone(0.45 * B, 0.05 * B, 1), 'bone'], shin: [() => longBone(0.4 * B, 0.042 * B, 2), 'bone'],
+  arm: [() => longBone(0.3 * B, 0.036 * B, 3), 'bone'], forearm: [() => longBone(0.26 * B, 0.03 * B, 4), 'bone'],
+  cap: [cap, 'paper'], jacket: [() => sheet(1.0, 0.85, 6, 5, 0.05, 'cloth', 11), 'paper'],
+  rag: [() => sheet(0.75, 0.6, 4, 4, 0.04, 'rag', 12), 'paper'], news: [() => sheet(0.66, 0.5, 3, 3, 0.025, 'news', 13), 'paper'],
+  paper: [() => part(jitter(new THREE.IcosahedronGeometry(0.12, 1), 0.05, 14), 'paper'), 'light'],
+  can: [() => part(jitter(new THREE.CylinderGeometry(0.07, 0.07, 0.25, 8, 1).rotateZ(Math.PI / 2), 0.02, 15), 'can'), 'light'],
+  bottle: [bottle, 'light'], bag: [() => bag(0.32, 'bag', 16), 'soft'], sack: [() => bag(0.24, 'sack', 17), 'soft'],
+  box: [box, 'light'], suitcase: [suitcase, 'heavy'], tire: [tire, 'rubber'],
+  conc: [() => chunk(0.36, 'conc', 18), 'heavy'], conc2: [() => chunk(0.27, 'concDk', 19, 0.7), 'heavy'],
+  asph: [() => part(jitter(new THREE.BoxGeometry(1.05, 0.1, 0.72, 3, 1, 2), 0.06, 20, 0.02), 'asph'), 'heavy'],
+  brick: [() => part(jitter(new THREE.BoxGeometry(0.34, 0.12, 0.17), 0.015, 22), 'brick'), 'heavy'],
+  rebar: [rebar, 'heavy'], rubble: [rubble, 'heavy'],
+};
+
+// a courier who never made it, lying on their back, head toward +v: [piece, across, along, turn] (life-size metres)
+const SKELETON = [
+  ['jacket', 0, 0.3, 0], ['ribs', 0, 0.33, 0], ['skull', 0, 0.72, 0], ['pelvis', 0, 0, 0],
+  ['femur', -0.09, -0.25, 0.08], ['femur', 0.09, -0.25, -0.08], ['shin', -0.11, -0.68, 0.03], ['shin', 0.11, -0.68, -0.05],
+  ['arm', -0.22, 0.36, 0.25], ['arm', 0.22, 0.36, -0.2], ['forearm', -0.29, 0.07, 0.1], ['forearm', 0.3, 0.07, -0.15],
+  ['cap', 0.26, 0.92, 0.7],
+];
+const LOOSE_BONES = ['skull', 'skull', 'femur', 'femur', 'shin', 'shin', 'arm', 'forearm', 'pelvis', 'ribs'];
+const TRASH = ['bag', 'bag', 'bag', 'bag', 'sack', 'sack', 'box', 'box', 'suitcase', 'tire', 'news', 'news', 'paper', 'paper', 'can', 'can', 'bottle', 'rag', 'jacket'];
+const SMALL_TRASH = ['news', 'paper', 'can', 'can', 'bottle', 'bag', 'sack', 'box', 'rag', 'tire'];
+const RUBBLE = ['conc', 'conc', 'conc2', 'conc2', 'asph', 'brick', 'brick', 'rebar', 'rubble', 'rubble'];
+
 export class Litter {
-  constructor() {
+  constructor(scene) {
     const mat = new THREE.MeshLambertMaterial({ map: atlasTexture(), alphaTest: 0.5, side: THREE.DoubleSide });
-    // each instance picks its own cell of the atlas
-    mat.onBeforeCompile = (sh) => {
-      sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec4 aCell;')
-        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = aCell.xy + uv * aCell.zw;');
-    };
     toonify(mat);
-    mat.customProgramCacheKey = () => 'toon-litter';
     this.mat = mat;
-    // a flat quad on the road; image top toward the road ahead, image right to the road's right
-    this.geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).rotateY(Math.PI);
-    this.chunks = new Set();
+    this.geos = {};
+    const built = Object.entries(PIECES).map(([name, [make]]) => [name, make()]);
+    const verts = built.reduce((n, [, g]) => n + g.attributes.position.count, 0);
+    this.mesh = new THREE.BatchedMesh(1600, verts, 0, mat);
+    for (const [name, g] of built) {
+      g.computeBoundingBox();
+      const bb = g.boundingBox;
+      this.geos[name] = {
+        id: this.mesh.addGeometry(g), cls: CLS[PIECES[name][1]],
+        // resting height of its centre, and a hit radius from its footprint
+        base: -bb.min.y + 0.012, r: Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.4,
+      };
+    }
+    this.mesh.castShadow = true;
+    this.mesh.receiveShadow = true;
+    this.mesh.frustumCulled = false; // each piece is culled on its own
+    this.mesh.sortObjects = false;
+    this.mesh.layers.enable(LITTER_LAYER);
+    scene.add(this.mesh);
+    this.pieces = [];
     this.active = new Set();
     this.F = {};
     this.M = new THREE.Matrix4();
     this.Q = new THREE.Quaternion();
-    this.Q2 = new THREE.Quaternion();
     this.E = new THREE.Euler(0, 0, 0, 'YXZ');
-    this.S = new THREE.Vector3();
+    this.S = new THREE.Vector3(1, 1, 1);
     this.T = new THREE.Vector3();
+    this.col = new THREE.Color();
     this.hits = [];
     this.t = 0;
   }
 
-  /** Scatter litter over one chunk of road and add its mesh to group. */
-  build(L, group, s0, s1, rng) {
+  /** Lay out the whole level: 5-6 heaps of the dead and 5-6 trash heaps spread along the route,
+   * with smaller scatterings of bones, trash and rubble between them. */
+  setLevel(L) {
+    this.clear();
+    this.L = L;
+    const R = mulberry32((L.seed * 31337 + 0x51f) >>> 0);
+    const rand = (a, b) => a + R() * (b - a);
+    const int = (a, b) => Math.floor(rand(a, b + 1));
+    const pick = (list) => list[Math.floor(R() * list.length)];
     const F = this.F;
-    const near = (list, pad) => list.filter((g) => g.s1 > s0 - pad && g.s0 < s1 + pad);
-    const holes = [...near(L.gaps, 10), ...near(L.edges, 10)];
-    const cars = L.hazards.filter((h) => h.s > s0 - 10 && h.s < s1 + 10);
-    const pieces = [];
-    for (let s = s0 + rng.range(3, 14); s < s1; s += rng.range(9, 22)) {
-      if (s < 70 || s > L.rampDownS - 40) continue;
-      frameAt(L, s, F);
-      if (F.type === SEC.RAMP_UP || F.type === SEC.RAMP_DOWN) continue;
-      if (holes.some((g) => s > g.s0 - 7 && s < g.s1 + 7)) continue;
-      const lim = F.half - 0.9;
-      const x = rng.range(-lim, lim);
-      if (cars.some((h) => Math.abs(h.s - s) < 5 && Math.abs(h.x - x) < 3.2)) continue;
-      const roll = rng();
-      const yaw = rng.range(-Math.PI, Math.PI);
+    const S0 = 110, S1 = L.rampDownS - 70;
+    const spots = [];
+    const ok = (s, x, rad) => {
+      if (s - rad < S0 || s + rad > S1) return false;
+      for (const ds of [-rad, 0, rad]) {
+        const t = frameAt(L, s + ds, F).type;
+        if (t === SEC.RAMP_UP || t === SEC.RAMP_DOWN) return false;
+      }
+      if ([...L.gaps, ...L.edges].some((g) => s + rad > g.s0 - 6 && s - rad < g.s1 + 6)) return false;
+      if (L.hazards.some((h) => Math.abs(h.s - s) < rad + h.hl + 1 && Math.abs(h.x - x) < rad + h.hw + 0.8)) return false;
+      if (spots.some((c) => Math.abs(c.s - s) < rad + c.rad + 4)) return false;
+      return true;
+    };
+    const find = (a, b, rad) => {
+      for (let i = 0; i < 30; i++) {
+        const s = rand(a, b);
+        const half = frameAt(L, s, F).half;
+        const x = rand(-1, 1) * Math.max(0, half - rad * 0.6 - 0.5);
+        if (ok(s, x, rad)) { spots.push({ s, x, rad }); return { s, x }; }
+      }
+      return null;
+    };
+    const out = [];
+    const put = (name, s, x, yaw, o = {}) => out.push({ name, s, x, yaw, h: o.h || 0, tx: o.tx || 0, tz: o.tz || 0 });
+    const skeleton = (s, x, yaw, mess) => {
       const cy = Math.cos(yaw), sy = Math.sin(yaw);
-      const put = (name, u, v, turn, layer) => {
-        const [, size, cls] = PIECES[name];
-        const w = size, l = size;
-        const ps = s + u * sy + v * cy, px = x + u * cy - v * sy;
-        if (Math.abs(px) > F.half - 0.35) return;
-        pieces.push({ name, cell: CELLS.indexOf(PIECES[name][0]), w, l, cls: CLS[cls], r: size * 0.38,
-          s: ps, x: px, h: 0, base: 0.025 + layer * 0.006, yaw: yaw + turn, tx: 0, tz: 0,
-          vs: 0, vx: 0, vh: 0, wy: 0, wt: 0, wr: 0, cool: 0, seed: rng() * 6.28, tint: rng.range(0.82, 1.08), sleep: true });
-      };
-      if (roll < 0.14) {
-        // a courier who never made it, scale ~1.8 m
-        SKELETON.forEach(([n, u, v, turn], i) => put(n, u * SK, v * SK, turn + rng.range(-0.15, 0.15), i));
-      } else {
-        const list = roll < 0.6 ? TRASH : RUBBLE;
-        const n = rng.int(4, 9);
-        for (let i = 0; i < n; i++) {
-          const a = rng.range(0, 6.28), d = Math.sqrt(rng()) * 2.2;
-          put(rng.pick(list), Math.cos(a) * d, Math.sin(a) * d, rng.range(-3, 3), i);
+      for (const [n, u, v, turn] of SKELETON) {
+        if (R() < mess * 0.35) continue; // carried off
+        const du = u * B + rand(-1, 1) * mess * 0.3, dv = v * B + rand(-1, 1) * mess * 0.3;
+        put(n, s + du * sy + dv * cy, x + du * cy - dv * sy, yaw + turn + rand(-1, 1) * mess * 0.6);
+      }
+    };
+    // a heap: pieces thrown around a centre, stacked higher toward the middle and tipped every which way
+    const heap = (s, x, rad, n, list, tall) => {
+      for (let i = 0; i < n; i++) {
+        const a = R() * 6.28, d = Math.sqrt(R()) * rad, k = Math.max(0, 1 - d / rad);
+        const lift = k * tall * rand(0.4, 1);
+        put(pick(list), s + Math.sin(a) * d, x + Math.cos(a) * d, rand(-3.14, 3.14),
+          { h: lift, tx: lift > 0.05 ? rand(-0.6, 0.6) : 0, tz: lift > 0.05 ? rand(-0.6, 0.6) : 0 });
+      }
+    };
+    const N = int(5, 6), span = (S1 - S0) / N;
+    for (let i = 0; i < N; i++) {
+      // the dead
+      const b = find(S0 + span * (i + 0.1), S0 + span * (i + 0.5), 4);
+      if (b) {
+        const nSk = int(3, 5);
+        for (let k = 0; k < nSk; k++) {
+          const a = R() * 6.28, d = rand(0.8, 2.8);
+          skeleton(b.s + Math.sin(a) * d, b.x + Math.cos(a) * d, R() * 6.28, rand(0.1, 0.6));
         }
+        heap(b.s, b.x, 2, int(18, 28), LOOSE_BONES, 0.5);
+        heap(b.s, b.x, 3.2, int(1, 3), ['cap', 'jacket', 'rag'], 0);
+      }
+      // trash
+      const t = find(S0 + span * (i + 0.55), S0 + span * (i + 0.95), 3.5);
+      if (t) {
+        heap(t.s, t.x, 2.8, int(24, 38), TRASH, 0.5);
+        heap(t.s, t.x, 4, int(4, 8), ['news', 'paper', 'can', 'bottle'], 0);
       }
     }
-    if (!pieces.length) return;
-    const im = new THREE.InstancedMesh(this.geo, this.mat, pieces.length);
-    const cell = new Float32Array(pieces.length * 4);
-    const col = new THREE.Color();
-    pieces.forEach((p, i) => {
-      const c = p.cell % COLS, r = Math.floor(p.cell / COLS);
-      cell.set([c / COLS, 1 - (r + 1) / ROWS, 1 / COLS, 1 / ROWS], i * 4);
-      im.setColorAt(i, col.setScalar(p.tint));
-      p.i = i;
-    });
-    im.geometry = this.geo.clone();
-    im.geometry.setAttribute('aCell', new THREE.InstancedBufferAttribute(cell, 4));
-    im.receiveShadow = true;
-    im.frustumCulled = false; // pieces fly about; a chunk is only 80 m long
-    im.userData.ownGeo = true;
-    const ch = { im, pieces, L, group };
-    pieces.forEach((p) => { p.ch = ch; this.place(ch, p); });
-    im.instanceMatrix.needsUpdate = true;
-    group.add(im);
-    this.chunks.add(ch);
+    for (let i = int(8, 11); i > 0; i--) {
+      const p = find(S0, S1, 1.6);
+      if (!p) continue;
+      if (R() < 0.65) skeleton(p.s, p.x, R() * 6.28, rand(0, 0.5));
+      else heap(p.s, p.x, 1, int(2, 5), LOOSE_BONES, 0.15);
+    }
+    for (let i = int(10, 14); i > 0; i--) {
+      const p = find(S0, S1, 1.3);
+      if (p) heap(p.s, p.x, 1.2, int(2, 6), SMALL_TRASH, 0.2);
+    }
+    for (let i = int(8, 12); i > 0; i--) {
+      const p = find(S0, S1, 1.5);
+      if (p) heap(p.s, p.x, 1.5, int(3, 7), RUBBLE, 0.1);
+    }
+    out.sort((a, b) => a.s - b.s);
+    for (const o of out) {
+      const half = frameAt(L, o.s, F).half;
+      if (Math.abs(o.x) > half - 0.35 || o.s < S0 - 5 || o.s > S1 + 5) continue;
+      const G = this.geos[o.name];
+      const p = {
+        name: o.name, cls: G.cls, r: G.r, base: G.base, L,
+        s: o.s, x: o.x, h: o.h, yaw: o.yaw, tx: o.tx, tz: o.tz,
+        vs: 0, vx: 0, vh: 0, wy: 0, wt: 0, wr: 0, cool: 0, seed: R() * 6.28,
+      };
+      p.id = this.mesh.addInstance(G.id);
+      const tint = rand(0.82, 1.08);
+      this.mesh.setColorAt(p.id, this.col.setRGB(tint, tint * rand(0.97, 1.02), tint));
+      this.place(p);
+      this.pieces.push(p);
+    }
   }
 
-  place(ch, p) {
-    const F = frameAt(ch.L, p.s, this.F);
+  place(p) {
+    const F = frameAt(this.L, p.s, this.F);
     this.T.copy(F.pos).addScaledVector(F.right, p.x);
     this.T.y += p.base + p.h;
     this.E.set(p.tx, F.heading + p.yaw, p.tz);
     this.Q.setFromEuler(this.E);
-    const k = p.gone ? 0 : 1;
-    this.S.set(p.w * k, 1, p.l * k);
-    ch.im.setMatrixAt(p.i, this.M.compose(this.T, this.Q, this.S));
+    this.mesh.setMatrixAt(p.id, this.M.compose(this.T, this.Q, this.S));
   }
 
   /** Throw a piece: strength 1 for a direct hit, less for the wake of a bike passing close by. */
@@ -426,7 +617,6 @@ export class Litter {
     p.wt = (R() - 0.5) * 20 * k * c.spin;
     p.wr = (R() - 0.5) * 20 * k * c.spin;
     p.cool = 0.5;
-    p.sleep = false;
     this.active.add(p);
     if (strength > 0.9) this.hits.push(p);
   }
@@ -435,16 +625,17 @@ export class Litter {
   update(dt, P) {
     this.t += dt;
     this.hits.length = 0;
+    if (!this.L) return this.hits;
     const onRoad = !P.falling && (P.yAir || 0) < 0.5;
-    const dirty = new Set();
-    for (const ch of this.chunks) {
-      let root = ch.group;
-      while (root.parent) root = root.parent;
-      if (!root.isScene) { this.chunks.delete(ch); for (const p of ch.pieces) this.active.delete(p); continue; }
-      if (!onRoad || P.v < 2) continue;
-      for (const p of ch.pieces) {
+    if (onRoad && P.v >= 2) {
+      // pieces are sorted by s: jump to the ones around the bike
+      const list = this.pieces;
+      let lo = 0, hi = list.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (list[m].s < P.s - 6) lo = m + 1; else hi = m; }
+      for (let i = lo; i < list.length && list[i].s < P.s + 6; i++) {
+        const p = list[i];
         const ds = p.s - P.s;
-        if (ds < -1.1 || ds > 1.3 || p.cool > 0 || p.gone || p.h > 0.9) continue;
+        if (ds < -1.1 || ds > 1.3 || p.cool > 0 || p.h > 0.9) continue;
         const dx = p.x - P.x, ax = Math.abs(dx);
         if (ax < 0.42 + p.r) this.kick(p, P, dx, 1);
         else if (ax < 1.5 + p.r && P.v > 10 && p.cls.wake) this.kick(p, P, dx, p.cls.wake);
@@ -484,7 +675,7 @@ export class Litter {
           p.vx *= f;
           p.wy *= f;
           p.wt = p.wr = 0;
-          // land flat, face up or face down
+          // settle the right way up or upside down
           const flat = (a) => Math.round(a / Math.PI) * Math.PI;
           p.tx += (flat(p.tx) - p.tx) * Math.min(1, dt * 14);
           p.tz += (flat(p.tz) - p.tz) * Math.min(1, dt * 14);
@@ -495,18 +686,20 @@ export class Litter {
         }
       }
       // the barriers keep it on the deck
-      const F = frameAt(p.ch.L, p.s, this.F);
+      const F = frameAt(this.L, p.s, this.F);
       const lim = F.half - 0.2 - p.r * 0.5;
       if (Math.abs(p.x) > lim) { p.x = Math.sign(p.x) * lim; p.vx *= -0.35; }
-      this.place(p.ch, p);
-      dirty.add(p.ch);
+      this.place(p);
     }
-    for (const ch of dirty) ch.im.instanceMatrix.needsUpdate = true;
+    // keep the list sorted for the hit search: settled pieces move a little at most
+    if (this.active.size) this.pieces.sort((a, b) => a.s - b.s);
     return this.hits;
   }
 
   clear() {
-    this.chunks.clear();
+    for (const p of this.pieces) this.mesh.deleteInstance(p.id);
+    this.pieces = [];
     this.active.clear();
+    this.L = null;
   }
 }

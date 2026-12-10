@@ -262,7 +262,11 @@ function step(dt) {
   updateBoostButton();
   if (player.skid.rear > 0.25) drones.tireSmoke(player.rearPos, player.skid.rear, dt);
   if (player.boosting) drones.exhaust(player.exhaustPos, player.F.fwd, player.v, dt);
-  for (const p of world.litter.update(dt, player)) if (p.cls.wake === 0 || p.name === 'ribs' || p.name === 'skull') drones.dust(p, player.v);
+  for (const p of world.litter.update(dt, player)) {
+    if (p.cls.wake === 0 || p.name === 'ribs' || p.name === 'skull') drones.dust(p, player.v);
+    // running over something solid jolts the camera (it never slows the bike)
+    if (p.cls.wake === 0 || p.name === 'ribs') rig.shake = Math.max(rig.shake, 0.16);
+  }
   if (!pendingEnd) t += dt; // the clock stops at the delivery
   const events = [];
   drones.update(dt, t, player, events);
