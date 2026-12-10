@@ -165,16 +165,6 @@ export class Hud {
     g.textAlign = 'right';
     g.fillStyle = YELLOW;
     g.fillText(`${P.speedKmh | 0} km/h`, W - 22, 396);
-    // package condition: 3 boxes
-    for (let i = 0; i < 3; i++) {
-      const ok = i >= P.damage;
-      g.strokeStyle = ok ? YELLOW : RED;
-      g.fillStyle = ok ? YELLOW : 'transparent';
-      g.lineWidth = 2;
-      const bx = W - 22 - 18 * (3 - i), by = 404;
-      g.strokeRect(bx, by, 14, 12);
-      if (ok) g.fillRect(bx + 3, by + 3, 8, 6);
-    }
     if (chase) {
       g.fillStyle = RED;
       g.font = '700 15px "Avenir Next Condensed", "Trebuchet MS", sans-serif';

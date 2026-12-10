@@ -8,6 +8,10 @@ const POSE = { neutral: 105, leanA: 151, leanB: 175 };
 const LEAN_RIGHT = 'leanB';
 const LEAN_LEFT = 'leanA';
 const WHEEL_R = 0.37;
+// Largest visible wheel turn per frame: faster spin strobes the spokes and tread into a still or backward wheel.
+const WHEEL_MAX_STEP = 0.45;
+const AXLE = new THREE.Vector3(1, 0, 0);
+const _spin = new THREE.Quaternion();
 const G = 24;
 
 /** Freeze one frame of a clip into a single-key pose clip (robust to float32 key times). */
@@ -48,8 +52,10 @@ export class Player {
     for (const n of ['wheel_front', 'wheel_back']) {
       const w = this.model.getObjectByName(n);
       if (!w) continue;
-      const q = w.getWorldQuaternion(new THREE.Quaternion()).invert();
-      this.wheels.push({ obj: w, axis: new THREE.Vector3(1, 0, 0).applyQuaternion(q).normalize() });
+      // Wheel meshes have their origin on the hub and the axle along local X (tools/blender/export_bike.py).
+      // Spin about that axle, signed so the top of the tyre rolls forward (+Z in bike space).
+      const axle = AXLE.clone().applyQuaternion(w.getWorldQuaternion(new THREE.Quaternion()));
+      this.wheels.push({ obj: w, base: w.quaternion.clone(), dir: Math.sign(axle.x) || 1, angle: 0 });
     }
     this.pov = this.model.getObjectByName('POV_CAM');
     this.headBone = this.model.getObjectByName('head_DEF');
@@ -109,11 +115,8 @@ export class Player {
     this.yAir = 0;
     this.vy = 0;
     this.boost = 0;
-    this.damage = 0;
     this.invuln = 0;
     this.crashT = 0;
-    this.wrecked = false;
-    this.wreckT = 0;
     this.hazardIdx = 0;
     this.scrape = 0;
     this.events = [];
@@ -133,7 +136,6 @@ export class Player {
   update(dt, input, extraHazards) {
     const L = this.L;
     const F = frameAt(L, this.s, this.F);
-    if (this.wrecked) return this.updateWreck(dt, F);
 
     // ---- longitudinal ----
     const vmax = this.vmax + this.boost;
@@ -220,30 +222,14 @@ export class Player {
     if (extra) for (const h of extra) if (check(h)) return;
   }
 
+  // Hitting something costs speed and a moment of control, never the run.
   crash(h, dx) {
-    this.damage++;
-    this.invuln = 2.2;
-    this.crashT = 0.9;
-    this.v *= 0.22;
-    this.xdot = (Math.sign(dx) || 1) * 5;
-    this.emit('crash', { hazard: h, damage: this.damage });
-    if (this.damage >= 3) {
-      this.wrecked = true;
-      this.wreckT = 0;
-      this.emit('wrecked');
-    }
+    this.invuln = 1.4;
+    this.crashT = 0.5;
+    this.v *= 0.4;
+    this.xdot = (Math.sign(dx) || 1) * 4;
+    this.emit('crash', { hazard: h });
     return true;
-  }
-
-  updateWreck(dt, F) {
-    this.wreckT += dt;
-    this.v = Math.max(0, this.v - 30 * dt);
-    this.s += this.v * dt;
-    const k = Math.min(1, this.wreckT / 0.6);
-    this.lean.rotation.z = (Math.sign(this.x) || 1) * 1.35 * k;
-    this.lean.position.y = 0.18 * k;
-    this.place(F);
-    this.mixer.update(0);
   }
 
   pose(dt, F) {
@@ -266,11 +252,14 @@ export class Player {
     let roll = sv * (0.12 + 0.28 * speedK);
     if (this.crashT > 0) roll += Math.sin(this.crashT * 30) * 0.25 * this.crashT;
     this.lean.rotation.z = roll;
-    this.lean.position.y = 0;
-    for (const w of this.wheels) w.obj.rotateOnAxis(w.axis, (this.v * dt) / WHEEL_R);
+    const step = Math.min((this.v * dt) / WHEEL_R, WHEEL_MAX_STEP);
+    for (const w of this.wheels) {
+      w.angle = (w.angle + step) % (Math.PI * 2);
+      w.obj.quaternion.copy(w.base).multiply(_spin.setFromAxisAngle(AXLE, w.angle * w.dir));
+    }
     this.place(F);
     // flash while invulnerable
-    this.model.visible = this.invuln > 0 && !this.wrecked ? Math.floor(this.invuln * 12) % 2 === 0 : true;
+    this.model.visible = this.invuln > 0 ? Math.floor(this.invuln * 12) % 2 === 0 : true;
   }
 
   setHeadHidden(h) { this.headHidden = h; }

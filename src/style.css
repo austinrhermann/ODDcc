@@ -49,18 +49,21 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
   font-weight: 800; font-size: 14px; letter-spacing: 1px;
 }
 
-/* ---------- touch controls ---------- */
-#touch { position: fixed; inset: auto 0 0 0; height: 40%; z-index: 6; pointer-events: none; display: flex; justify-content: space-between; align-items: flex-end;
-  padding: 0 max(14px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
-#touch .pad { display: flex; gap: 14px; pointer-events: auto; }
-#touch button {
-  width: 78px; height: 78px; border-radius: 50%; border: 2px solid rgba(230,220,196,.55); background: rgba(20,18,15,.45);
-  color: var(--cream); font-size: 24px; font-weight: 800; letter-spacing: .06em; touch-action: none;
-}
-#touch button.gas { width: 92px; height: 92px; background: rgba(201,212,58,.35); border-color: var(--acid); font-size: 15px; }
-#touch button.brake { font-size: 13px; align-self: flex-end; }
-#touch button.on { background: rgba(230,220,196,.45); transform: scale(.95); }
-#touch button.gas.on { background: rgba(201,212,58,.7); }
+/* ---------- touch controls: one floating joystick ---------- */
+#touch { position: fixed; inset: auto 0 0 0; height: 48%; z-index: 6; touch-action: none; }
+#stick { position: absolute; left: 50%; bottom: max(22px, calc(env(safe-area-inset-bottom) + 12px)); width: 136px; height: 136px;
+  transform: translateX(-50%); border-radius: 50%; border: 2px solid rgba(230,220,196,.5); background: rgba(20,18,15,.38);
+  pointer-events: none; opacity: .75; transition: opacity .15s; }
+#stick.on { transform: translate(-50%, -50%); opacity: 1; }
+#stick .lbl { position: absolute; color: var(--cream); font-size: 11px; font-weight: 800; letter-spacing: .08em; opacity: .75; }
+#stick .up { top: 9px; left: 50%; transform: translateX(-50%); color: var(--acid); }
+#stick .down { bottom: 9px; left: 50%; transform: translateX(-50%); }
+#stick .left { left: 10px; top: 50%; transform: translateY(-50%); font-size: 13px; }
+#stick .right { right: 10px; top: 50%; transform: translateY(-50%); font-size: 13px; }
+#stick .knob { --kx: 0px; --ky: 0px; position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; border-radius: 50%;
+  transform: translate(-50%, -50%) translate(var(--kx), var(--ky)); background: rgba(230,220,196,.55); border: 2px solid var(--cream); }
+#stick.gas .knob { background: rgba(201,212,58,.8); border-color: var(--acid); }
+#stick.brake .knob { background: rgba(255,90,54,.7); border-color: #ff5a36; }
 
 /* ---------- screens ---------- */
 .screen { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background-size: cover; background-position: center; }
@@ -114,6 +117,4 @@ button:hover { filter: brightness(1.1); }
 
 @media (max-width: 640px) {
   #phone-wrap { width: 108px; padding: 5px; }
-  #touch button { width: 70px; height: 70px; }
-  #touch button.gas { width: 84px; height: 84px; }
 }

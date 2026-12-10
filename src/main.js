@@ -134,25 +134,22 @@ function finishEnd() {
     const base = 100 + level * 40;
     const timeBonus = Math.round(remaining * 4);
     const tip = rivalDone ? 0 : 150 + level * 25;
-    const dmg = player.damage * 40;
-    const total = Math.max(0, base + timeBonus + tip - dmg);
+    const total = base + timeBonus + tip;
     save.credits += total;
     save.best = Math.max(save.best, level);
     persist();
     $('done-stats').innerHTML = [
       ['Delivery fee', base], ['Time left ' + fmtTime(remaining), timeBonus],
       [rivalDone ? 'Rival drone got there first' : 'Beat the 0-MEGA drone', tip],
-      [`Package damage ${player.damage}/3`, -dmg],
     ].map(([k, v]) => `<span>${k}</span><span>${v >= 0 ? '+' : ''}${v}</span>`).join('') +
       `<span class="total">Paid</span><span class="total">${total} cr</span>`;
     show('done');
     state = 'done';
   } else {
     const msg = {
-      wrecked: ['Wrecked', 'Third strike. The bike, the courier and the package are part of the freeway now.'],
       time: ['Window closed', '0-MEGA reassigned the drop to a drone. Nobody will remember the courier.'],
       lost: ['Package lost', 'The thief drone got away with the delivery.'],
-    }[pendingEnd] || ['Wrecked', ''];
+    }[pendingEnd] || ['Run over', ''];
     $('death-title').textContent = msg[0];
     $('death-body').textContent = `${msg[1]} Reached route ${level}.`;
     save.best = Math.max(save.best, level - 1);
@@ -199,8 +196,7 @@ function step(dt) {
 
   for (const ev of [...player.events, ...events]) {
     switch (ev.type) {
-      case 'crash': rig.shake = 1; if (ev.damage < 3) hud.toast(`Crash ${ev.damage}/3`, 1.3, true); break;
-      case 'wrecked': hud.toast('Wrecked', 2, true); endRun('wrecked'); break;
+      case 'crash': rig.shake = 1; hud.toast('Crash — speed lost', 1.1, true); break;
       case 'jump': hud.toast('Air!', 0.9); break;
       case 'thief': hud.toast('Thief drone inbound', 1.8, true); break;
       case 'thief-hover': hud.toast('Claw down — swerve!', 1.6, true); break;

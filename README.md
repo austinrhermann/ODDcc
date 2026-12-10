@@ -13,7 +13,7 @@ npm run dev
 
 Open http://localhost:5173.
 
-Controls: W/S or ↑/↓ to accelerate and brake, A/D or ←/→ to steer, Esc/P to pause. On phones, use the on-screen buttons.
+Controls: W/S or ↑/↓ to accelerate and brake, A/D or ←/→ to steer, Esc/P to pause. On phones, one joystick: push up for gas, down to brake, left and right to steer.
 
 Debug URL params: `?level=3`, `?seed=1234`, `?fpv`.
 
