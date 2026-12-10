@@ -15,14 +15,14 @@ const MAX_FX = 320;
 // the claw and package ride this far (model units) up from where the model hangs them, tucked
 // in under the body; the claw's reel-in animation starts from here
 const CLAW_UP = 1.9;
-// the rival races the courier: it sits on their tail, boosts past, holds a lead it never lets grow
-// out of reach, eases off so they can catch it, and only races flat out over the last stretch
-const RIVAL_BACK = 10; // m behind the courier while trailing
-const RIVAL_MAX_LEAD = 55; // m: the furthest ahead it gets before the last stretch
-const RIVAL_SPRINT = 320; // m from the exit where the real race starts
+// the rival races the courier (see paceRival)
+const RIVAL_BACK = 10; // m behind the courier while it waits on their tail at the start
+const RIVAL_PACE = 0.96; // its cruising speed, as a share of the bike's top speed
+const RIVAL_MAX_LEAD = 200; // m: the furthest ahead it gets before the last stretch
+const RIVAL_SPRINT = 320; // m from the exit where it boosts whenever the race is close
 // a smaller tank than the bike's (5 s), so a courier who boosts well can pull away from it
 const RIVAL_BOOST_TIME = 3, RIVAL_BOOST_REFILL = 10;
-const RIVAL_CHASE = 70; // m: how far ahead the courier can get before it boosts to close the gap
+const RIVAL_CHASE = 100; // m: how far ahead the courier gets before it starts chasing harder
 // Explosion palette from REF "crasehd drone.png": navy wreckage, acid-yellow and rust-red bits, plus flame.
 const FX = {
   flash: '#f6e7b0', yellow: '#ecc94a', orange: '#d9762f', acid: '#c9d43a',
@@ -173,7 +173,7 @@ export class Drones {
     this.randomThief = this.rng.range(35, 75);
     this.rival = {
       ...this.makeDrone(true), kind: 'rival', s: 0, x: 0, vx: 0, alt: RIVAL_ALT,
-      v: 0, mode: 'trail', modeT: 0, trailT: 0, trailFor: this.rng.range(4, 8), passTo: 20, leadFor: 8, nitro: 1, nitroWait: 0, boosting: false, done: false, won: false,
+      v: 0, mode: 'trail', modeT: 0, trailT: 0, trailFor: this.rng.range(4, 8), passTo: 20, nitro: 1, burst: false, nitroWait: 0, boosting: false, done: false, won: false,
     };
     this.list.push(this.rival);
     this.chase = null;
@@ -263,10 +263,12 @@ export class Drones {
   get thiefTop() { return this.L.D.vmax * 0.78; }
 
   /**
-   * The rival's speed along the route. Trailing: it sits a few metres behind the courier (boosting to
-   * catch up if it's dropped). Then it boosts past and holds a lead, never more than RIVAL_MAX_LEAD,
-   * then eases off until the courier gets by, and trails again. Over the last RIVAL_SPRINT metres it
-   * flies flat out, boosting while the race is close. Its boost tank works like the bike's.
+   * The rival's speed along the route. It lifts off on the courier's tail and sits there a few
+   * seconds, then boosts past and from then on races at its own pace: a touch under the bike's top
+   * speed, with a 3 s boost (the bike gets 5) fired whenever its tank is full. So a courier who
+   * crashes or never boosts sees it pull away, up to RIVAL_MAX_LEAD ahead, where it holds the gap for
+   * them to boost back into; one who rides clean and boosts well gets ahead, until past RIVAL_CHASE
+   * it chases harder the further it's dropped. Over the last stretch it boosts whenever it's close.
    */
   paceRival(r, dt, t, P) {
     const L = this.L, V = L.D.vmax, top = L.D.boostTop || V * 2;
@@ -281,48 +283,51 @@ export class Drones {
     const sprint = r.s > L.exitS - RIVAL_SPRINT || P.s > L.exitS - RIVAL_SPRINT;
     const clamp = THREE.MathUtils.clamp;
     r.modeT += dt;
-    let want, boost = false;
-    if (sprint) {
-      want = V;
-      boost = gap > -30 && gap < 8;
-    } else if (r.mode === 'trail') {
+    let want, boost = false, cap = V * RIVAL_PACE;
+    if (r.mode === 'trail' && !sprint) {
       const back = RIVAL_BACK + Math.sin(t * 0.5) * 3;
       want = vp + clamp((-back - gap) * 0.9, -10, 10);
-      // dropped: it closes in only slowly, and boosts only once the courier is well clear
-      if (gap < -RIVAL_CHASE) { boost = true; want = Math.max(want, vp + 12, V * 1.4); }
+      cap = V * 1.1;
       if (vp > V * 0.35 && gap > -25) r.trailT += dt;
-      if (r.trailT > r.trailFor && r.nitro > 0.5) { r.mode = 'pass'; r.modeT = 0; r.passTo = this.rng.range(16, 28); }
-    } else if (r.mode === 'pass') {
+      if ((r.trailT > r.trailFor && r.nitro > 0.5) || gap < -RIVAL_CHASE) { r.mode = 'pass'; r.modeT = 0; r.passTo = this.rng.range(16, 28); }
+    } else if (r.mode === 'pass' && !sprint) {
       boost = true;
       want = Math.max(vp + 14, V * 1.15);
-      if (gap > r.passTo || r.nitro <= 0 || r.modeT > 8) { r.mode = 'lead'; r.modeT = 0; r.leadFor = this.rng.range(6, 12); }
-    } else if (r.mode === 'lead') {
-      const ahead = r.passTo + Math.sin(r.modeT * 0.6) * 6;
-      want = vp + clamp((ahead - gap) * 0.6, -10, 6);
-      if (r.modeT > r.leadFor) { r.mode = 'ease'; r.modeT = 0; }
+      if (gap > r.passTo || r.nitro <= 0 || r.modeT > 8) { r.mode = 'race'; r.modeT = 0; }
     } else {
-      // easing off: it drops back so the courier can reel it in
-      want = Math.max(0, vp * 0.85 - 2);
+      // its own race pace, wandering a little; dropped, the further back it is the harder it chases
+      cap = V * (RIVAL_PACE + Math.sin(t * 0.13 + 1) * 0.03 + (sprint ? 0 : 0.32 * clamp((-gap - RIVAL_CHASE) / 120, 0, 1)));
+      want = cap;
+      // a boost whenever the tank is full (on its own rhythm, not in answer to the courier's), unless
+      // that would carry it past its furthest lead;
+      // over the last stretch, whenever the race is close
+      if (r.nitro >= 0.999 && (sprint || gap + 3 * (top * 0.75 - V) < RIVAL_MAX_LEAD)) r.burst = true;
+      if (sprint && gap < 40 && gap > -80 && r.nitro > 0.15) r.burst = true;
+      if (r.burst) {
+        boost = true;
+        want = top;
+        if (r.nitro <= 0) r.burst = false;
+      }
+      // far enough ahead it eases off and holds the gap, so a courier who boosts can reel it in
+      if (!sprint) {
+        const room = gap > RIVAL_MAX_LEAD ? vp * 0.96 : vp + Math.sqrt(2 * 12 * (RIVAL_MAX_LEAD - gap));
+        if (want > room) {
+          want = room;
+          if (gap > RIVAL_MAX_LEAD) boost = r.burst = false;
+        }
+      }
     }
-    // once the courier gets by, back to their tail
-    if (!sprint && (r.mode === 'lead' || r.mode === 'ease') && gap < -3) {
-      r.mode = 'trail';
-      r.trailT = 0;
-      r.trailFor = this.rng.range(5, 11);
-    }
-    // never further ahead than it can brake back from (relative to the courier) before the max lead
-    if (!sprint) want = Math.min(want, vp + Math.sqrt(2 * 24 * Math.max(0, RIVAL_MAX_LEAD - gap)));
     boost = boost && r.nitro > 0;
     if (boost) {
       r.nitro = Math.max(0, r.nitro - dt / RIVAL_BOOST_TIME);
       r.nitroWait = 0.8;
     } else if ((r.nitroWait -= dt) <= 0) r.nitro = Math.min(1, r.nitro + dt / RIVAL_BOOST_REFILL);
-    // trailing it only creeps up on the courier, but the further they get past RIVAL_CHASE the harder
-    // it chases, so a courier boosting flat out stays a long way ahead without losing it altogether
-    const chase = r.mode === 'trail' && !sprint ? 1.04 + 0.36 * clamp((-gap - RIVAL_CHASE) / 90, 0, 1) : 1.12;
-    want = clamp(want, 0, boost ? top : V * chase);
-    const acc = want > r.v ? (boost ? 26 : 16) : 24;
-    r.v += clamp(want - r.v, -acc * dt, acc * dt);
+    want = clamp(want, 0, boost ? top : cap);
+    // a boost builds and fades like the bike's; slowing on purpose is quicker
+    let acc;
+    if (want > r.v) acc = boost ? 22 * (1 - r.v / top) + 4 : 16;
+    else acc = -Math.max(4 + (r.v - want) * 0.3, want < cap - 1 ? 24 : 0);
+    r.v = want > r.v ? Math.min(want, r.v + acc * dt) : Math.max(want, r.v + acc * dt);
     r.boosting = boost;
     r.s = Math.min(L.exitS, r.s + r.v * dt);
     if (r.s >= L.exitS) {
