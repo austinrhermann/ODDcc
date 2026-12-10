@@ -11,6 +11,7 @@ export const CAM_DEFAULTS = { dist: 15.5, pull: 0.256, height: 26, swing: 39, fo
 // Portrait screens tilt up (pitchTall) so the road keeps the top of a tall screen.
 const FPV = { eye: new THREE.Vector3(0.17, 1.58, -0.14), pitch: -0.42, pitchTall: -0.26, fov: 64, near: 0.36 };
 const BLEND_TIME = 1.7;
+const BLEND_OUT = 1.0; // lifting back out of first person after a tunnel is quicker, so the open sky is behind you sooner
 
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
@@ -55,7 +56,7 @@ export class CameraRig {
 
   update(dt, L, P, instant = false) {
     const target = this.mode === 'fpv' ? 1 : 0;
-    const step = dt / BLEND_TIME;
+    const step = dt / (target > this.k ? BLEND_TIME : BLEND_OUT);
     this.k = instant ? target : this.k + THREE.MathUtils.clamp(target - this.k, -step, step);
     const e = ease(this.k);
 

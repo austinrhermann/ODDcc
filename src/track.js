@@ -50,26 +50,22 @@ export function generateLevel(level, seed) {
     const lanes = rng.weighted({ 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }) | 0;
     push(SEC.ROAD, rng.range(95, 190), 0, lanes);
     if (specialSlots.has(i)) {
-      const tunnel = rng.chance(0.55);
-      const sl = tunnel ? rng.int(2, 3) : 1;
+      // every special is a roofed, snaking tunnel ridden in first person (no open-topped chutes)
+      const sl = rng.int(2, 3);
       push(SEC.ROAD, 50, 0, sl, { approach: true });
-      if (tunnel) {
-        // a long tunnel that snakes left and right so the far end stays out of sight.
-        // Bends go +a, -(a+b), +(b+c), ... -c: they alternate and cancel, so the
-        // freeway leaves on the heading it came in on.
-        const bends = rng.int(3, 5);
-        const amp = [...Array(bends - 1)].map(() => THREE.MathUtils.degToRad(rng.range(13, 21)));
-        const sign = rng.chance(0.5) ? 1 : -1;
-        push(SEC.TUNNEL, rng.range(30, 45), 0, sl);
-        for (let b = 0; b < bends; b++) {
-          const a = ((amp[b - 1] || 0) + (amp[b] || 0)) * (b % 2 ? -sign : sign);
-          push(SEC.TUNNEL, Math.max(30, Math.abs(a) * rng.range(90, 130)), a, sl);
-          if (b < bends - 1) push(SEC.TUNNEL, rng.range(14, 34), 0, sl);
-        }
-        push(SEC.TUNNEL, rng.range(25, 40), 0, sl);
-      } else {
-        push(SEC.NARROW, rng.range(100, 160), 0, sl);
+      // a long tunnel that snakes left and right so the far end stays out of sight.
+      // Bends go +a, -(a+b), +(b+c), ... -c: they alternate and cancel, so the
+      // freeway leaves on the heading it came in on.
+      const bends = rng.int(3, 5);
+      const amp = [...Array(bends - 1)].map(() => THREE.MathUtils.degToRad(rng.range(13, 21)));
+      const sign = rng.chance(0.5) ? 1 : -1;
+      push(SEC.TUNNEL, rng.range(30, 45), 0, sl);
+      for (let b = 0; b < bends; b++) {
+        const a = ((amp[b - 1] || 0) + (amp[b] || 0)) * (b % 2 ? -sign : sign);
+        push(SEC.TUNNEL, Math.max(30, Math.abs(a) * rng.range(90, 130)), a, sl);
+        if (b < bends - 1) push(SEC.TUNNEL, rng.range(14, 34), 0, sl);
       }
+      push(SEC.TUNNEL, rng.range(25, 40), 0, sl);
       push(SEC.ROAD, 40, 0, sl);
     }
     // turn: keep overall heading roughly forward so the freeway never loops into itself

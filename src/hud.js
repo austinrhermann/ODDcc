@@ -51,6 +51,30 @@ export class Hud {
     this.drawSpeedLines(st);
   }
 
+  /**
+   * +1 if the road ahead bends left, -1 right, 0 if it runs straight. Looks a few seconds up the
+   * road for the first place it has swung more than ~11° from where the bike is heading now; the
+   * exit ramp at the end of the route counts as a right. Holds a reading for a few frames so the
+   * arrow doesn't flicker at the threshold.
+   */
+  roadAhead(L, P) {
+    let dir = 0;
+    if (P.s > L.rampDownS - 260) dir = -1;
+    else {
+      const i0 = Math.min(L.n - 1, Math.max(0, Math.floor(P.s)));
+      const look = Math.min(L.n - 1, i0 + Math.round(THREE.MathUtils.clamp(P.v * 4, 90, 260)));
+      for (let i = i0 + 4; i <= look; i += 2) {
+        const dh = L.hd[i] - L.hd[i0];
+        if (Math.abs(dh) > 0.2) { dir = Math.sign(dh); break; }
+      }
+    }
+    if (dir !== this.arrowDir) {
+      this.arrowWait = (this.arrowWait || 0) + 1;
+      if (this.arrowDir === undefined || this.arrowWait >= 3) { this.arrowDir = dir; this.arrowWait = 0; }
+    } else this.arrowWait = 0;
+    return this.arrowDir;
+  }
+
   draw(st) {
     const { L, P, time, rivalS, chase, drones } = st;
     const g = this.g;
@@ -60,15 +84,12 @@ export class Hud {
     g.lineCap = 'round';
     g.lineJoin = 'round';
 
-    // ---- next turn arrow ----
-    const next = L.turns.find((t) => t.s1 > P.s);
-    const ramp = P.s > L.rampDownS - 260;
-    const dirLeft = ramp ? false : next ? next.dir > 0 : false;
-    const dist = ramp ? L.rampDownS - P.s : next ? next.s0 - P.s : 0;
+    // ---- arrow: which way the road goes next, read from the map ahead (turns and tunnel bends) ----
+    const dir = this.roadAhead(L, P);
     g.save();
     g.translate(W / 2, 46);
-    if (this.arrow && (next || ramp) && dist < 380) {
-      if (dirLeft) g.scale(-1, 1);
+    if (this.arrow && dir !== 0) {
+      if (dir > 0) g.scale(-1, 1); // the REF arrow points right
       g.drawImage(this.arrow, -32, -34, 64, 74);
     } else {
       g.strokeStyle = YELLOW; g.lineWidth = 6;

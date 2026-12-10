@@ -19,14 +19,26 @@ export const toonUniforms = {
   uCutPx: { value: new THREE.Vector2() },
   uCutR: { value: 100 },
   uCutDepth: { value: 0 },
+  // the hole is a cone like the headlight's: round at the rider, widening up the road ahead
+  uCutAhead: { value: new THREE.Vector2() },
+  uCutR2: { value: 200 },
+  uCutDepth2: { value: 0 },
   uTime: { value: 0 },
 };
 
 const CUT_GLSL = /* glsl */ `
   if (uCutOn > 0.5) {
-    float _cr = length((gl_FragCoord.xy - uCutPx) * vec2(1.0, 0.85));
-    if (_cr < uCutR && vViewPosition.z < uCutDepth) {
-      float _edge = smoothstep(uCutR * 0.55, uCutR, _cr);
+    vec2 _d = gl_FragCoord.xy - uCutPx;
+    vec2 _ax = uCutAhead - uCutPx;
+    float _len = max(length(_ax), 1.0);
+    vec2 _u = _ax / _len;
+    float _t = clamp(dot(_d, _u) / _len, 0.0, 1.0);
+    float _cr = length(_d - _u * _t * _len); // distance from the cone's axis
+    float _r = mix(uCutR, uCutR2, _t);
+    // depth limit along the cone: 1/depth runs linearly across the screen on the road plane
+    float _lim = 1.0 / mix(1.0 / uCutDepth, 1.0 / uCutDepth2, _t) - 2.5;
+    if (_cr < _r && vViewPosition.z < _lim) {
+      float _edge = smoothstep(_r * 0.55, _r, _cr);
       float _ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
       if (_ign > _edge) discard;
     }
@@ -114,7 +126,8 @@ export function toonify(mat, { road = false, foliage = false, water = false } = 
         '#include <common>',
         `#include <common>
         uniform vec3 uShadowTint; uniform vec3 uLightTint; uniform float uRampLo; uniform float uRampHi; uniform float uPosterize; uniform vec3 uFoliageDark; uniform vec3 uFoliageLit;
-        uniform float uCutOn; uniform vec2 uCutPx; uniform float uCutR; uniform float uCutDepth; uniform float uTime;`
+        uniform float uCutOn; uniform vec2 uCutPx; uniform float uCutR; uniform float uCutDepth; uniform float uTime;
+        uniform vec2 uCutAhead; uniform float uCutR2; uniform float uCutDepth2;`
       )
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${cut ? CUT_GLSL : ''}`)
       .replace(

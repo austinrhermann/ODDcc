@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { loadAssets, screenUrls } from './assets.js';
 import { Lighting, PRESETS, loadSettings, saveSettings } from './lighting.js';
-import { generateLevel, SEC, sectionAt } from './track.js';
+import { generateLevel, SEC, sectionAt, frameAt } from './track.js';
 import { World } from './world.js';
 import { Player } from './player.js';
 import { Drones } from './drones.js';
@@ -45,6 +45,9 @@ let pendingEnd = null;
 let fpvK = 0;
 const shadowFocus = new THREE.Vector3();
 const cutV = new THREE.Vector3();
+const cutP = new THREE.Vector3();
+const cutF = {};
+const CUT_AHEAD = 24; // metres up the road where the see-through cone is widest
 const bufSize = new THREE.Vector2();
 
 function resize() {
@@ -200,13 +203,22 @@ function updateCutout(e) {
   U.uCutOn.value = e < 0.5 ? 1 : 0;
   if (!U.uCutOn.value) return;
   rig.cam.updateMatrixWorld();
-  cutV.copy(player.root.position).y += 1;
-  cutV.applyMatrix4(rig.cam.matrixWorldInverse);
-  U.uCutDepth.value = -cutV.z - 2.5;
-  cutV.applyMatrix4(rig.cam.projectionMatrix);
   renderer.getDrawingBufferSize(bufSize);
-  U.uCutPx.value.set((cutV.x * 0.5 + 0.5) * bufSize.x, (cutV.y * 0.5 + 0.5) * bufSize.y);
-  U.uCutR.value = Math.min(bufSize.x, bufSize.y) * 0.27;
+  // project a point to the drawing buffer; returns its depth in front of the camera
+  const toScreen = (p, out) => {
+    cutV.copy(p).applyMatrix4(rig.cam.matrixWorldInverse);
+    const depth = Math.max(0.5, -cutV.z);
+    cutV.applyMatrix4(rig.cam.projectionMatrix);
+    out.set((cutV.x * 0.5 + 0.5) * bufSize.x, (cutV.y * 0.5 + 0.5) * bufSize.y);
+    return depth;
+  };
+  // apex at the rider; the cone opens up the road ahead like the headlight's beam
+  U.uCutDepth.value = toScreen(cutP.copy(player.root.position).setY(player.root.position.y + 1), U.uCutPx.value);
+  const ahead = frameAt(L, player.s + CUT_AHEAD, cutF);
+  U.uCutDepth2.value = toScreen(cutP.copy(ahead.pos).addScaledVector(ahead.right, player.x * 0.5).setY(ahead.pos.y + 1), U.uCutAhead.value);
+  const m = Math.min(bufSize.x, bufSize.y);
+  U.uCutR.value = m * 0.22;
+  U.uCutR2.value = m * 0.42;
 }
 
 function step(dt) {
@@ -232,20 +244,21 @@ function step(dt) {
   }
   player.events.length = 0;
 
-  // camera: handlebar view inside tunnels and narrow chutes
+  // camera: handlebar view only inside the roofed tunnels
   let fpv = false, tunnelK = 0;
   for (const sc of L.sections) {
-    if (sc.type !== SEC.TUNNEL && sc.type !== SEC.NARROW) continue;
+    if (sc.type !== SEC.TUNNEL) continue;
     if (player.s > sc.s0 - 26 && player.s < sc.s1 + 6) fpv = true;
-    if (sc.type === SEC.TUNNEL) {
-      const k = Math.min(THREE.MathUtils.smoothstep(player.s, sc.s0 - 2, sc.s0 + 14), 1 - THREE.MathUtils.smoothstep(player.s, sc.s1 - 14, sc.s1 + 2));
-      tunnelK = Math.max(tunnelK, k);
-    }
+    const k = Math.min(THREE.MathUtils.smoothstep(player.s, sc.s0 - 2, sc.s0 + 14), 1 - THREE.MathUtils.smoothstep(player.s, sc.s1 - 14, sc.s1 + 2));
+    tunnelK = Math.max(tunnelK, k);
   }
   if (params.has('fpv')) fpv = true;
   rig.setMode(fpv ? 'fpv' : 'iso');
-  lighting.setTunnel(tunnelK);
-  player.setLights(Math.max(lighting.dark ?? 0.3, tunnelK));
+  // whenever the view is in first person the world goes tunnel-dark, sky included, so the
+  // portals and the way out never show open sky; it brightens as the camera lifts back out
+  const dark = Math.max(tunnelK, fpvK);
+  lighting.setTunnel(dark);
+  player.setLights(Math.max(lighting.dark ?? 0.3, dark));
 
   if (!pendingEnd) {
     if (t >= L.timeLimit) endRun('time');
@@ -345,4 +358,4 @@ function makeGrain() {
 }
 
 // debug handle
-window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, get world() { return world; }, toonUniforms, scene, rig, settings, lighting };
+window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, get world() { return world; }, toonUniforms, scene, rig, settings, lighting, get hud() { return hud; } };
