@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { glowTexture, glowSprite } from './materials.js';
+import { glowSprite } from './materials.js';
 
 // Burning wrecks: a pixel-art flame sprite sheet (grown with the old "doom fire" cellular trick),
 // a warm pool of light painted on the road and a halo that shows through the fog.
@@ -7,17 +7,7 @@ const FW = 12, FH = 20, FRAMES = 8; // one frame, in pixels
 const PALETTE = [null, '#3a0d08', '#6e1a0c', '#a3290f', '#d24a14', '#ee7a1f', '#f8a531', '#ffd056', '#fff1a8'];
 const ALPHA = [0, 0.5, 0.8, 1, 1, 1, 1, 1, 1];
 const VARIANTS = 3; // flames animate out of step with each other
-const HALO = 9; // metres across
-
-// Glow looks to choose between (?glow=soft|bloom|pixel; default is the original):
-//  now   - original 64 px halo, flat billboard that slices into the road and car
-//  soft  - smooth, dithered gaussian haze, drawn nearer the camera so fogged-out buildings,
-//          overpasses and road crests behind that point can't cut boxy holes in it
-//  bloom - small hot additive core plus a wide faint haze
-//  pixel - dithered pixel-art rings in the flame palette, to match the pixel flames
-const GLOW = new URLSearchParams(location.search).get('glow') || 'now';
-
-let sheet = null, poolTex = null, softTex = null, pixelTex = null;
+let sheet = null, poolTex = null, softTex = null;
 
 /** Smooth gaussian falloff, 256 px with noise dithering so it doesn't band when blown up. */
 function softGlowTexture() {
@@ -38,32 +28,6 @@ function softGlowTexture() {
   return softTex;
 }
 
-/** Pixel-art glow: three rings of the flame palette, ordered-dithered into each other. */
-function pixelGlowTexture() {
-  if (pixelTex) return pixelTex;
-  const S = 64, c = document.createElement('canvas'); // ~0.15 m a pixel, near the flames' own
-  c.width = c.height = S;
-  const g = c.getContext('2d');
-  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-  const rings = [['#ffd056', 0.85], ['#ee7a1f', 0.6], ['#a3290f', 0.35]]; // inner to outer
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const r = Math.hypot(x + 0.5 - S / 2, y + 0.5 - S / 2) / (S / 2);
-    const v = Math.max(0, 1 - r) * 3; // 3 = centre, 0 = edge
-    const th = (BAYER[(y % 4) * 4 + (x % 4)] + 0.5) / 16;
-    const band = Math.min(3, Math.floor(v + th)); // 0 = nothing, 3 = inner ring
-    if (!band) continue;
-    const [col, al] = rings[3 - band];
-    g.globalAlpha = al;
-    g.fillStyle = col;
-    g.fillRect(x, y, 1, 1);
-  }
-  pixelTex = new THREE.CanvasTexture(c);
-  pixelTex.magFilter = pixelTex.minFilter = THREE.NearestFilter;
-  pixelTex.generateMipmaps = false;
-  pixelTex.colorSpace = THREE.SRGBColorSpace;
-  return pixelTex;
-}
-
 /** A glow sprite drawn part of the way toward the camera (same place and size on screen), so
  * geometry the fog has already swallowed can't slice the glow into boxes. pull is the fraction of
  * the distance it keeps (never nearer than 9 m). */
@@ -77,20 +41,19 @@ function haloMaterial(o) {
       sh.vertexShader = sh.vertexShader.replace('mvPosition.xy += rotatedPosition;',
         `mvPosition.xy += rotatedPosition;\n  mvPosition.xyz *= min(1.0, max(${o.pull.toFixed(2)}, 9.0 / length(mvPosition.xyz)));`);
     };
+    // the hooks only differ by the pull baked into them, so key the shader on it
+    m.customProgramCacheKey = () => `halo-pull-${o.pull}`;
   }
   m.userData = o;
   return m;
 }
 
-const GLOW_STYLES = {
-  now: () => [{ map: glowTexture(), color: '#ff7a26', size: HALO, op: [0.22, 0.5], y: 1.1 }],
-  soft: () => [{ map: softGlowTexture(), color: '#ff7a26', size: 13, op: [0.2, 0.45], y: 0.6, pull: 0.4 }],
-  bloom: () => [
-    { map: softGlowTexture(), color: '#ff6a1c', size: 17, op: [0.1, 0.32], y: 0.4, pull: 0.4 },
-    { map: softGlowTexture(), color: '#ffb04a', size: 4.6, op: [0.35, 0.45], y: 0.2, pull: 0.5, add: true },
-  ],
-  pixel: () => [{ map: pixelGlowTexture(), color: '#ffffff', size: 10, op: [0.2, 0.35], y: 0.5, pull: 0.4 }],
-};
+// the fire's glow: a wide, faint haze with a small hot core (additive) inside it.
+// size in metres, op = opacity in daylight and the extra added in dark or fog, y above the roof
+const GLOW = [
+  { color: '#ff6a1c', size: 17, op: [0.1, 0.32], y: 0.4, pull: 0.4 },
+  { color: '#ffb04a', size: 4.6, op: [0.35, 0.45], y: 0.2, pull: 0.5, add: true },
+];
 
 function flameSheet() {
   if (sheet) return sheet;
@@ -166,7 +129,7 @@ export class Fires {
     });
     this.poolGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
     // the halo ignores fog: it's what you see of a fire through the murk before the fire itself
-    this.halos = (GLOW_STYLES[GLOW] || GLOW_STYLES.now)().map(haloMaterial);
+    this.halos = GLOW.map((o) => haloMaterial({ ...o, map: softGlowTexture() }));
     this.live = new Set();
     this.heights = new Map();
   }
