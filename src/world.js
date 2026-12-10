@@ -4,7 +4,7 @@
 // the freeway, flood water, vegetation (instanced, with lighter far versions), wrecks
 // (vehicles.js) and their fires (fires.js), plus the litter (litter.js) and set pieces.
 import * as THREE from 'three';
-import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite, deckShape } from './track.js';
+import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite, deckShape, BLOCK_LEAD } from './track.js';
 import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
@@ -202,6 +202,12 @@ export class World {
         this.parCenter(par, s, v);
         par.pts.push({ x: v.x, z: v.z, s, r: par.lanes * LANE_W / 2 + EDGE });
       }
+      if (par.exit === 'block') {
+        // keep the city clear of the building that fell across it
+        const F = frameAt(L, par.s1 - 6, this.tmp);
+        this.parCenter(par, par.s1 - 6, v).addScaledVector(F.right, par.side * 8);
+        par.pts.push({ x: v.x, z: v.z, s: par.s1 - 6, r: 12 });
+      }
     }
   }
 
@@ -305,7 +311,7 @@ export class World {
     const F = this.tmp;
     const near = (list) => list.filter((g) => g.s1 > s0 - 8 && g.s0 < s1 + 8);
     const gaps = near(L.gaps), edges = near(L.edges);
-    const alts = L.parallels.filter((p) => p.alt && p.s1 > s0 - 2 && p.s1 - p.merge < s1 + 2);
+    const alts = L.parallels.filter((p) => p.alt && p.exit === 'merge' && p.s1 > s0 - 2 && p.s1 - p.merge < s1 + 2);
     const sh = {};
     // finer rows where the deck is broken, so the jagged outline reads
     const fine = (s) => gaps.some((g) => s > g.s0 - 1.5 && s < g.s1 + 1.5) || edges.some((e) => s > e.s0 - 1.5 && s < e.s1 + 1.5);
@@ -420,7 +426,9 @@ export class World {
       if (b <= a) continue;
       const ph = par.lanes * LANE_W / 2;
       const S = [];
-      for (let s = a; s < b; s += ROW) S.push(s);
+      // finer rows where a side deck's edge has broken away, so the jagged outline reads
+      const brokeFrom = par.alt && par.exit !== 'merge' ? par.s1 - par.merge * 0.7 : Infinity;
+      for (let s = a; s < b; s += s > brokeFrom ? 0.7 : ROW) S.push(s);
       S.push(b);
       const t0 = new THREE.Vector3(), t1 = new THREE.Vector3();
       const frame = (s) => {
@@ -435,12 +443,22 @@ export class World {
         const f = frame(s);
         deckShape(this.L, par, s, sh);
         const row = { pos: f.pos, right: f.right, half: sh.half, lanes: par.lanes, s: s + 1000, H: BARRIER_H };
-        // where a shortcut meets the freeway its inner barrier is gone
-        if (sh.open) row[par.side > 0 ? 'barL' : 'barR'] = false;
+        // where a side deck meets the freeway, or its edge has broken away, its inner barrier is gone
+        const inner = par.side > 0 ? 'L' : 'R', outer = par.side > 0 ? 'R' : 'L';
+        if (sh.open) row['bar' + inner] = false;
+        if (sh.bite || sh.tip) {
+          // the broken inner edge, and at the very end both edges crumbling in to a point
+          const w = sh.half + SHOULDER;
+          const bi = Math.min(sh.bite + sh.tip * w, 2 * w - 0.04);
+          row['bite' + inner] = bi;
+          row['bite' + outer] = Math.min(sh.tip * w * 1.02, 2 * w - 0.04 - bi);
+          if (sh.tip > 0.02) row['bar' + outer] = false;
+        }
         return row;
       });
       const X = this.mats.cross;
       group.add(this.deckMeshes(rows, { road: this.crossRoad, barrier: X.barrier, side: X.side, under: X.under }));
+      if (par.exit === 'block' && par.s1 - 6 >= a && par.s1 - 6 < b) group.add(this.collapse(par));
 
       // pillars to the ground, staggered from the route's bents
       const pil = [];
@@ -473,6 +491,64 @@ export class World {
       }
       if (cars.length) group.add(vehicleBatch(cars), overgrowth(grown, r));
     }
+  }
+
+  /**
+   * A building fallen across the end of a side deck: it stood beside the deck and toppled onto it,
+   * its roof lying on the road and its facade a wall across both lanes, with broken slabs and
+   * chunks of wall heaped in front. The facades are the city blocks' own.
+   */
+  collapse(par) {
+    const g = new THREE.Group();
+    const r = mulberry32(par.seed ^ 0x5bd1);
+    const sB = par.s1 - 6;
+    const c = this.parCenter(par, sB, new THREE.Vector3());
+    const F = frameAt(this.L, sB, this.tmp2);
+    const sh = deckShape(this.L, par, sB, {});
+    const right = F.right.clone().multiplyScalar(par.side); // away from the route
+    const w = r.range(14, 19), d = r.range(9, 13);
+    // pivot on the ground beyond the deck's outer edge; lean the top in until it rests on the road
+    const out = sh.half + EDGE + 1.5;
+    const H = c.y - GROUND_Y;
+    const reach = out + sh.half * 0.4;
+    const h = Math.hypot(reach, H + 1.2);
+    const tilt = Math.atan2(reach, H + 1.2);
+    const b = newBucket(), roof = newBucket();
+    addBox(b, roof, new THREE.Vector3(0, 0, 0), 0, w, h, d, 0);
+    const geo = mergeGeometries([bucketGeo(b), bucketGeo(roof)], true);
+    const m = new THREE.Mesh(geo, [this.mats.blds[r.int(0, this.mats.blds.length - 1)], this.mats.roofTop]);
+    m.castShadow = m.receiveShadow = true;
+    m.userData.ownGeo = true;
+    // pivot frame: +z along the road, +x to the road's left. The box's face toward the route sits on
+    // the pivot and the box topples over that base edge toward the route.
+    const piv = new THREE.Group();
+    piv.position.copy(c).addScaledVector(right, out).setY(GROUND_Y);
+    piv.rotation.y = Math.atan2(F.fwd.x, F.fwd.z);
+    const toward = par.side; // local +x points left, so toward the route is +x for a deck on the right
+    m.position.x = -toward * d / 2;
+    const lean = new THREE.Group();
+    lean.rotation.z = -toward * tilt;
+    piv.add(lean);
+    lean.add(m);
+    g.add(piv);
+    // rubble on the deck before it: broken slabs and wall chunks, heaped higher toward the building
+    const parts = [];
+    for (let i = 0; i < 14; i++) {
+      const k = r();
+      const ss = sB - BLOCK_LEAD * (1 - k) - 2;
+      const p = this.parCenter(par, ss, new THREE.Vector3());
+      const sz = 0.6 + k * 1.8 + r() * 0.6;
+      const box = new THREE.BoxGeometry(sz * r.range(1, 2.2), sz * r.range(0.4, 0.9), sz * r.range(0.8, 1.6));
+      box.rotateX(r.range(-0.5, 0.5)).rotateZ(r.range(-0.5, 0.5)).rotateY(r.range(0, 3.14));
+      box.translate(p.x + F.right.x * r.range(-1, 1) * sh.half, p.y + sz * 0.2, p.z + F.right.z * r.range(-1, 1) * sh.half);
+      box.deleteAttribute('uv');
+      parts.push(box);
+    }
+    const rub = new THREE.Mesh(mergeGeometries(parts.map((p) => p.toNonIndexed()), false), this.mats.cross.side);
+    rub.castShadow = rub.receiveShadow = true;
+    rub.userData.ownGeo = true;
+    g.add(rub);
+    return g;
   }
 
   buildTunnels(group, s0, s1) {
@@ -1074,6 +1150,15 @@ function addBox(b, roof, p, baseY, w, h, d, yaw) {
   roof.nor.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
   roof.uv.push(0, 0, w / 14, 0, 0, d / 14, w / 14, d / 14);
   roof.idx.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
+}
+
+function bucketGeo(b) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(b.nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+  geo.setIndex(b.idx);
+  return geo;
 }
 
 function bucketMesh(b, mat) {

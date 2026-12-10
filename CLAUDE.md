@@ -70,11 +70,14 @@ URL parameters:
   - Hazards are `{type:'car'|'ramp', model:'car_sedan'|'car_suv'|'truck', s, x, hl, hw, rot, row?}`.
     `model` is a size class; `pickVehicle` turns it into a wreck type. A ramp's slab is fitted to
     its wreck in world.js (`rampFit`), which sets `back`, `slabTop` and `rise` for the jump check.
-  - **Shortcut decks** sit on the inside of a bend. A kicker ramp (a hazard with `alt` set) hops the
-    bike across onto the deck, which merges back into the freeway at its end. `deckShape(L, par, s)`
-    in track.js is the one source for the deck's offset, height and width; the world mesh and
-    the player both use it. On the deck, `player.deck` is set and `s` advances faster, because
-    the inside line is shorter.
+  - **Side decks** (`parallels` with `alt: true`) run higher or lower beside the route: on the
+    inside of a bend, where they are a real shortcut, or on a straight, where they may swing out
+    and back (`swing`). A kicker ramp (a hazard with `alt` set) hops the bike across. Each deck
+    has an `exit`: `merge` (joins the freeway), `drop` (a broken inner edge and crumbled end you
+    fall off, higher decks only) or `block` (a building fallen across it; its rubble throws you
+    back). `deckShape(L, par, s)` in track.js is the one source for the deck's offset, height,
+    width and broken edge; the world mesh and the player both use it. On a deck,
+    `player.deck` is set, and `s` advances by the deck's true path length.
 - **Chunks.** `World.update(s)` keeps chunks from s−70 to s+300 and builds at most one chunk or
   crossing per frame, so streaming doesn't hitch. Chunk builds take about 2–12 ms.
 - **Materials.**

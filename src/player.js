@@ -2,7 +2,7 @@
 // crashes (they cost speed, never end the run), skid marks, the headlight (a spot light plus a
 // painted pool on the road) and exhaust. Moves along the route in track space (s along, x across).
 import * as THREE from 'three';
-import { frameAt, SHOULDER, GROUND_Y, gapSpan, edgeBite, deckShape } from './track.js';
+import { frameAt, SHOULDER, GROUND_Y, LANE_W, gapSpan, edgeBite, deckShape, BLOCK_LEAD } from './track.js';
 import { toonMaterial, glowMaterial, glowSprite, beamTexture } from './materials.js';
 import { Skids } from './skids.js';
 import { LITTER_LAYER } from './litter.js';
@@ -33,7 +33,7 @@ const WHEEL_MAX_STEP = 0.45;
 const AXLE = new THREE.Vector3(1, 0, 0);
 const _spin = new THREE.Quaternion();
 const G = 24;
-const HOP_TIME = 1.0; // s in the air on the jump from a kicker across to a shortcut deck
+const HOP_TIME = 1.0; // s in the air on a hop between the route and a side deck, either way
 
 /** Freeze one frame of a clip into a single-key pose clip (robust to float32 key times). */
 function poseClip(clip, name, frame) {
@@ -279,19 +279,28 @@ export class Player {
     const lim = F.half + SHOULDER - 0.45;
     this.scrape = 0;
     if (this.hop) {
-      // carried across the gap onto the shortcut, steering only nudges
+      // carried across the gap, onto a side deck or back to the route; steering only nudges
       const hp = this.hop;
       hp.t += dt;
-      const k = THREE.MathUtils.smoothstep(hp.t / HOP_TIME, 0, 1);
+      const k = THREE.MathUtils.smoothstep(hp.t / (hp.T || HOP_TIME), 0, 1);
       hp.x0 += this.xdot * dt * 0.5;
-      this.x = hp.x0 + (sh.off - hp.x0) * k;
-      if (hp.t >= HOP_TIME) this.hop = null;
-      this.deckOff = sh.off;
+      const to = hp.back ? hp.tx : sh.off;
+      this.x = hp.x0 + (to - hp.x0) * k;
+      if (hp.t >= (hp.T || HOP_TIME)) this.hop = null;
+      if (!hp.back) this.deckOff = sh.off;
     } else if (sh) {
-      // on a shortcut deck: its own barriers, until it opens into the freeway at the merge
-      // the deck closes in on the freeway at the merge: ride along with it
+      // on a side deck: its own barriers, until it opens into the freeway at the merge
+      // the deck bends and closes in on the freeway: ride along with it
       if (this.deckOff !== undefined && !sh.joined) this.x += sh.off - this.deckOff;
       this.deckOff = sh.off;
+      const par = this.deck, side = par.side;
+      const edge = side * (sh.off * side - sh.half - SHOULDER + sh.bite); // a broken inner edge
+      if (sh.broken && side * (this.x - edge) < 0.15) this.hopBack(F, false);
+      // the deck runs out at its crumbled tip, or rubble from a fallen building throws you back
+      else if (par.exit === 'drop' && this.s > par.s1 - 7) this.hopBack(F, false);
+      else if (par.exit === 'block' && this.s > par.s1 - BLOCK_LEAD) this.hopBack(F, true);
+    }
+    if (!this.hop && sh && this.deck) {
       const side = this.deck.side, w = sh.half + SHOULDER - 0.45;
       const inner = side * (sh.off * side - w);
       // the lane runs out: the outer barrier closes in to the freeway's
@@ -301,9 +310,9 @@ export class Player {
         if (sh.joined) this.x += (outer - this.x) * Math.min(1, dt * 5);
         else this.wall(outer, dt);
       }
-      else if (!sh.joined && side * (this.x - inner) < 0) this.wall(inner, dt);
+      else if (!sh.joined && !sh.broken && side * (this.x - inner) < 0) this.wall(inner, dt);
       if ((sh.joined && side * this.x < lim) || this.s >= this.deck.s1) { this.deck = null; this.deckY = 0; this.deckOff = undefined; }
-    } else {
+    } else if (!this.hop && !this.deck) {
       // where the edge has broken away there is no barrier to stop you riding off
       const open = this.brokenSide(this.x);
       if (Math.abs(this.x) > lim && !open) this.wall(Math.sign(this.x) * lim, dt);
@@ -328,7 +337,9 @@ export class Player {
     if (sh) {
       const i = Math.floor(this.s);
       const curv = (L.hd[Math.min(L.n - 1, i + 1)] - L.hd[i]) || 0;
-      this.s += (this.v * dt) / THREE.MathUtils.clamp(1 + this.x * curv, 0.6, 1.4);
+      // and a deck that bends away and back is longer than the route beside it
+      const bend = this.deckOff !== undefined && this.deck ? deckShape(L, this.deck, this.s + 1, this.sh2 || (this.sh2 = {})).off - sh.off : 0;
+      this.s += (this.v * dt) / THREE.MathUtils.clamp(Math.hypot(1 + this.x * curv, bend), 0.6, 1.6);
     } else this.s += this.v * dt;
     this.invuln = Math.max(0, this.invuln - dt);
     this.crashT = Math.max(0, this.crashT - dt);
@@ -342,6 +353,25 @@ export class Player {
     this.lean.updateWorldMatrix(true, false);
     this.lean.localToWorld(this.exhaustPos.copy(EXHAUST));
     this.exhaustDir.copy(EXHAUST_DIR).transformDirection(this.lean.matrixWorld);
+  }
+
+  /**
+   * Back to the route from a side deck: off its broken edge or crumbled end (a drop, or a small
+   * hop down), or thrown up and over by the rubble of a building fallen across it.
+   */
+  hopBack(F, rubble) {
+    const side = this.deck.side;
+    this.yAir += this.deckY;
+    this.deck = null;
+    this.deckY = 0;
+    this.deckOff = undefined;
+    this.hop = { t: 0, x0: this.x, back: true, tx: side * (F.half - LANE_W * 0.55), T: HOP_TIME };
+    if (!rubble && this.yAir > 1.5) {
+      // off a higher deck's edge: a little pop over the lip, then the drop, however long it takes
+      this.vy = 1.5;
+      this.hop.T = (this.vy + Math.sqrt(this.vy * this.vy + 2 * G * this.yAir)) / G;
+    } else this.vy = (G * HOP_TIME * HOP_TIME / 2 - this.yAir) / HOP_TIME;
+    this.emit(rubble ? 'bump' : 'jump', {});
   }
 
   /** Scrape along a barrier at x = at. */
@@ -364,7 +394,7 @@ export class Player {
 
   /** Rode into a hole in the deck or off a broken edge: drop, then pick up a bit before it. */
   checkFall(F) {
-    if (this.yAir > 0.05 || this.falling || this.deck) return;
+    if (this.yAir > 0.05 || this.falling || this.deck || this.hop) return;
     const L = this.L;
     for (const g of L.gaps) {
       if (g.s0 > this.s) break;
