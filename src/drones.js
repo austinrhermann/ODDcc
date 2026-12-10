@@ -17,10 +17,12 @@ const MAX_FX = 320;
 const CLAW_UP = 1.9;
 // the rival races the courier: it sits on their tail, boosts past, holds a lead it never lets grow
 // out of reach, eases off so they can catch it, and only races flat out over the last stretch
-const RIVAL_BACK = 7; // m behind the courier while trailing
+const RIVAL_BACK = 10; // m behind the courier while trailing
 const RIVAL_MAX_LEAD = 55; // m: the furthest ahead it gets before the last stretch
 const RIVAL_SPRINT = 320; // m from the exit where the real race starts
-const RIVAL_BOOST_TIME = 5, RIVAL_BOOST_REFILL = 10; // same tank as the bike
+// a smaller tank than the bike's (5 s), so a courier who boosts well can pull away from it
+const RIVAL_BOOST_TIME = 3, RIVAL_BOOST_REFILL = 10;
+const RIVAL_CHASE = 70; // m: how far ahead the courier can get before it boosts to close the gap
 // Explosion palette from REF "crasehd drone.png": navy wreckage, acid-yellow and rust-red bits, plus flame.
 const FX = {
   flash: '#f6e7b0', yellow: '#ecc94a', orange: '#d9762f', acid: '#c9d43a',
@@ -237,7 +239,7 @@ export class Drones {
     }
     // forget drones that are done
     this.list = this.list.filter((d) => {
-      if (d.state === 'gone') { this.scene.remove(d.g, d.blob, d.pool); return false; }
+      if (d.state === 'gone') { this.scene.remove(d.g, d.blob, d.pool); d.strobeMat?.dispose(); return false; }
       return true;
     });
     this.debris = this.debris.filter((h) => {
@@ -284,10 +286,11 @@ export class Drones {
       want = V;
       boost = gap > -30 && gap < 8;
     } else if (r.mode === 'trail') {
-      const back = RIVAL_BACK + Math.sin(t * 0.5) * 2.5;
+      const back = RIVAL_BACK + Math.sin(t * 0.5) * 3;
       want = vp + clamp((-back - gap) * 0.9, -10, 10);
-      if (gap < -22) { boost = true; want = Math.max(want, vp + 12); }
-      if (vp > V * 0.35 && gap > -20) r.trailT += dt;
+      // dropped: it closes in only slowly, and boosts only once the courier is well clear
+      if (gap < -RIVAL_CHASE) { boost = true; want = Math.max(want, vp + 12, V * 1.4); }
+      if (vp > V * 0.35 && gap > -25) r.trailT += dt;
       if (r.trailT > r.trailFor && r.nitro > 0.5) { r.mode = 'pass'; r.modeT = 0; r.passTo = this.rng.range(16, 28); }
     } else if (r.mode === 'pass') {
       boost = true;
@@ -314,7 +317,10 @@ export class Drones {
       r.nitro = Math.max(0, r.nitro - dt / RIVAL_BOOST_TIME);
       r.nitroWait = 0.8;
     } else if ((r.nitroWait -= dt) <= 0) r.nitro = Math.min(1, r.nitro + dt / RIVAL_BOOST_REFILL);
-    want = clamp(want, 0, boost ? top : V * 1.12);
+    // trailing it only creeps up on the courier, but the further they get past RIVAL_CHASE the harder
+    // it chases, so a courier boosting flat out stays a long way ahead without losing it altogether
+    const chase = r.mode === 'trail' && !sprint ? 1.04 + 0.36 * clamp((-gap - RIVAL_CHASE) / 90, 0, 1) : 1.12;
+    want = clamp(want, 0, boost ? top : V * chase);
     const acc = want > r.v ? (boost ? 26 : 16) : 24;
     r.v += clamp(want - r.v, -acc * dt, acc * dt);
     r.boosting = boost;
@@ -429,13 +435,20 @@ export class Drones {
     const start = this.screenToRoad(P, 1.12, R.range(0.35, 0.55), ALT0) || { rel: 4, x: half + 11 };
     const hit = this.screenToRoad(P, R.range(-0.85, -0.45), R.range(0.15, 0.35), 0) || { rel: 16, x: -half / 2 };
     const d = {
-      ...this.makeDrone(true), kind: 'crasher', state: 'fall', t: 0, dur: 4.4,
+      ...this.makeDrone(false), kind: 'crasher', state: 'fall', t: 0, dur: 4.4,
       rel0: start.rel, x0: start.x, alt0: ALT0,
       rel1: THREE.MathUtils.clamp(hit.rel, 10, 24),
       impactX: THREE.MathUtils.clamp(hit.x, -Math.max(0.5, half - 1.1), -0.4),
     };
     d.s = P.s + d.rel0; d.x = d.x0; d.alt = d.alt0;
     d.spin.timeScale = 0.9;
+    // a warning strobe, red and white by turns, quickening as it comes down
+    d.strobeMat = glowMaterial('#ff3020', 1);
+    d.strobe = glowSprite(d.strobeMat, 3.2);
+    d.strobe.position.set(0, 0.3, 0);
+    d.strobe.renderOrder = 7;
+    d.g.add(d.strobe);
+    d.tumble = [R.range(2.2, 3.4) * (R.chance(0.5) ? 1 : -1), R.range(3.2, 4.6) * (R.chance(0.5) ? 1 : -1), R.range(1.2, 2.4)];
     this.list.push(d);
     events.push({ type: 'crasher' });
   }
@@ -542,9 +555,16 @@ export class Drones {
     d.s = P.s + d.rel0 + (d.rel1 - d.rel0) * k;
     d.x = d.x0 + (d.impactX - d.x0) * e;
     d.alt = d.alt0 * (1 - Math.pow(k, 1.8)) + Math.sin(d.t * 3.1) * 0.7 * (1 - k);
-    d.pitch = -0.2 - 0.5 * k;
-    d.roll = Math.sin(d.t * 2.4) * 0.45 + 1.1 * k;
-    d.yaw = d.t * 1.7;
+    // out of control: it tumbles end over end and rolls, faster as it drops
+    const spinT = d.t * (0.35 + 0.65 * k);
+    d.pitch = -0.2 + spinT * d.tumble[0];
+    d.roll = Math.sin(d.t * 2.4) * 0.45 + spinT * d.tumble[1];
+    d.yaw = d.t * d.tumble[2];
+    const hz = 3 + 9 * k; // flashes per second
+    const ph = (d.t * hz) % 1;
+    d.strobe.visible = ph < 0.45;
+    d.strobeMat.color.set(Math.floor(d.t * hz) % 2 ? '#fff2d6' : '#ff3020');
+    d.strobe.scale.setScalar(2.4 + 1.6 * k);
     // smoke trail and sputtering flame
     d.emit = (d.emit || 0) - dt;
     if (d.emit <= 0) {
@@ -563,7 +583,7 @@ export class Drones {
       wreck.rotation.set(0.45, this.rng.range(0, 6.28), -0.3);
       wreck.position.y = 0.35;
       const pkg = wreck.getObjectByName('drone_package');
-      if (pkg) { pkg.position.y += 1.4; pkg.rotation.z = 0.6; }
+      if (pkg) pkg.visible = false;
       obj.add(wreck);
       const F = frameAt(this.L, impactS, this.F);
       obj.position.copy(F.pos).addScaledVector(F.right, d.impactX);

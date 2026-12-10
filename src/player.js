@@ -549,16 +549,17 @@ export class Player {
     this.root.position.copy(F.pos).addScaledVector(F.right, this.x);
     this.root.position.y += this.yAir;
     // The light pool stays on the road under a jump and goes out with a fall. It follows the lamp:
-    // leaning tips the lamp so its pool swings toward the low side, and a wheelie lifts the beam
-    // off the road, stretching the pool up the road until it's gone.
+    // leaning carries the lamp toward the low side and swings its pool after it, and a wheelie
+    // lifts the beam off the road, sliding the pool up the road and putting it out once the lamp
+    // points at the horizon.
     const R = this.beamRig;
-    R.position.y = 0.06 - Math.max(0, this.yAir);
-    R.rotation.y = -this.lean.rotation.z * 1.1;
+    const roll = this.lean.rotation.z;
+    R.position.set(0.16 - Math.sin(roll) * 1.05, 0.06 - Math.max(0, this.yAir), 0.9);
+    R.rotation.y = -roll * 1.1;
     const aim = BEAM_DOWN - this.wheelie; // how far the lamp points below level
     const reach = Math.min(3, Math.tan(BEAM_DOWN) / Math.tan(Math.max(aim, 0.02)));
     R.scale.set(1, 1, reach);
-    // aimed above the road the pool thins to a faint wash far ahead rather than going out
-    this.beam.material.opacity = this.beamBase * (0.3 + 0.7 * THREE.MathUtils.smoothstep(aim, 0, BEAM_DOWN));
+    this.beam.material.opacity = this.beamBase * THREE.MathUtils.smoothstep(aim, BEAM_DOWN * 0.25, BEAM_DOWN * 0.85);
     this.beam.visible = !this.falling;
     const yawRel = Math.atan2(-this.xdot, Math.max(this.v, 4)) * 0.8;
     this.root.rotation.y = F.heading + yawRel;

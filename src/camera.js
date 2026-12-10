@@ -10,8 +10,8 @@ export const CAM_DEFAULTS = { dist: 15.5, pull: 0.256, height: 26, swing: 39, fo
 // near clips away the rider's own back and neck right under the eye, leaving the arms and bars.
 // Portrait screens tilt up (pitchTall) so the road keeps the top of a tall screen.
 const FPV = { eye: new THREE.Vector3(0.17, 1.72, -0.14), pitch: -0.42, pitchTall: -0.26, fov: 64, near: 0.36 };
-const BLEND_TIME = 1.7;
-const BLEND_OUT = 1.0;
+const BLEND_TIME = 0.6;
+const BLEND_OUT = 0.45;
 const OUTRO_BLEND = 2.4; // seconds to lift into the closing shot
 const OUTRO = { elev: 44, dist: 92, fov: 36 }; // lifting back out of first person after a tunnel is quicker, so the open sky is behind you sooner
 
