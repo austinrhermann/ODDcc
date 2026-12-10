@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { frameAt, LANE_W, SHOULDER, SEC, GROUND_Y, gapSpan, edgeBite } from './track.js';
 import { toonMaterial, glowMaterial, glowSprite, beamTexture } from './materials.js';
+import { Skids } from './skids.js';
+
+const WHEELIE_MAX = Math.PI / 4; // 45°
+// where the rear tyre touches the road, in the bike's own space: the wheelie pivot
+const REAR_CONTACT = new THREE.Vector3(0.07, -0.05, -0.76);
+const FRONT_CONTACT = new THREE.Vector3(0.08, -0.05, 0.85);
 
 const FPS = 24;
 // Frames of the REF riding animation used as poses (see tools/blender/export_bike.py)
@@ -28,8 +34,19 @@ export class Player {
   constructor(scene, gltf) {
     this.root = new THREE.Group();
     this.root.rotation.order = 'YXZ';
+    // root > wheelie pivot (at the rear tyre) > body > lean > model
+    this.pivot = new THREE.Group();
+    this.pivot.position.copy(REAR_CONTACT);
+    this.root.add(this.pivot);
+    this.body = new THREE.Group();
+    this.body.position.copy(REAR_CONTACT).negate();
+    this.pivot.add(this.body);
     this.lean = new THREE.Group();
-    this.root.add(this.lean);
+    this.body.add(this.lean);
+    this.skids = new Skids(scene);
+    this.skid = { rear: 0, front: 0 };
+    this.rearPos = new THREE.Vector3();
+    this.frontPos = new THREE.Vector3();
     this.model = gltf.scene;
     this.lean.add(this.model);
     scene.add(this.root);
@@ -139,6 +156,9 @@ export class Player {
     this.boost = 0;
     this.invuln = 0;
     this.crashT = 0;
+    this.wheelie = 0; // front-wheel lift, radians
+    this.wheelieV = 0;
+    if (this.skids) this.skids.clear();
     this.kick = 0; // sideways shove from bouncing off a car, decays fast
     this.bumpCool = 0;
     this.trouble = 0; // recent-crash meter; thief drones only come for a courier who keeps hitting things
@@ -174,6 +194,18 @@ export class Player {
     if (this.yAir > 0) acc *= 0.2;
     acc -= F.slope * 9.8 * 0.6;
     this.v = Math.max(0, Math.min(this.v + acc * dt, vmax + 2));
+
+    // ---- wheelies: hard acceleration lifts the front wheel, up to 45° (less in first person) ----
+    const cap = this.headHidden ? 0.26 : WHEELIE_MAX;
+    let want = 0;
+    if (input.gas && this.yAir <= 0 && this.crashT <= 0) want = THREE.MathUtils.clamp((acc - 6) / 10, 0, 1) * cap * (1 - 0.5 * Math.abs(input.steer));
+    this.wheelieV += ((want - this.wheelie) * 38 - this.wheelieV * 7.5) * dt;
+    this.wheelie += this.wheelieV * dt;
+    // the front tyre slaps back down with a little bounce
+    if (this.wheelie < 0) { this.wheelie = 0; this.wheelieV = Math.abs(this.wheelieV) * 0.25; }
+    if (this.wheelie > cap) { this.wheelie = cap; this.wheelieV = 0; }
+    this.launch = input.gas ? acc : 0;
+    this.braking = input.brake && this.v > 5;
     this.boost = Math.max(0, this.boost - dt * 2.2);
 
     // ---- lateral ----
@@ -221,6 +253,7 @@ export class Player {
     this.collide(extraHazards);
     this.checkFall(F);
     this.pose(dt, F);
+    this.updateSkids(F);
   }
 
   /** Is the barrier missing on the side of x here (a broken-off edge)? */
@@ -252,6 +285,8 @@ export class Player {
 
   fall(src, side) {
     this.falling = { t: 0, src, side };
+    this.wheelie = this.wheelieV = 0;
+    this.skid.rear = this.skid.front = 0;
     this.vy = 0;
     this.emit('fall');
   }
@@ -408,6 +443,7 @@ export class Player {
     let roll = sv * (0.12 + 0.28 * speedK);
     if (this.crashT > 0) roll += Math.sin(this.crashT * 30) * 0.25 * this.crashT;
     this.lean.rotation.z = roll;
+    this.pivot.rotation.x = -this.wheelie;
     const step = Math.min((this.v * dt) / WHEEL_R, WHEEL_MAX_STEP);
     for (const w of this.wheels) {
       w.angle = (w.angle + step) % (Math.PI * 2);
@@ -416,6 +452,31 @@ export class Player {
     this.place(F);
     // flash while invulnerable
     this.model.visible = this.invuln > 0 ? Math.floor(this.invuln * 12) % 2 === 0 : true;
+  }
+
+  /**
+   * Rubber on the road: hard turns at speed, wheelspin on a hard launch, braking (both tyres),
+   * and scrubbing sideways off a crash or a bump. Skid strengths also drive the tyre smoke.
+   */
+  updateSkids(F) {
+    const sk = this.skid;
+    sk.rear = sk.front = 0;
+    if (this.yAir > 0.02 || this.falling) { this.skids.lift(0); this.skids.lift(1); return; }
+    const speedK = THREE.MathUtils.clamp((this.v - 12) / 18, 0, 1);
+    const turn = THREE.MathUtils.smoothstep(Math.abs(this.steerVis) * speedK, 0.5, 0.95);
+    const spin = THREE.MathUtils.clamp((this.launch - 10) / 8, 0, 1);
+    const brake = this.braking ? 0.9 : 0;
+    const scrub = Math.max(this.crashT > 0 && this.v > 4 ? 1 : 0, THREE.MathUtils.clamp((Math.abs(this.kick) - 1.5) / 3, 0, 1));
+    sk.rear = Math.max(turn, spin, brake, scrub);
+    sk.front = Math.max(this.braking ? 0.6 : 0, turn * 0.5);
+    if (this.wheelie > 0.05) sk.front = 0;
+    // tyre contact points on the road surface
+    this.rearPos.copy(REAR_CONTACT);
+    this.root.localToWorld(this.rearPos).y = F.pos.y + 0.03;
+    this.frontPos.copy(FRONT_CONTACT);
+    this.root.localToWorld(this.frontPos).y = F.pos.y + 0.03;
+    if (sk.rear > 0.15) this.skids.add(0, this.rearPos, sk.rear); else this.skids.lift(0);
+    if (sk.front > 0.15) this.skids.add(1, this.frontPos, sk.front); else this.skids.lift(1);
   }
 
   setHeadHidden(h) { this.headHidden = h; this.headGlow.visible = !h; }

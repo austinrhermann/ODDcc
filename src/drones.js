@@ -425,6 +425,18 @@ export class Drones {
     }
   }
 
+  /** Pale tyre smoke left hanging where the bike skids; k is skid strength (0..1). */
+  tireSmoke(p, k, dt) {
+    this.smokeT = (this.smokeT || 0) - dt;
+    if (this.smokeT > 0) return;
+    this.smokeT = 0.05 / (0.4 + k);
+    const R = this.rng;
+    this.sprite(this.v3.copy(p).add(new THREE.Vector3(R.range(-0.25, 0.25), 0.25, R.range(-0.25, 0.25))), {
+      tex: 'puff', color: R.chance(0.6) ? '#d9d3c6' : '#bdb6a8', size: [0.5, R.range(2.2, 3.4)], max: R.range(0.9, 1.5),
+      vel: [R.range(-0.5, 0.5), R.range(0.6, 1.3), R.range(-0.5, 0.5)], drag: 0.8, opacity: 0.35 + 0.35 * k, fadeIn: 0.1,
+    });
+  }
+
   sprite(p, o) {
     const mat = new THREE.SpriteMaterial({ map: this.tex[o.tex], color: o.color, transparent: true, depthWrite: false, opacity: o.opacity ?? 1 });
     const s = new THREE.Sprite(mat);

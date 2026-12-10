@@ -79,9 +79,11 @@ export class CameraRig {
     this.isoQ.setFromRotationMatrix(this.m);
 
     // ---- fpv pose: over the rider's shoulders, looking past the bars ----
-    P.root.updateWorldMatrix(true, false);
+    // the eye rides on the bike's body, so it rises and tips back with a wheelie
+    const body = P.body || P.root;
+    body.updateWorldMatrix(true, false);
     this.fpvPos.copy(this.fpv.eye);
-    P.root.localToWorld(this.fpvPos);
+    body.localToWorld(this.fpvPos);
     // keep the eye inside the barriers when scraping a wall
     const Fp = frameAt(L, P.s, this.Fp || (this.Fp = {}));
     const lat = (this.fpvPos.x - Fp.pos.x) * Fp.right.x + (this.fpvPos.z - Fp.pos.z) * Fp.right.z;
@@ -91,7 +93,7 @@ export class CameraRig {
     const bikeYaw = P.root.rotation.y;
     const roll = P.lean ? P.lean.rotation.z * 0.35 : 0;
     const tall = THREE.MathUtils.clamp(1.5 - (this.cam.aspect || 1.6), 0, 1);
-    const pitch = THREE.MathUtils.lerp(this.fpv.pitch, this.fpv.pitchTall, tall);
+    const pitch = THREE.MathUtils.lerp(this.fpv.pitch, this.fpv.pitchTall, tall) + (P.wheelie || 0);
     this.fpvQ.setFromEuler(new THREE.Euler(pitch, bikeYaw + Math.PI, -roll, 'YXZ'));
     if (P.setHeadHidden) P.setHeadHidden(e > 0.6);
 

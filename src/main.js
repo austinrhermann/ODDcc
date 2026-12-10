@@ -212,6 +212,7 @@ function updateCutout(e) {
 function step(dt) {
   const inp = pendingEnd && pendingEnd !== 'done' ? { steer: 0, gas: false, brake: true } : input.read();
   player.update(dt, inp, drones.debrisHazards);
+  if (player.skid.rear > 0.25) drones.tireSmoke(player.rearPos, player.skid.rear, dt);
   t += dt;
   const events = [];
   drones.update(dt, t, player, events);
