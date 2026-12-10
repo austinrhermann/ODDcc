@@ -770,20 +770,22 @@ export class World {
       const p = F.pos.clone().addScaledVector(F.right, hz.x);
       const obj = new THREE.Group();
       const burns = this.fires && this.fires.burns(hz);
-      if (!hz.veh) {
-        const r = mulberry32(((hz.s * 97) | 0) ^ (this.L.seed * 131));
-        hz.veh = pickVehicle(hz.model, r, hz.type === 'ramp');
-        // some lie on their roofs, as in the REF traffic layouts
-        hz.veh.flip = hz.type === 'car' && hz.model !== 'truck' && !burns && r() < 0.14;
-      }
-      const v = hz.veh, geo = vehicleGeometry(v.type, v.paint);
-      const car = vehicleMesh(v.type, v.paint);
+      if (!hz.veh) this.pickWrecks();
+      const v = hz.veh, geo = vehicleGeometry(v.type, v.paint), u = geo.userData;
+      // the wreck sits in a pivot that turns it across the road; the roll is inside it
+      const car = new THREE.Group();
       car.rotation.y = hz.rot;
-      if (v.flip) {
-        car.rotation.z = Math.PI;
-        car.position.y = geo.userData.height - 0.08;
+      const body = vehicleMesh(v.type, v.paint);
+      car.add(body);
+      if (v.pose === 'roof') {
+        body.rotation.z = Math.PI;
+        body.position.y = u.height - 0.08;
+      } else if (v.pose === 'side') {
+        // on its flank: the width stands up, the roof faces across the road
+        body.rotation.z = v.roll * Math.PI / 2;
+        body.position.set(v.roll * u.height / 2, u.W / 2 - 0.05, 0);
       }
-      hz.top = v.flip ? geo.userData.height - 0.1 : geo.userData.height;
+      hz.top = v.pose === 'roof' ? u.height - 0.1 : v.pose === 'side' ? u.W - 0.05 : u.height;
       obj.add(car);
       grown.push(this.grownAt(v, p, F.heading + hz.rot));
       if (hz.type === 'ramp') {
@@ -806,6 +808,25 @@ export class World {
     }
     const og = overgrowth(grown, mulberry32((Math.floor(s0) * 7 + this.L.seed) >>> 0));
     if (og) group.add(og);
+  }
+
+  /**
+   * Choose every wreck on the route once, in order: its REF vehicle and paint, and whether it lies on
+   * its roof or its side as in the REF traffic layouts. Cars queued nose to tail stay on their wheels,
+   * burning ones too, and two tipped-over cars never come one after the other.
+   */
+  pickWrecks() {
+    let lastOdd = -1e9;
+    for (const hz of this.L.hazards) {
+      const r = mulberry32(((hz.s * 97) | 0) ^ (this.L.seed * 131));
+      hz.veh = pickVehicle(hz.model, r, hz.type === 'ramp');
+      hz.veh.pose = 'up';
+      const roll = r();
+      const free = hz.type === 'car' && hz.model !== 'truck' && !hz.row && !(this.fires && this.fires.burns(hz)) && hz.s - lastOdd > 30;
+      if (free && roll < 0.1) hz.veh.pose = 'roof';
+      else if (free && roll < 0.3) { hz.veh.pose = 'side'; hz.veh.roll = r() < 0.5 ? -1 : 1; }
+      if (hz.veh.pose !== 'up') lastOdd = hz.s;
+    }
   }
 
   /** Where the weeds grow round a wreck: its footprint in the world. */
