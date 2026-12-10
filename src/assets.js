@@ -6,7 +6,7 @@ export const BASE = import.meta.env.BASE_URL;
 const A = (p) => `${BASE}assets/${p}`;
 
 const MODELS = [
-  'courier_bike', 'drone', 'car_sedan', 'car_suv', 'truck', 'palm', 'moss_tree',
+  'courier_bike', 'drone', 'palm', 'moss_tree',
   'fern_1', 'fern_2', 'fern_1_002', 'fern_2_002', 'interchange',
 ];
 const TEXTURES = [
@@ -25,7 +25,8 @@ export async function loadAssets(onProgress) {
   const tasks = [];
   for (const m of MODELS) {
     tasks.push(gltfLoader.loadAsync(A(`models/${m}.glb`)).then((g) => {
-      toonifyScene(g.scene);
+      // the courier and the drones stay clean: weathering is for the world
+      toonifyScene(g.scene, { weather: !['courier_bike', 'drone'].includes(m) });
       out.gltf[m] = g;
       out.models[m] = g.scene;
     }));

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mulberry32 } from './rng.js';
 
 /**
  * Port of the REF "Illustration_Sunset" Blender shader group:
@@ -28,7 +29,132 @@ export const toonUniforms = {
   uCutR2: { value: 200 },
   uCutDepth2: { value: 0 },
   uTime: { value: 0 },
+  // weathering: moss on what faces the sky and creeping up walls, dark drips running down them
+  uWeather: { value: 0.6 },
+  uWeatherTex: { value: null },
+  uMossLit: { value: new THREE.Color('#7a6b32') },
+  uMossDk: { value: new THREE.Color('#3f3f24') },
+  uGrime: { value: new THREE.Color(0.42, 0.4, 0.35) },
 };
+
+/**
+ * A hand-painted tiling mask, 256 px: R = moss patches, G = drips (vertical strokes), B = grain.
+ * Every stroke is drawn nine times, offset by a tile each way, so the edges wrap.
+ */
+function weatherTexture() {
+  const S = 256;
+  const layer = (seed, draw) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d');
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, S, S);
+    g.fillStyle = g.strokeStyle = '#fff';
+    g.lineCap = 'round';
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) {
+      g.save();
+      g.translate(ox, oy);
+      draw(g, mulberry32(seed));
+      g.restore();
+    }
+    return g.getImageData(0, 0, S, S).data;
+  };
+  const moss = layer(11, (g, R) => {
+    for (let i = 0; i < 34; i++) {
+      const x = R() * S, y = R() * S, r = 8 + R() * 26;
+      for (let k = 0; k < 7; k++) {
+        g.globalAlpha = 0.55 + R() * 0.45;
+        g.beginPath();
+        g.ellipse(x + (R() - 0.5) * r, y + (R() - 0.5) * r * 0.7, r * (0.4 + R() * 0.5), r * (0.3 + R() * 0.4), R() * 3, 0, Math.PI * 2);
+        g.fill();
+      }
+      // ragged brush edge
+      for (let k = 0; k < 10; k++) {
+        const a = R() * 6.28, d = r * (0.7 + R() * 0.5);
+        g.globalAlpha = 0.8;
+        g.lineWidth = 1.5 + R() * 3;
+        g.beginPath();
+        g.moveTo(x + Math.cos(a) * d * 0.6, y + Math.sin(a) * d * 0.6);
+        g.lineTo(x + Math.cos(a) * d * 1.2, y + Math.sin(a) * d * 1.2);
+        g.stroke();
+      }
+    }
+  });
+  const drip = layer(23, (g, R) => {
+    for (let i = 0; i < 70; i++) {
+      const x = R() * S, y = R() * S, l = 30 + R() * 180, w = 2 + R() * 7;
+      g.globalAlpha = 0.35 + R() * 0.65;
+      g.lineWidth = w;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.bezierCurveTo(x + (R() - 0.5) * 6, y + l * 0.33, x + (R() - 0.5) * 6, y + l * 0.66, x + (R() - 0.5) * 4, y + l);
+      g.stroke();
+    }
+  });
+  const grain = layer(37, (g, R) => {
+    for (let i = 0; i < 420; i++) {
+      g.globalAlpha = 0.3 + R() * 0.7;
+      g.beginPath();
+      g.ellipse(R() * S, R() * S, 2 + R() * 7, 1.5 + R() * 5, R() * 3, 0, Math.PI * 2);
+      g.fill();
+    }
+  });
+  const out = new Uint8Array(S * S * 4);
+  for (let i = 0; i < S * S; i++) {
+    out[i * 4] = moss[i * 4];
+    out[i * 4 + 1] = drip[i * 4];
+    out[i * 4 + 2] = grain[i * 4];
+    out[i * 4 + 3] = 255;
+  }
+  const t = new THREE.DataTexture(out, S, S, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return t;
+}
+if (typeof document !== 'undefined') toonUniforms.uWeatherTex.value = weatherTexture();
+
+const WEATHER_VERT = /* glsl */ `
+  {
+    vec4 _wp = vec4(transformed, 1.0);
+    #ifdef USE_BATCHING
+      _wp = batchingMatrix * _wp;
+    #endif
+    #ifdef USE_INSTANCING
+      _wp = instanceMatrix * _wp;
+    #endif
+    vWxP = (modelMatrix * _wp).xyz;
+    vWxN = normalize((vec4(transformedNormal, 0.0) * viewMatrix).xyz);
+  }
+`;
+const weatherFrag = (road) => /* glsl */ `
+  {
+    vec3 _wn = normalize(vWxN);
+    float _up = _wn.y;
+    float _amt = uWeather;
+    // two scales of the painted patches multiplied, so the tiling never shows; grain only shades inside
+    vec4 _m1 = texture2D(uWeatherTex, vWxP.xz * 0.035);
+    vec4 _m2 = texture2D(uWeatherTex, vWxP.zx * 0.083 + 0.37);
+    float _cov = _m1.r * (0.55 + 0.6 * _m2.r) + (_m2.b - 0.5) * 0.14; // grain roughens the brushed edge
+    ${road ? 'float _edge = min(vRoad.x, vRoad.y * uLaneW - vRoad.x); _cov *= mix(0.5, 1.15, 1.0 - smoothstep(0.4, 2.2, _edge));' : ''}
+    float _t0 = 0.95 - 0.5 * _amt;
+    float _top = smoothstep(0.35, 0.8, _up) * smoothstep(_t0, _t0 + 0.06, _cov);
+    // walls: moss creeping up from the foot and down from ledges, dark drips running down
+    float _wu = abs(_wn.x) > abs(_wn.z) ? vWxP.z : vWxP.x;
+    vec4 _m3 = texture2D(uWeatherTex, vec2(_wu * 0.06, vWxP.y * 0.025));
+    vec4 _m4 = texture2D(uWeatherTex, vec2(_wu * 0.05, vWxP.y * 0.04) + 0.61);
+    float _side = 1.0 - smoothstep(0.35, 0.65, abs(_up));
+    float _drip = _side * smoothstep(0.35, 0.75, _m3.g);
+    float _wcov = _m4.r * (0.55 + 0.6 * _m3.r) + (_m4.b - 0.5) * 0.14;
+    float _wall = _side * smoothstep(_t0 + 0.1, _t0 + 0.16, _wcov);
+    vec3 _moss = mix(uMossDk, uMossLit, smoothstep(0.2, 0.9, _m2.r * 0.6 + _m1.g * 0.5)) * (0.88 + 0.22 * _m2.b);
+    diffuseColor.rgb *= mix(vec3(1.0), uGrime, _drip * 0.6 * _amt);
+    diffuseColor.rgb = mix(diffuseColor.rgb, _moss, clamp(max(_top, _wall), 0.0, 1.0));
+  }
+`;
 
 const CUT_GLSL = /* glsl */ `
   if (uCutOn > 0.5) {
@@ -122,9 +248,10 @@ const ROAD_MAP = /* glsl */ `
   #endif
 `;
 
-export function toonify(mat, { road = false, foliage = false, water = false } = {}) {
+export function toonify(mat, { road = false, foliage = false, water = false, weather = true } = {}) {
   if (mat.userData.toon) return mat;
   mat.userData.toon = true;
+  const wx = weather && !foliage && !water && (mat.isMeshLambertMaterial || mat.isMeshStandardMaterial || mat.isMeshPhongMaterial);
   const prev = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
     if (prev) prev(shader, renderer);
@@ -145,6 +272,16 @@ export function toonify(mat, { road = false, foliage = false, water = false } = 
         `vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;
         ${TOON_GLSL}${foliage ? FOLIAGE_GLSL : ''}`
       );
+    if (wx) {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWxP; varying vec3 vWxN;')
+        .replace('#include <project_vertex>', `#include <project_vertex>\n${WEATHER_VERT}`);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+        varying vec3 vWxP; varying vec3 vWxN;
+        uniform sampler2D uWeatherTex; uniform float uWeather; uniform vec3 uMossLit; uniform vec3 uMossDk; uniform vec3 uGrime;`)
+        .replace('#include <color_fragment>', `#include <color_fragment>\n${weatherFrag(road)}`);
+    }
     if (water) {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
@@ -165,7 +302,7 @@ export function toonify(mat, { road = false, foliage = false, water = false } = 
     }
   };
   mat.customProgramCacheKey = () =>
-    ['toon', road && 'road', foliage && 'foliage', water && 'water', mat.userData.cutout && 'cut'].filter(Boolean).join('-');
+    ['toon', road && 'road', foliage && 'foliage', water && 'water', wx && 'wx', mat.userData.cutout && 'cut'].filter(Boolean).join('-');
   mat.needsUpdate = true;
   return mat;
 }
@@ -184,7 +321,7 @@ export function toonMaterial(params = {}, opts = {}) {
 }
 
 /** Convert every material in a loaded glTF scene to the toon Lambert look. */
-export function toonifyScene(root, { shadows = true } = {}) {
+export function toonifyScene(root, { shadows = true, weather = true } = {}) {
   const cache = new Map();
   root.traverse((o) => {
     if (!o.isMesh) return;
@@ -204,7 +341,7 @@ export function toonifyScene(root, { shadows = true } = {}) {
       if (nm.alphaTest > 0) nm.side = THREE.DoubleSide;
       if (m.map) m.map.anisotropy = 4;
       const foliage = nm.alphaTest > 0 && /palm|moss|fern|leaf|plant/i.test(m.name || '');
-      toonify(nm, { foliage });
+      toonify(nm, { foliage, weather });
       cache.set(m, nm);
       return nm;
     };

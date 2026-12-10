@@ -4,6 +4,7 @@ import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
 import { Litter } from './litter.js';
+import { vehicleMesh, vehicleBatch, pickVehicle, overgrowth, vehicleGeometry } from './vehicles.js';
 
 const CHUNK = 80;
 const ROW = 2;
@@ -423,7 +424,7 @@ export class World {
       if (pil.length) group.add(this.pillarMesh(pil, X.pillar));
 
       // abandoned traffic on the flat middle stretch, often nose to tail like REF 050
-      const cars = { car_sedan: [], car_suv: [], truck: [] };
+      const cars = [], grown = [];
       const r = mulberry32((par.seed + Math.floor(a) * 31) >>> 0);
       for (let s = Math.max(a, par.s0 + par.peel); s < Math.min(b, par.s1 - par.peel); s += r.range(6, 11)) {
         if (!r.chance(0.42)) continue;
@@ -433,9 +434,11 @@ export class World {
         const x = -ph + (lane + 0.5) * LANE_W + r.range(-0.4, 0.4);
         const p = f.pos.clone().addScaledVector(f.right, x);
         const yaw = Math.atan2(f.fwd.x, f.fwd.z) + (r.chance(0.2) ? Math.PI : 0) + r.range(-0.3, 0.3);
-        cars[model].push(new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(up, yaw), new THREE.Vector3(1, 1, 1)));
+        const v = pickVehicle(model, r);
+        cars.push([v.type, v.paint, new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(up, yaw), new THREE.Vector3(1, 1, 1))]);
+        grown.push(this.grownAt(v, p, yaw));
       }
-      for (const k of Object.keys(cars)) if (cars[k].length) group.add(instanceScene(A[k], cars[k]));
+      if (cars.length) group.add(vehicleBatch(cars), overgrowth(grown, r));
     }
   }
 
@@ -594,14 +597,16 @@ export class World {
     }
 
     // abandoned cars, ferns and hanging moss on the crossing
-    const cars = [], ferns = [[], [], [], []], moss = [...Array(MOSS_BANDS)].map(() => []);
+    const cars = [], grown = [], ferns = [[], [], [], []], moss = [...Array(MOSS_BANDS)].map(() => []);
     const up = new THREE.Vector3(0, 1, 0);
     const mat4 = (p, yw, s) => new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(up, yw), new THREE.Vector3(s, s, s));
     for (let i = rng.int(1, 3); i > 0; i--) {
       const t = (rng.chance(0.5) ? -1 : 1) * rng.range(mainHalf + 10, 70);
       if (t < -c.lenL + 6 || t > c.lenR - 6) continue;
       const p = C.clone().addScaledVector(fwd, t).addScaledVector(right, rng.range(-half + 1.2, half - 1.2));
-      cars.push(mat4(p, yaw + (rng.chance(0.5) ? 0 : Math.PI) + rng.range(-0.5, 0.5), 1));
+      const v = pickVehicle(rng.chance(0.7) ? 'car_sedan' : 'car_suv', rng), yw = yaw + (rng.chance(0.5) ? 0 : Math.PI) + rng.range(-0.5, 0.5);
+      cars.push([v.type, v.paint, mat4(p, yw, 1)]);
+      grown.push(this.grownAt(v, p, yw));
     }
     const dr = DRESS[c.kind] || DRESS.stack;
     for (let t = -c.lenL; t < c.lenR; t += 4) {
@@ -614,7 +619,7 @@ export class World {
         if (rng.chance(dr.moss)) moss[rng.int(0, MOSS_BANDS - 1)].push(this.mossMatrix(p0, right, side, half, BARRIER_H, rng));
       }
     }
-    if (cars.length) g.add(instanceScene(A.car_sedan, cars));
+    if (cars.length) g.add(vehicleBatch(cars), overgrowth(grown, rng));
     ['fern_1', 'fern_2', 'fern_1_002', 'fern_2_002'].forEach((k, i) => { if (ferns[i].length) g.add(instanceScene(A[k], ferns[i])); });
     this.addMoss(g, moss);
     this.root.add(g);
@@ -757,16 +762,30 @@ export class World {
 
   // ---------------- hazards ----------------
   buildHazards(group, s0, s1) {
-    const A = this.assets.models;
     const F = this.tmp;
+    const grown = [];
     for (const hz of this.L.hazards) {
       if (hz.s < s0 || hz.s >= s1) continue;
       frameAt(this.L, hz.s, F);
       const p = F.pos.clone().addScaledVector(F.right, hz.x);
       const obj = new THREE.Group();
-      const car = A[hz.model].clone(true);
+      const burns = this.fires && this.fires.burns(hz);
+      if (!hz.veh) {
+        const r = mulberry32(((hz.s * 97) | 0) ^ (this.L.seed * 131));
+        hz.veh = pickVehicle(hz.model, r, hz.type === 'ramp');
+        // some lie on their roofs, as in the REF traffic layouts
+        hz.veh.flip = hz.type === 'car' && hz.model !== 'truck' && !burns && r() < 0.14;
+      }
+      const v = hz.veh, geo = vehicleGeometry(v.type, v.paint);
+      const car = vehicleMesh(v.type, v.paint);
       car.rotation.y = hz.rot;
+      if (v.flip) {
+        car.rotation.z = Math.PI;
+        car.position.y = geo.userData.height - 0.08;
+      }
+      hz.top = v.flip ? geo.userData.height - 0.1 : geo.userData.height;
       obj.add(car);
+      grown.push(this.grownAt(v, p, F.heading + hz.rot));
       if (hz.type === 'ramp') {
         // broken highway slab leaned onto the wreck = jump
         const slab = new THREE.Mesh(this.slabGeo || (this.slabGeo = new THREE.BoxGeometry(2.3, 0.28, 6.4)), this.mats.ramp);
@@ -778,13 +797,21 @@ export class World {
         obj.add(slab);
         hz.rise = rise;
       }
-      if (this.fires && this.fires.burns(hz)) this.fires.ignite(obj, car, hz.model, hz);
+      if (burns) this.fires.ignite(obj, car, v.type, hz);
       obj.position.copy(p);
       obj.rotation.y = F.heading;
       obj.userData.hazard = hz;
       hz.obj = obj;
       group.add(obj);
     }
+    const og = overgrowth(grown, mulberry32((Math.floor(s0) * 7 + this.L.seed) >>> 0));
+    if (og) group.add(og);
+  }
+
+  /** Where the weeds grow round a wreck: its footprint in the world. */
+  grownAt(v, pos, yaw) {
+    const u = vehicleGeometry(v.type, v.paint).userData;
+    return { pos, yaw, L: u.L, W: u.W };
   }
 
   // ---------------- palms, overgrowth, sunken cars ----------------
@@ -794,7 +821,7 @@ export class World {
     const F = this.tmp;
     const palms = [], trees = [], ferns = [[], [], [], []], deckFerns = [[], [], [], []];
     const moss = [...Array(MOSS_BANDS)].map(() => []);
-    const cars = { car_sedan: [], car_suv: [], truck: [] };
+    const cars = [], grown = [];
     const up = new THREE.Vector3(0, 1, 0);
     const M = (x, y, z, yaw, s) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(up, yaw), new THREE.Vector3(s, s, s));
     const free = (p, r) => !foot.some((f) => Math.hypot(f.x - p.x, f.z - p.z) < f.r * 0.8 + r);
@@ -855,8 +882,11 @@ export class World {
       const sunk = D.wet && model !== 'truck' ? rng.range(0.3, 1.2) : 0;
       const y = D.wet ? WATER_Y - sunk - (model === 'truck' ? 1.8 : 0) : GROUND_Y;
       const tilt = D.wet ? 0.4 : 0.12;
-      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rng.range(-tilt, tilt), rng.range(0, 6.28), rng.range(-tilt, tilt), 'YXZ'));
-      cars[model].push(new THREE.Matrix4().compose(new THREE.Vector3(p.x, y, p.z), q, new THREE.Vector3(1, 1, 1)));
+      const yaw = rng.range(0, 6.28);
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rng.range(-tilt, tilt), yaw, rng.range(-tilt, tilt), 'YXZ'));
+      const v = pickVehicle(model, rng);
+      cars.push([v.type, v.paint, new THREE.Matrix4().compose(new THREE.Vector3(p.x, y, p.z), q, new THREE.Vector3(1, 1, 1))]);
+      if (!D.wet) grown.push(this.grownAt(v, new THREE.Vector3(p.x, y, p.z), yaw));
     }
 
     const addInst = (src, mats) => { if (mats.length) group.add(instanceScene(src, mats)); };
@@ -864,7 +894,9 @@ export class World {
     addInst(A.moss_tree, trees);
     const fernKeys = ['fern_1', 'fern_2', 'fern_1_002', 'fern_2_002'];
     fernKeys.forEach((k, i) => { addInst(A[k], ferns[i]); addInst(A[k], deckFerns[i]); });
-    for (const k of Object.keys(cars)) addInst(A[k], cars[k]);
+    if (cars.length) group.add(vehicleBatch(cars));
+    const og = overgrowth(grown, rng);
+    if (og) group.add(og);
     this.addMoss(group, moss);
   }
 

@@ -36,7 +36,7 @@ const CLS = {
 };
 
 // ---------------- brush painting ----------------
-function bristles(g, R, pts, w, col, a = 1) {
+export function bristles(g, R, pts, w, col, a = 1) {
   const n = Math.max(3, Math.round(w / 2));
   const nm = pts.map((p, i) => {
     const p0 = pts[Math.max(0, i - 1)], p1 = pts[Math.min(pts.length - 1, i + 1)];
@@ -65,7 +65,7 @@ function bristles(g, R, pts, w, col, a = 1) {
   g.globalAlpha = 1;
 }
 
-function blob(g, R, x, y, rx, ry, col, rot = 0, a = 1) {
+export function blob(g, R, x, y, rx, ry, col, rot = 0, a = 1) {
   g.fillStyle = col;
   for (let i = 0; i < 8; i++) {
     g.globalAlpha = a * (0.8 + R() * 0.2);
@@ -76,7 +76,7 @@ function blob(g, R, x, y, rx, ry, col, rot = 0, a = 1) {
   g.globalAlpha = 1;
 }
 
-function shape(g, R, pts, col, jag = 3) {
+export function shape(g, R, pts, col, jag = 3) {
   g.fillStyle = col;
   g.globalAlpha = 1;
   g.beginPath();
@@ -89,7 +89,7 @@ function shape(g, R, pts, col, jag = 3) {
 }
 
 /** Scratch dry-brush streaks out of the paint, so the alpha-cut edges read as brushwork. */
-function dry(g, R, n, ang = 0) {
+export function dry(g, R, n, ang = 0) {
   g.globalCompositeOperation = 'destination-out';
   g.strokeStyle = '#000';
   g.lineCap = 'round';
@@ -113,7 +113,7 @@ function fill(g, col) {
 }
 
 /** Loose brush streaks across a swatch. */
-function streaks(g, R, n, cols, w = [3, 9], ang = 0, a = [0.4, 0.8]) {
+export function streaks(g, R, n, cols, w = [3, 9], ang = 0, a = [0.4, 0.8]) {
   for (let i = 0; i < n; i++) {
     const x = R() * CELL, y = R() * CELL, l = 20 + R() * 60, t = ang + (R() - 0.5) * 0.6;
     bristles(g, R, [[x, y], [x + Math.cos(t) * l * 0.5, y + Math.sin(t) * l * 0.5 + (R() - 0.5) * 8], [x + Math.cos(t) * l, y + Math.sin(t) * l]],
@@ -265,13 +265,13 @@ function cellRect(name) {
 }
 
 /** Deterministic -0.5..0.5 from a position, so vertices that share a corner move together (no cracks). */
-function hash(x, y, z, k) {
+export function hash(x, y, z, k) {
   let h = (Math.round(x * 997) * 73856093) ^ (Math.round(y * 997) * 19349663) ^ (Math.round(z * 997) * 83492791) ^ Math.imul(k, 2654435761);
   h = Math.imul(h ^ (h >>> 13), 0x5bd1e995);
   h ^= h >>> 15;
   return ((h >>> 0) % 10000) / 10000 - 0.5;
 }
-function jitter(geo, amt, k = 1, ay = amt) {
+export function jitter(geo, amt, k = 1, ay = amt) {
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
@@ -456,7 +456,7 @@ const RUBBLE = ['conc', 'conc', 'conc2', 'conc2', 'asph', 'brick', 'brick', 'reb
 export class Litter {
   constructor(scene) {
     const mat = new THREE.MeshLambertMaterial({ map: atlasTexture(), alphaTest: 0.5, side: THREE.DoubleSide });
-    toonify(mat);
+    toonify(mat, { weather: false }); // pieces fly about; world-space moss would swim over them
     this.mat = mat;
     this.geos = {};
     const built = Object.entries(PIECES).map(([name, [make]]) => [name, make()]);

@@ -65,7 +65,7 @@ function shockTexture() {
 }
 
 const RIVAL_ALT = 3.4; // metres over the deck: below the overpasses and the 6.2 m tunnel roof
-const WRECK_TOP = { car_sedan: 1.6, car_suv: 1.9, truck: 3.7 };
+const WRECK_TOP = { car_sedan: 1.6, car_suv: 2.05, truck: 3.5 };
 
 /** A plain square for pixel-art sparks: tiny, hard-edged and unfiltered. */
 function pixelTexture() {
@@ -278,7 +278,7 @@ export class Drones {
     for (const h of near) {
       const ds = h.s - r.s;
       if (ds < -h.hl - 2 || ds > h.hl + 3 + ahead) continue;
-      if (Math.min(Math.abs(r.x - h.x), Math.abs(best - h.x)) < h.hw + 1.1) alt = Math.max(alt, (WRECK_TOP[h.model] || 2) + 1.4);
+      if (Math.min(Math.abs(r.x - h.x), Math.abs(best - h.x)) < h.hw + 1.1) alt = Math.max(alt, (h.top || WRECK_TOP[h.model] || 2) + 1.4);
     }
     if (F.type === SEC.TUNNEL) alt = Math.min(alt, 4.6);
     // duck under the Exit 26 gantry sign (its bottom edge hangs at about 3.6 m)
