@@ -663,7 +663,7 @@ export class Litter {
     const int = (a, b) => Math.floor(rand(a, b + 1));
     const pick = (list) => list[Math.floor(R() * list.length)];
     const F = this.F;
-    const S0 = 110, S1 = L.rampDownS - 70;
+    const S0 = L.rampUpS + 40, S1 = L.rampDownS - 70;
     const spots = [];
     const ok = (s, x, rad) => {
       if (s - rad < S0 || s + rad > S1) return false;

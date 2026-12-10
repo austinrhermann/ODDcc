@@ -86,6 +86,12 @@ URL parameters:
     back). `deckShape(L, par, s)` in track.js is the one source for the deck's offset, height,
     width and broken edge; the world mesh and the player both use it. On a deck,
     `player.deck` is set, and `s` advances by the deck's true path length.
+- **On- and off-ramps.** The route starts with an on-ramp that mirrors the off-ramp: a low road
+  passes under the freeway, loops ~270° as it climbs and joins at `rampUpS`. The ride up it is the
+  opening shot (`L.entryView`, autopilot, skipped by a tap or key); the clock, the phone and the
+  controls start at the top, where the rival waits. The off-ramp starts at `exitS`/`rampDownS` and
+  its ride down is the closing shot (`L.exitView`). `buildRampBlocks` packs city blocks around both
+  loops after REF 050_anim.blend; the route-side city rows stay out of the ramps.
 - **Chunks.** `World.update(s)` keeps chunks from s−70 to s+300 and builds at most one chunk or
   crossing per frame, so streaming doesn't hitch. Chunk builds take about 2–12 ms.
 - **Materials.**

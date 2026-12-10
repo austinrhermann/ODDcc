@@ -213,12 +213,34 @@ async function warmShaders() {
   geo.dispose();
 }
 
+// the opening shot: the courier rides up the on-ramp loop on their own, seen from high and wide
+// like the closing shot, and the controls, the phone and the clock come in as they join the freeway
+let opening = false;
+const OPENING_END = 22; // m before the top of the on-ramp where the rider takes over
+
 function startRide() {
   show(null);
+  state = 'play';
+  opening = true;
+  rig.outro = L.entryView;
+  rig.o = 1;
+}
+
+function endOpening() {
+  opening = false;
+  rig.outro = null; // lifts back down into the chase view
   $('hud').classList.remove('hidden');
   $('touch').classList.toggle('hidden', !input.isTouch);
   $('boost').classList.remove('hidden');
-  state = 'play';
+}
+
+/** A tap or a key during the opening shot skips to the top of the on-ramp. */
+function skipOpening() {
+  if (!opening || state !== 'play') return;
+  player.s = L.rampUpS - OPENING_END - 2;
+  player.x = 0;
+  player.v = OUTRO_SPEED;
+  world.prewarm(player.s);
 }
 
 function endRun(kind) {
@@ -252,8 +274,8 @@ function finishEnd() {
     $('done-stats').innerHTML = [
       ['Delivery fee', base], ['Time left ' + fmtTime(remaining), timeBonus],
       [rivalDone ? 'Rival drone got there first' : 'Beat the 0-MEGA drone', tip],
-    ].map(([k, v]) => `<span>${megaWords(k)}</span><span>${megaWords(`${v >= 0 ? '+' : ''}${v}`)}</span>`).join('') +
-      `<span class="total">${megaWords('Paid')}</span><span class="total">${megaWords(`${total} cr`)}</span>`;
+    ].map(([k, v]) => `<span class="mega-run">${megaWords(k)}</span><span class="mega-run">${megaWords(`${v >= 0 ? '+' : ''}${v}`)}</span>`).join('') +
+      `<span class="mega-run total">${megaWords('Paid')}</span><span class="mega-run total">${megaWords(`${total} cr`)}</span>`;
     show('done');
     state = 'done';
   } else {
@@ -337,7 +359,7 @@ function updateBoostButton() {
   if (st !== shownState) { el.classList.toggle('on', st === 'on'); el.classList.toggle('empty', st === 'empty'); shownState = st; }
 }
 
-/** Autopilot for the closing ride down the off-ramp: hold the lane centre at a steady pace. */
+/** Autopilot for the opening ride up the on-ramp and the closing ride down the off-ramp: hold the lane centre at a steady pace. */
 function outroDrive() {
   const steer = THREE.MathUtils.clamp(-player.x * 0.6 - player.xdot * 0.12, -1, 1);
   return { steer, gas: player.v < OUTRO_SPEED, brake: player.v > OUTRO_SPEED + 4, boost: false };
@@ -345,7 +367,7 @@ function outroDrive() {
 
 function step(dt) {
   // after the delivery the courier rides the off-ramp on their own for the closing shot
-  const inp = pendingEnd === 'done' ? outroDrive()
+  const inp = pendingEnd === 'done' || opening ? outroDrive()
     : pendingEnd ? { steer: 0, gas: false, brake: true } : input.read();
   player.update(dt, inp, drones.debrisHazards);
   updateBoostButton();
@@ -356,7 +378,8 @@ function step(dt) {
     // running over something solid jolts the camera (it never slows the bike)
     if (p.cls.wake === 0 || p.name === 'ribs') rig.shake = Math.max(rig.shake, 0.16);
   }
-  if (!pendingEnd) t += dt; // the clock stops at the delivery
+  if (opening && player.s > L.rampUpS - OPENING_END) endOpening();
+  if (!pendingEnd && !opening) t += dt; // the clock starts on the freeway and stops at the delivery
   const events = [];
   drones.update(dt, t, player, events);
 
@@ -406,6 +429,8 @@ function step(dt) {
 function wireButtons() {
   $('btn-start').onclick = () => openRoutes(params.has('level') ? level : 1);
   $('btn-route-go').onclick = rideRoute;
+  addEventListener('pointerdown', skipOpening);
+  addEventListener('keydown', (e) => { if (e.key !== 'Escape') skipOpening(); });
   addEventListener('keydown', (e) => {
     if (state !== 'route') return;
     if (e.key === 'ArrowLeft' || e.key === 'a') choose(Math.max(0, pick - 1));

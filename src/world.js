@@ -39,6 +39,10 @@ const DRESS = {
 // blocks behind. h is total height above the ground; the deck runs 14 m up. The camera sits behind
 // and left of the courier, so every left-hand (side -1) block is kept low: the near rows stay well
 // under the deck and the back rows barely clear it.
+// the blocks packed around the on- and off-ramp loops (buildRampBlocks)
+const RAMP_CITY_R = 190; // m from the loop's middle
+const RAMP_CITY_STEP = 21; // m between blocks on the street grid
+
 const ROWS = {
   canyon: [
     { side: 1, gap: [1.2, 4], w: [14, 28], d: [14, 24], h: [12, 30], alley: [1, 4], p: 0.95, mats: [1, 0, 3, 2] },
@@ -74,6 +78,7 @@ export class World {
     scene.add(this.root);
     this.chunks = new Map();
     this.crossObjs = new Map();
+    this.blockObjs = new Map(); // the dense city blocks around the on- and off-ramp loops
     this.mats = this.makeMaterials();
     this.mossGeos = this.makeMossGeos();
     this.protos = this.makeProtos();
@@ -214,6 +219,8 @@ export class World {
   clear() {
     for (const c of this.chunks.values()) this.disposeGroup(c.group);
     for (const g of this.crossObjs.values()) this.disposeGroup(g);
+    for (const g of this.blockObjs.values()) this.disposeGroup(g);
+    this.blockObjs.clear();
     this.chunks.clear();
     this.crossObjs.clear();
   }
@@ -254,6 +261,11 @@ export class World {
       const live = c.keep ? c.s < s + 330 : c.s > s - 130 && c.s < s + 330;
       if (live && !this.crossObjs.has(c) && !built) { this.crossObjs.set(c, this.buildCrossing(c)); built = true; }
       else if (!live && this.crossObjs.has(c)) { this.disposeGroup(this.crossObjs.get(c)); this.crossObjs.delete(c); }
+    }
+    for (const zone of ['entry', 'exit']) {
+      const live = zone === 'entry' ? s < L.rampUpS + 200 : s > L.rampDownS - 420;
+      if (live && !this.blockObjs.has(zone) && !built) { this.blockObjs.set(zone, this.buildRampBlocks(zone)); built = true; }
+      else if (!live && this.blockObjs.has(zone)) { this.disposeGroup(this.blockObjs.get(zone)); this.blockObjs.delete(zone); }
     }
     // ground follows the player on a texture-aligned grid so it doesn't swim
     const g = 960 / 24;
@@ -681,7 +693,7 @@ export class World {
       const h = F.pos.y - DECK_T - GROUND_Y;
       if (h < 2) continue;
       // the exit loop runs back under its own ramp: no bent where it passes
-      if (s > this.L.rampDownS && this.overExitTail(F.pos.x, F.pos.z, F.pos.y)) continue;
+      if ((s > this.L.rampDownS || s < this.L.rampUpS + 40) && this.overExitTail(F.pos.x, F.pos.z, F.pos.y)) continue;
       const xs = F.half > 6 ? [-F.half * 0.55, F.half * 0.55] : [0];
       for (const x of xs) list.push({ x: F.pos.x + F.right.x * x, z: F.pos.z + F.right.z * x, h, yaw: F.heading, top: F.pos.y - DECK_T });
       list.push({ x: F.pos.x, z: F.pos.z, h: 1.1, yaw: F.heading, top: F.pos.y - DECK_T, beam: F.half * 2 + 1 });
@@ -795,7 +807,7 @@ export class World {
   /** True if the off-ramp's lower run passes under (x, z), well below height y. */
   overExitTail(x, z, y) {
     const L = this.L;
-    for (let i = L.rampDownS; i < L.n; i += 2) {
+    for (let i = 0; i < L.n; i += i < L.rampUpS || i >= L.rampDownS ? 2 : L.rampDownS - i) {
       if (L.py[i] > y - 4) continue;
       const lim = L.lanes[i] * LANE_W / 2 + EDGE + 2;
       const dx = x - L.px[i], dz = z - L.pz[i];
@@ -858,7 +870,8 @@ export class World {
           const w = rr.range(...row.w), d = rr.range(...row.d);
           const sc = cur + w / 2;
           cur += w + rr.range(...row.alley);
-          if (sc >= s1 || sc > L.rampDownS - 30 || !rr.chance(row.p)) continue;
+          // (around the on- and off-ramps the packed blocks of buildRampBlocks stand instead)
+          if (sc >= s1 || sc > L.rampDownS - 30 || sc < L.rampUpS + 30 || !rr.chance(row.p)) continue;
           frameAt(L, sc, F);
           const gap = rr.range(...row.gap);
           const lat = row.side * (F.half + EDGE + gap + d / 2);
@@ -895,6 +908,56 @@ export class World {
     }
     if (towers.length) group.add(instanceScene(this.protos.tower, towers));
     if (antennas.length) group.add(instanceScene(this.protos.antenna, antennas));
+  }
+
+  /**
+   * The city packed in around an on- or off-ramp loop, after the REF 050_anim.blend interchange: a
+   * street grid of blocks filling every gap the decks leave. Blocks between the loop and the opening
+   * or closing shot's camera, and on the chase camera's side of the road, stay low so the ramp shows.
+   */
+  buildRampBlocks(zone) {
+    const L = this.L;
+    const V = zone === 'entry' ? L.entryView : L.exitView;
+    const sHint = zone === 'entry' ? L.rampUpS * 0.55 : L.rampDownS + 110;
+    const rng = mulberry32((L.seed * 131 + (zone === 'entry' ? 7 : 11)) >>> 0);
+    const g = new THREE.Group();
+    const buckets = this.mats.blds.map(() => newBucket());
+    const roofB = newBucket();
+    const h0 = zone === 'entry' ? L.hd[L.rampUpS] : L.hd[L.rampDownS];
+    const fx = Math.sin(h0), fz = Math.cos(h0), rx = -Math.cos(h0), rz = Math.sin(h0);
+    // the shot's camera direction from the loop (as in camera.js)
+    const cf = new THREE.Vector3(Math.sin(V.heading), 0, Math.cos(V.heading)), cr = new THREE.Vector3(-Math.cos(V.heading), 0, Math.sin(V.heading));
+    const camDir = cr.multiplyScalar(0.85).addScaledVector(cf, 0.3).normalize();
+    const foot = [];
+    const F = this.tmp;
+    for (let a = -RAMP_CITY_R; a <= RAMP_CITY_R; a += RAMP_CITY_STEP) {
+      for (let b = -RAMP_CITY_R; b <= RAMP_CITY_R; b += RAMP_CITY_STEP) {
+        if (a * a + b * b > RAMP_CITY_R * RAMP_CITY_R || !rng.chance(0.9)) continue;
+        // a street grid squared to the freeway, a little ragged
+        const p = new THREE.Vector3(V.x + fx * a + rx * b + rng.range(-3, 3), 0, V.z + fz * a + rz * b + rng.range(-3, 3));
+        const w = rng.range(10, RAMP_CITY_STEP - 3), d = rng.range(10, RAMP_CITY_STEP - 3);
+        const r = Math.hypot(w, d) / 2;
+        if (foot.some((f) => Math.hypot(f.x - p.x, f.z - p.z) < (f.r + r) * 0.75)) continue;
+        if (!this.clearOfRoute(p.x, p.z, r * 0.9, sHint)) continue;
+        // low between the loop and the shot's camera, and on the chase camera's (left) side of the road
+        const out = new THREE.Vector3(p.x - V.x, 0, p.z - V.z);
+        const dist = out.length();
+        const towardCam = dist > 1 && out.dot(camDir) / dist > 0.45 && dist < 130;
+        let left = false, best = 1e9;
+        for (let i = Math.max(0, Math.round(sHint - 200)); i < Math.min(L.n - 1, sHint + 200); i += 4) {
+          const dx = p.x - L.px[i], dz = p.z - L.pz[i], dd = dx * dx + dz * dz;
+          if (dd < best) { best = dd; frameAt(L, i, F); left = dx * F.right.x + dz * F.right.z < 0; }
+        }
+        const low = towardCam || dist < 48 || (left && best < 70 * 70); // and inside the loop itself
+        const h = low ? rng.range(7, 15) : rng.range(16, 52);
+        addBox(buckets[rng.int(0, buckets.length - 1)], roofB, p, GROUND_Y, w, h, d, h0 + rng.range(-0.06, 0.06));
+        foot.push({ x: p.x, z: p.z, r });
+      }
+    }
+    buckets.forEach((bk, i) => { if (bk.idx.length) g.add(bucketMesh(bk, this.mats.blds[i])); });
+    if (roofB.idx.length) g.add(bucketMesh(roofB, this.mats.roofTop));
+    this.root.add(g);
+    return g;
   }
 
   // ---------------- flood water ----------------

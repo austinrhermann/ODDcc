@@ -216,7 +216,7 @@ export class Drones {
     this.thiefCooldown = 0;
     this.randomThief = this.rng.range(35, 75);
     this.rival = {
-      ...this.makeDrone(true), kind: 'rival', s: 0, x: 0, vx: 0, alt: RIVAL_ALT,
+      ...this.makeDrone(true), kind: 'rival', s: L.rampUpS - 12, x: 0, vx: 0, alt: RIVAL_ALT,
       v: 0, mode: 'trail', modeT: 0, trailT: 0, trailFor: this.rng.range(4, 8), passTo: 20, nitro: 1, burst: false, nitroWait: 0, boosting: false, done: false, won: false,
     };
     this.list.push(this.rival);
@@ -245,7 +245,7 @@ export class Drones {
 
     const sec = sectionAt(L, P.s);
     const sheltered = sec && (sec.type === SEC.TUNNEL || sec.type === SEC.NARROW);
-    const onRoute = P.s > 200 && P.s < L.rampDownS - 160;
+    const onRoute = P.s > L.rampUpS + 150 && P.s < L.rampDownS - 160;
     const haveThief = this.list.some((d) => d.kind === 'thief' && d.state !== 'gone');
 
     // ---- thieves come for a courier who keeps crashing and slows down, and now and then at random ----
@@ -316,8 +316,8 @@ export class Drones {
    */
   paceRival(r, dt, t, P) {
     const L = this.L, V = L.D.vmax, top = L.D.boostTop || V * 2;
-    // it lifts off with the courier
-    if (r.done || (r.v === 0 && P.v < 0.5)) {
+    // it waits at the top of the on-ramp and lifts off with the courier as they join the freeway
+    if (r.done || (r.v === 0 && (P.v < 0.5 || P.s < L.rampUpS - 25))) {
       r.v = 0;
       r.boosting = false;
       return;

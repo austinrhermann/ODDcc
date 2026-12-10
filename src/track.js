@@ -69,8 +69,14 @@ export function generateLevel(level, seed, tier = 0) {
   const push = (type, len, angle, lanes, extra = {}) => segs.push({ type, len: Math.round(len), angle, lanes, ...extra });
 
   let heading = 0;
-  push(SEC.RAMP_UP, 140, 0, 1);
-  push(SEC.ROAD, 90, 0, 3);
+  // on-ramp: the off-ramp (below) run in mirror. A low road comes in under the freeway, loops
+  // ~270° to the right as it climbs, and joins from the right beside the freeway coming up from
+  // behind. The ride up it is the opening shot.
+  push(SEC.RAMP_UP, 90, 0, 1, { tail: true });
+  push(SEC.RAMP_UP, EXIT_LOOP, -Math.PI * 1.5, 1);
+  push(SEC.RAMP_UP, 24, 0, 1);
+  push(SEC.ROAD, 60, 0, 1, { approach: true });
+  push(SEC.ROAD, 140, 0, 2);
 
   // which straights get a special section
   const specialSlots = new Set();
@@ -131,7 +137,7 @@ export function generateLevel(level, seed, tier = 0) {
   const px = new Float32Array(n), pz = new Float32Array(n), py = new Float32Array(n);
   const hd = new Float32Array(n), lanes = new Float32Array(n), type = new Uint8Array(n), turnIdx = new Uint8Array(n);
   const segIdx = new Uint16Array(n);
-  let x = 0, z = 0, h = 0, s = 0, prevLanes = 1, turnsDone = 0;
+  let x = 0, z = 0, h = Math.PI * 1.5, s = 0, prevLanes = 1, turnsDone = 0; // the freeway runs from heading 0 after the on-ramp loop
   const sections = [];
   const turns = [];
   segs.forEach((sg, si) => {
@@ -165,8 +171,8 @@ export function generateLevel(level, seed, tier = 0) {
     const sg = segs[segIdx[i]];
     let y = DECK_Y;
     if (sg.type === SEC.RAMP_UP) {
-      const t = (i - sg.s0) / sg.len;
-      y = GROUND_Y + (DECK_Y - GROUND_Y) * smooth(t);
+      const e0 = segs[1].s0, e1 = segs[2].s1;
+      y = sg.tail ? EXIT_Y : EXIT_Y + (DECK_Y - EXIT_Y) * smooth((i - e0) / (e1 - e0));
     } else if (sg.type === SEC.RAMP_DOWN) {
       const e0 = segs[segs.length - 3].s0, e1 = segs[segs.length - 2].s1;
       y = sg.tail ? EXIT_Y : DECK_Y + (EXIT_Y - DECK_Y) * smooth((i - e0) / (e1 - e0));
@@ -184,6 +190,11 @@ export function generateLevel(level, seed, tier = 0) {
   for (let i = loop.s0; i < loop.s1; i++) { cx += px[i]; cz += pz[i]; }
   cx /= loop.len; cz /= loop.len;
   const exitView = { x: cx, y: (DECK_Y + EXIT_Y) / 2, z: cz, heading: hd[rampDownS] };
+  // the on-ramp's mirror of it: where it joins the freeway, and the opening shot over its loop
+  const rampUpS = segs[2].s1;
+  let ux = 0, uz = 0;
+  for (let i = segs[1].s0; i < segs[1].s1; i++) { ux += px[i]; uz += pz[i]; }
+  const entryView = { x: ux / segs[1].len, y: (DECK_Y + EXIT_Y) / 2, z: uz / segs[1].len, heading: hd[rampUpS] + Math.PI, start: true };
 
   // ---- 3) hazards ----
   const hazards = [];
@@ -199,7 +210,7 @@ export function generateLevel(level, seed, tier = 0) {
   const ROOM = { 1: 1.9, 2: 1.45, 3: 1.0, 4: 0.75, 5: 0.62, 6: 0.55 };
 
   const gaps = [], edges = [];
-  let hs = 230;
+  let hs = rampUpS + 200; // once the on-ramp's approach has widened to the freeway
   while (hs < rampDownS - 70) {
     hs = Math.round(hs); // typed-array lookups need integer indices
     const L = stableLanes(hs);
@@ -308,7 +319,7 @@ export function generateLevel(level, seed, tier = 0) {
     for (let tries = 0; tries < 24 && want > 0; tries++) {
       // halfway between the route's pillar bents (every 36 m) so the decks never meet a pillar
       const cs = Math.round((rng.range(d.s0 + 25, d.s1 - 25) - 18) / 36) * 36 + 18;
-      if (cs < 280 || cs > rampDownS - 140 || cs + 30 >= n) continue;
+      if (cs < rampUpS + 250 || cs > rampDownS - 140 || cs + 30 >= n) continue;
       if (sections.some((sc) => cs > sc.s0 - 45 && cs < sc.s1 + 45)) continue;
       if (Math.abs(hd[cs + 30] - hd[cs - 30]) > 0.1) continue;
       if (crossings.some((x) => Math.abs(x.s - cs) < 60)) continue;
@@ -327,6 +338,12 @@ export function generateLevel(level, seed, tier = 0) {
   crossings.push({
     s: rampDownS, over: true, dy: 0, off: -13, ang: hd[rampDownS], lanes: 3, lenL: 96, lenR: 260,
     seed: (seed * 7 + 13) >>> 0, wet: false, kind: 'canyon', keep: true,
+  });
+  // and the freeway the on-ramp joins, coming up from behind on the left; the ramp's low road
+  // runs in under it
+  crossings.push({
+    s: rampUpS, over: true, dy: 0, off: -13, ang: hd[rampUpS], lanes: 3, lenL: 260, lenR: 96,
+    seed: (seed * 7 + 29) >>> 0, wet: false, kind: 'canyon', entry: true,
   });
   crossings.sort((a, b) => a.s - b.s);
 
@@ -347,7 +364,7 @@ export function generateLevel(level, seed, tier = 0) {
   const wantAlts = Math.min(5 + level * 2, 16);
   const cands = [];
   for (const t of turns) cands.push({ turn: t, w: rng() });
-  for (let i = 0; i < 160; i++) cands.push({ kick: Math.round(rng.range(300, rampDownS - 400)), w: rng() * 1.3 });
+  for (let i = 0; i < 160; i++) cands.push({ kick: Math.round(rng.range(rampUpS + 300, rampDownS - 400)), w: rng() * 1.3 });
   cands.sort((a, b) => a.w - b.w);
   for (const c of cands) {
     if (parallels.length >= wantAlts) break;
@@ -364,7 +381,7 @@ export function generateLevel(level, seed, tier = 0) {
     const nextSec = Math.min(...sections.filter((sc) => sc.s1 > kick).map((sc) => sc.s0), rampDownS - 190);
     const want = t ? t.s1 + rng.range(10, 40) + exitLen : kick + rng.range(200, 380);
     const s1 = Math.round(Math.min(want, kick + 420, nextSec - 40));
-    if (s0 < 260 || s1 - kick < exitLen + 55) continue;
+    if (s0 < rampUpS + 230 || s1 - kick < exitLen + 55) continue;
     if (!stableLanes(kick) || !stableLanes(kick + 25)) continue;
     if (sections.some((sc) => sc.s1 > s0 - 40 && sc.s0 < s1 + 40)) continue;
     if (tooTight(s0, s1 + 30, side)) continue;
@@ -389,7 +406,7 @@ export function generateLevel(level, seed, tier = 0) {
       const len = Math.round(rng.range(220, 340));
       const p0 = Math.round(rng.range(d.s0 - 60, d.s1 - 100));
       const p1 = Math.min(p0 + len, rampDownS - 190); // clear of the freeway that runs on past the exit
-      if (p0 < 220 || p1 - p0 < 200) continue;
+      if (p0 < rampUpS + 190 || p1 - p0 < 200) continue;
       if (sections.some((sc) => p1 > sc.s0 - 40 && p0 < sc.s1 + 40)) continue;
       const side = rng.chance(0.72) ? 1 : -1;
       if (parallels.some((q) => q.side === side && p1 > q.s0 - 30 && p0 < q.s1 + 30)) continue;
@@ -471,7 +488,7 @@ export function generateLevel(level, seed, tier = 0) {
 
   return {
     level, seed, tier, D, n, total, px, pz, py, hd, lanes, type, turnIdx, segs, sections, turns, hazards,
-    districts, crossings, parallels, gaps, edges, exitS, rampDownS, endS, exitView, timeLimit, rivalSpeed: exitS / rivalTime, turnCount: D.turns,
+    districts, crossings, parallels, gaps, edges, exitS, rampDownS, rampUpS, endS, exitView, entryView, timeLimit, rivalSpeed: exitS / rivalTime, turnCount: D.turns,
   };
 }
 
