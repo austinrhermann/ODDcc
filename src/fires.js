@@ -202,7 +202,10 @@ export class Fires {
  * back of the bike, the rider and the road.
  */
 export class BoostFlame {
-  constructor(scene) {
+  /** light: whether it lights the world (one flame can: the bike's); size scales the sprites. */
+  constructor(scene, { light = true, size = 1 } = {}) {
+    this.light = light;
+    this.size = size;
     const base = flameSheet();
     // a long jet and a shorter one inside it, animating out of step
     this.jets = [0, 1].map((i) => {
@@ -237,10 +240,12 @@ export class BoostFlame {
     this.core.visible = show;
     const flick = 1 + Math.sin(t * 31) * 0.08 + Math.sin(t * 57 + 1.3) * 0.06;
     cam.updateMatrixWorld();
-    const lit = show ? (0.9 + 0.8 * dim) * k * flick : 0;
-    toonUniforms.uBoostCol.value.copy(this.lightCol).multiplyScalar(lit);
-    toonUniforms.uBoostPos.value.copy(this.lightPos.copy(tip).addScaledVector(dir, 0.4)).applyMatrix4(cam.matrixWorldInverse);
-    toonUniforms.uBoostR.value = 4.5 + 1.5 * dim;
+    if (this.light) {
+      const lit = show ? (0.9 + 0.8 * dim) * k * flick : 0;
+      toonUniforms.uBoostCol.value.copy(this.lightCol).multiplyScalar(lit);
+      toonUniforms.uBoostPos.value.copy(this.lightPos.copy(tip).addScaledVector(dir, 0.4)).applyMatrix4(cam.matrixWorldInverse);
+      toonUniforms.uBoostR.value = 4.5 + 1.5 * dim;
+    }
     if (!show) return;
     // point the flames along the pipe as it reads on screen, shortened when it points at the camera
     const a = this.a.copy(tip).project(cam);
@@ -252,17 +257,17 @@ export class BoostFlame {
     const unit = Math.hypot((c.x - a.x) * asp, c.y - a.y) || 1;
     const fore = THREE.MathUtils.clamp(Math.hypot(dx, dy) / unit, 0.3, 1);
     const rot = Math.atan2(dy, dx) - Math.PI / 2;
-    const len = (0.85 + Math.min(1, v / 45) * 0.6) * k * flick;
+    const len = (0.85 + Math.min(1, v / 45) * 0.6) * k * flick * this.size;
     this.jets.forEach((s, i) => {
       const m = s.material;
       m.rotation = rot;
       m.map.offset.x = (Math.floor(t * 18 + m.map.userData.phase) % FRAMES) / FRAMES;
-      const w = (i ? 0.26 : 0.36) * (0.6 + 0.4 * k);
+      const w = (i ? 0.26 : 0.36) * (0.6 + 0.4 * k) * this.size;
       s.scale.set(w, len * (i ? 0.65 : 1) * fore, 1);
       s.position.copy(tip).addScaledVector(dir, -0.03);
     });
     this.core.position.copy(tip).addScaledVector(dir, 0.25);
-    this.core.scale.setScalar(1.3 * k * flick);
+    this.core.scale.setScalar(1.3 * k * flick * this.size);
     this.core.material.opacity = 0.35 + 0.35 * dim;
   }
 }

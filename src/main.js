@@ -152,7 +152,7 @@ function finishEnd() {
   hud.toastEl.classList.remove('show');
   if (pendingEnd === 'done') {
     const remaining = Math.max(0, L.timeLimit - t);
-    const rivalDone = L.rivalSpeed * Math.max(0, t - 1.5) >= L.exitS;
+    const rivalDone = !!drones.rival?.won;
     const base = 100 + level * 40;
     const timeBonus = Math.round(remaining * 4);
     const tip = rivalDone ? 0 : 150 + level * 25;
@@ -205,6 +205,7 @@ function loop(now) {
   const e = rig.update(state === 'play' ? dt : 0.0001, L, player);
   boostFlame.update(state === 'play' ? dt : 0, performance.now() / 1000, state === 'play' && player.boosting,
     player.exhaustPos, player.exhaustDir, player.v, rig.cam, Math.max(lighting.dark ?? 0.3, lighting.tunnelDim || 0));
+  drones.updateFlame(state === 'play' ? dt : 0, performance.now() / 1000, rig.cam, Math.max(lighting.dark ?? 0.3, lighting.tunnelDim || 0));
   // center the shadow map between the courier and the stretch of road the camera looks down
   lighting.follow(shadowFocus.lerpVectors(player.root.position, rig.look, 0.6));
   updateCutout(e);

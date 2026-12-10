@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { frameAt, SEC, sectionAt } from './track.js';
 import { mulberry32 } from './rng.js';
 import { toonMaterial, glowMaterial, glowSprite, glowTexture } from './materials.js';
+import { BoostFlame } from './fires.js';
 
 const FPS = 24;
 const SCALE = 0.72;
@@ -11,6 +12,15 @@ const GRAB_T = 1.23;
 const THIEF_TEASE = 11;
 const THIEF_RUN = 5; // seconds the claw needs over the courier to take the package
 const MAX_FX = 320;
+// the claw and package ride this far (model units) up from where the model hangs them, tucked
+// in under the body; the claw's reel-in animation starts from here
+const CLAW_UP = 1.9;
+// the rival races the courier: it sits on their tail, boosts past, holds a lead it never lets grow
+// out of reach, eases off so they can catch it, and only races flat out over the last stretch
+const RIVAL_BACK = 7; // m behind the courier while trailing
+const RIVAL_MAX_LEAD = 55; // m: the furthest ahead it gets before the last stretch
+const RIVAL_SPRINT = 320; // m from the exit where the real race starts
+const RIVAL_BOOST_TIME = 5, RIVAL_BOOST_REFILL = 10; // same tank as the bike
 // Explosion palette from REF "crasehd drone.png": navy wreckage, acid-yellow and rust-red bits, plus flame.
 const FX = {
   flash: '#f6e7b0', yellow: '#ecc94a', orange: '#d9762f', acid: '#c9d43a',
@@ -89,6 +99,17 @@ export class Drones {
     this.spinClip = new THREE.AnimationClip('spin', -1, clip.tracks.filter((t) => t.name.startsWith('prop_')));
     const claw = new THREE.AnimationClip('claw', -1, clip.tracks.filter((t) => /^(Ropeup|rail)/.test(t.name)));
     this.clawClip = THREE.AnimationUtils.subclip(claw, 'claw', 22, 45, FPS);
+    // hang the claw and package closer to the body: lift the rope's rest pose and squeeze the reel-in
+    // animation so it starts there and still ends tucked up under the drone
+    const rope = this.src.getObjectByName('Ropeup');
+    if (rope) rope.position.y = CLAW_UP;
+    for (const tr of this.clawClip.tracks) {
+      if (!/^Ropeup\.position$/.test(tr.name)) continue;
+      const v = tr.values;
+      let top = 0;
+      for (let i = 1; i < v.length; i += 3) top = Math.max(top, v[i]);
+      if (top > CLAW_UP) for (let i = 1; i < v.length; i += 3) v[i] = CLAW_UP + (v[i] * (top - CLAW_UP)) / top;
+    }
     this.blobMat = new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false, fog: false });
     this.blobGeo = new THREE.PlaneGeometry(2.6, 2.6);
     // drone lights: nav lights blink together on every drone; a belly lamp lights the road below
@@ -107,6 +128,9 @@ export class Drones {
     this.fx = [];
     this.F = {};
     this.v3 = new THREE.Vector3();
+    this.flame = new BoostFlame(scene, { light: false, size: 1.35 });
+    this.flameTip = new THREE.Vector3();
+    this.flameDir = new THREE.Vector3();
   }
 
   makeDrone(withPackage) {
@@ -145,7 +169,10 @@ export class Drones {
     this.nextSpawn = 8;
     this.thiefCooldown = 0;
     this.randomThief = this.rng.range(35, 75);
-    this.rival = { ...this.makeDrone(true), kind: 'rival', s: 0, x: 0, vx: 0, alt: RIVAL_ALT };
+    this.rival = {
+      ...this.makeDrone(true), kind: 'rival', s: 0, x: 0, vx: 0, alt: RIVAL_ALT,
+      v: 0, mode: 'trail', modeT: 0, trailT: 0, trailFor: this.rng.range(4, 8), passTo: 20, leadFor: 8, nitro: 1, nitroWait: 0, boosting: false, done: false, won: false,
+    };
     this.list.push(this.rival);
     this.chase = null;
     this.stolen = false;
@@ -165,9 +192,9 @@ export class Drones {
   update(dt, t, P, events) {
     const L = this.L;
     if (!L) return;
-    // ---- rival drone: constant pace along the route ----
+    // ---- rival drone: races the courier ----
     const r = this.rival;
-    r.s = Math.min(L.exitS, L.rivalSpeed * Math.max(0, t - 1.5));
+    this.paceRival(r, dt, t, P);
     this.steerRival(r, dt, t, P);
 
     const sec = sectionAt(L, P.s);
@@ -234,6 +261,86 @@ export class Drones {
   get thiefTop() { return this.L.D.vmax * 0.78; }
 
   /**
+   * The rival's speed along the route. Trailing: it sits a few metres behind the courier (boosting to
+   * catch up if it's dropped). Then it boosts past and holds a lead, never more than RIVAL_MAX_LEAD,
+   * then eases off until the courier gets by, and trails again. Over the last RIVAL_SPRINT metres it
+   * flies flat out, boosting while the race is close. Its boost tank works like the bike's.
+   */
+  paceRival(r, dt, t, P) {
+    const L = this.L, V = L.D.vmax, top = L.D.boostTop || V * 2;
+    // it lifts off with the courier
+    if (r.done || (r.v === 0 && P.v < 0.5)) {
+      r.v = 0;
+      r.boosting = false;
+      return;
+    }
+    const gap = r.s - P.s; // + when the rival is ahead
+    const vp = Math.max(0, P.v);
+    const sprint = r.s > L.exitS - RIVAL_SPRINT || P.s > L.exitS - RIVAL_SPRINT;
+    const clamp = THREE.MathUtils.clamp;
+    r.modeT += dt;
+    let want, boost = false;
+    if (sprint) {
+      want = V;
+      boost = gap > -30 && gap < 8;
+    } else if (r.mode === 'trail') {
+      const back = RIVAL_BACK + Math.sin(t * 0.5) * 2.5;
+      want = vp + clamp((-back - gap) * 0.9, -10, 10);
+      if (gap < -22) { boost = true; want = Math.max(want, vp + 12); }
+      if (vp > V * 0.35 && gap > -20) r.trailT += dt;
+      if (r.trailT > r.trailFor && r.nitro > 0.5) { r.mode = 'pass'; r.modeT = 0; r.passTo = this.rng.range(16, 28); }
+    } else if (r.mode === 'pass') {
+      boost = true;
+      want = Math.max(vp + 14, V * 1.15);
+      if (gap > r.passTo || r.nitro <= 0 || r.modeT > 8) { r.mode = 'lead'; r.modeT = 0; r.leadFor = this.rng.range(6, 12); }
+    } else if (r.mode === 'lead') {
+      const ahead = r.passTo + Math.sin(r.modeT * 0.6) * 6;
+      want = vp + clamp((ahead - gap) * 0.6, -10, 6);
+      if (r.modeT > r.leadFor) { r.mode = 'ease'; r.modeT = 0; }
+    } else {
+      // easing off: it drops back so the courier can reel it in
+      want = Math.max(0, vp * 0.85 - 2);
+    }
+    // once the courier gets by, back to their tail
+    if (!sprint && (r.mode === 'lead' || r.mode === 'ease') && gap < -3) {
+      r.mode = 'trail';
+      r.trailT = 0;
+      r.trailFor = this.rng.range(5, 11);
+    }
+    // never further ahead than it can brake back from (relative to the courier) before the max lead
+    if (!sprint) want = Math.min(want, vp + Math.sqrt(2 * 24 * Math.max(0, RIVAL_MAX_LEAD - gap)));
+    boost = boost && r.nitro > 0;
+    if (boost) {
+      r.nitro = Math.max(0, r.nitro - dt / RIVAL_BOOST_TIME);
+      r.nitroWait = 0.8;
+    } else if ((r.nitroWait -= dt) <= 0) r.nitro = Math.min(1, r.nitro + dt / RIVAL_BOOST_REFILL);
+    want = clamp(want, 0, boost ? top : V * 1.12);
+    const acc = want > r.v ? (boost ? 26 : 16) : 24;
+    r.v += clamp(want - r.v, -acc * dt, acc * dt);
+    r.boosting = boost;
+    r.s = Math.min(L.exitS, r.s + r.v * dt);
+    if (r.s >= L.exitS) {
+      r.done = true;
+      r.won = P.s < L.exitS; // it got there before the courier
+    }
+    // nose down into the speed, harder on the boost
+    r.pitch = (r.pitch || 0) + ((boost ? 0.24 : 0.1 * Math.min(1, r.v / V)) - (r.pitch || 0)) * Math.min(1, dt * 4);
+  }
+
+  /** The rival's boost flame out of its tail; call after the drones are placed, with the render camera. */
+  updateFlame(dt, t, cam, dim) {
+    const r = this.rival;
+    const on = !!(r && r.boosting && r.g.visible);
+    if (r) {
+      r.g.updateMatrixWorld();
+      this.flameTip.set(0, 0.15, -1.05).applyMatrix4(r.g.matrixWorld);
+      this.flameDir.set(0, -0.2, -1).transformDirection(r.g.matrixWorld);
+      if (on && dt > 0) this.exhaust(this.flameTip, this.flameDir.clone().negate(), r.v, dt, 'rivalExT');
+    }
+    this.flame.update(dt, t, on, this.flameTip, this.flameDir, r ? r.v : 0, cam, dim);
+  }
+
+  /**
    * The rival flies low over the deck (under the overpasses, inside the tunnels) and weaves round
    * the wrecks ahead, picking the clearest line; it only climbs over one it can't get round.
    */
@@ -241,7 +348,8 @@ export class Drones {
     const L = this.L;
     const F = frameAt(L, r.s, this.F);
     const lim = Math.max(0, F.half - 1.3);
-    const look = Math.max(25, L.rivalSpeed * 0.9);
+    const sp = Math.max(12, r.v);
+    const look = Math.max(25, sp * 0.9);
     // wrecks from just behind to about a second ahead (hazards are sorted by s)
     const near = [];
     for (const h of L.hazards) {
@@ -260,7 +368,7 @@ export class Drones {
         if (gap < clear) cost += 40 * w * (1.3 - gap / clear);
         // don't cut across a wreck to reach a line beyond it before there's room to get past
         const lo = Math.min(x, r.x), hi = Math.max(x, r.x);
-        if (ds > -h.hl && h.x + clear > lo && h.x - clear < hi && ds < h.hl + (L.rivalSpeed * (hi - lo)) / 9) cost += 30 * w;
+        if (ds > -h.hl && h.x + clear > lo && h.x - clear < hi && ds < h.hl + (sp * (hi - lo)) / 9) cost += 30 * w;
       }
       // don't buzz straight over the courier's head
       if (Math.abs(P.s - r.s) < 10 && Math.abs(x - P.x) < 2) cost += 4;
@@ -270,11 +378,11 @@ export class Drones {
     r.vx += (want - r.vx) * Math.min(1, dt * 6);
     r.x = THREE.MathUtils.clamp(r.x + r.vx * dt, -lim, lim);
     r.roll = -r.vx * 0.045;
-    r.yaw = Math.atan2(r.vx, Math.max(8, L.rivalSpeed)) * -1;
+    r.yaw = Math.atan2(r.vx, sp) * -1;
     // climb only over a wreck it can't weave round, starting about half a second out; stay under
     // a tunnel's roof
     let alt = RIVAL_ALT + Math.sin(t * 1.3) * 0.25;
-    const ahead = L.rivalSpeed * 0.45;
+    const ahead = sp * 0.45;
     for (const h of near) {
       const ds = h.s - r.s;
       if (ds < -h.hl - 2 || ds > h.hl + 3 + ahead) continue;
@@ -518,10 +626,10 @@ export class Drones {
   }
 
   /** Boost: flame licks and dark smoke blown back out of the exhaust. fwd is the bike's heading. */
-  exhaust(p, fwd, v, dt) {
-    this.exT = (this.exT || 0) - dt;
-    if (this.exT > 0) return;
-    this.exT = 0.018;
+  exhaust(p, fwd, v, dt, timer = 'exT') {
+    this[timer] = (this[timer] || 0) - dt;
+    if (this[timer] > 0) return;
+    this[timer] = 0.018;
     const R = this.rng;
     const vel = (k) => [fwd.x * v * k + R.range(-0.3, 0.3), R.range(0.1, 0.6), fwd.z * v * k + R.range(-0.3, 0.3)];
     // start behind the pipe tip by `back` metres, less the step the FX update will carry it before
