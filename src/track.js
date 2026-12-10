@@ -12,6 +12,7 @@ export const GROUND_Y = -14;
 const EXIT_Y = -8.5;
 const EXIT_LOOP = 120; // metres of the ~270° loop
 export const BARRIER_H = 0.95;
+export const KICK_HW = 1.3; // m from an up-ramp's centre to the barrier it's pushed against
 export const BARRIER_W = 0.45;
 // Side decks: other freeways you jump onto from a kicker ramp, and which lead back to the route.
 const ALT_PEEL = 50; // m over which a side deck swings in from the ground beside the route
@@ -404,10 +405,12 @@ export function generateLevel(level, seed) {
     for (const l of links) {
       if (l.dir === 'on' && l.kind === 'ramp') {
         // a kicker in the freeway's lane nearest the deck, turned toward it: keep its run-up clear
-        const kx = side * (lanes[l.s] * LANE_W / 2 - LANE_W / 2);
+        // flush against the barrier and square to the road, so there's no slipping past it on the
+        // outside: you either take the ramp or ride round it on the inside
+        const kx = side * (lanes[l.s] * LANE_W / 2 + SHOULDER - KICK_HW);
         clearHz((h) => h.s > l.s - 22 && h.s < l.s + 12 && Math.abs(h.x - kx) < 4.5);
         clearGaps(l.s - 30, l.s + 20);
-        hazards.push({ type: 'ramp', model: 'car_sedan', s: l.s, x: kx, hl: 2.3, hw: 1.3, rot: side * 0.2, alt: par });
+        hazards.push({ type: 'ramp', model: 'car_sedan', s: l.s, x: kx, hl: 2.3, hw: 1.3, rot: 0, alt: par });
       } else if (l.kind === 'ramp') {
         // coming back up onto the freeway: a clear lane to land in
         clearHz((h) => h.s > l.s - 5 && h.s < l.s + 50 && side * h.x > -LANE_W);

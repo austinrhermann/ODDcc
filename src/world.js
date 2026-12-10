@@ -4,7 +4,7 @@
 // the freeway, flood water, vegetation (instanced, with lighter far versions), wrecks
 // (vehicles.js) and their fires (fires.js), plus the litter (litter.js) and set pieces.
 import * as THREE from 'three';
-import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite, deckShape, BLOCK_LEAD } from './track.js';
+import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite, deckShape, BLOCK_LEAD, KICK_HW } from './track.js';
 import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
@@ -514,13 +514,13 @@ export class World {
     const geo = vehicleGeometry(v.type, v.paint);
     const sh = deckShape(this.L, par, l.s, {});
     const F = frameAt(this.L, l.s, this.tmp2);
-    l.x = sh.off - par.side * (sh.half - LANE_W / 2);
+    // flush against the inner barrier and square to the deck, so there's no slipping past it
+    l.x = sh.off - par.side * (sh.half + SHOULDER - KICK_HW);
     const obj = new THREE.Group();
     obj.position.copy(F.pos).addScaledVector(F.right, l.x);
     obj.position.y += sh.dy;
     obj.rotation.y = F.heading;
     const car = new THREE.Group();
-    car.rotation.y = -par.side * 0.2;
     car.add(vehicleMesh(v.type, v.paint));
     const fit = rampFit(geo);
     const slab = new THREE.Mesh(this.slabGeo || (this.slabGeo = new THREE.BoxGeometry(2.3, 0.28, 1)), this.mats.ramp);
