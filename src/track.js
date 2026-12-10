@@ -12,6 +12,12 @@ export const GROUND_Y = -14;
 const EXIT_Y = -8.5;
 const EXIT_LOOP = 120; // metres of the ~270° loop
 export const BARRIER_H = 0.95;
+export const BARRIER_W = 0.45;
+// Shortcut decks: a second freeway you jump onto from a kicker ramp, which later merges back.
+// They run on the inside of a bend, so the ride along them is shorter than the freeway's.
+const ALT_PEEL = 50; // m over which the shortcut swings in from the ground beside the route
+export const ALT_MERGE = 100; // m over which it levels out, closes in and joins the freeway again
+const ALT_KICK_LEAD = 12; // m of flat shortcut deck already beside the route at the kicker
 
 export const SEC = { ROAD: 0, TUNNEL: 1, NARROW: 2, RAMP_UP: 3, RAMP_DOWN: 4 };
 export const WATER_Y = GROUND_Y + 1.4;
@@ -240,6 +246,14 @@ export function generateLevel(level, seed) {
     hs += Math.round(D.spacing * ROOM[L] * (winding ? 1.4 : 1) * rng.range(0.75, 1.35));
   }
   hazards.sort((a, b) => a.s - b.s);
+  // a ramp's slab runs up to ~9 m back from its wreck: drop any ramp whose run-up or wreck
+  // would sit inside another wreck
+  for (let i = hazards.length - 1; i >= 0; i--) {
+    const r = hazards[i];
+    if (r.type !== 'ramp') continue;
+    const hit = hazards.some((h) => h !== r && Math.abs(h.x - r.x) < h.hw + r.hw + 0.5 && h.s + h.hl > r.s - 9.5 && h.s - h.hl < r.s + r.hl + 1.5);
+    if (hit) hazards.splice(i, 1);
+  }
   gaps.sort((a, b) => a.s0 - b.s0);
   edges.sort((a, b) => a.s0 - b.s0);
 
@@ -288,9 +302,55 @@ export function generateLevel(level, seed) {
   });
   crossings.sort((a, b) => a.s - b.s);
 
-  // ---- 6) twin decks: a second freeway running beside the route at another height, its ends
-  // peeling away as ramps (REF 050_anim.blend interchange) ----
+  // ---- 6) shortcut decks over the inside of a bend: jump the barrier from a kicker ramp in the
+  // outer lane, ride the other deck, and it merges back into the freeway past the bend ----
   const parallels = [];
+  let altsLeft = Math.min(1 + Math.floor(level / 2), 4);
+  for (const t of turns) {
+    if (altsLeft <= 0) break;
+    if (!rng.chance(0.6)) continue;
+    const side = -t.dir; // inside of the bend
+    const kick = Math.round(t.s0 - rng.range(15, 35));
+    const s0 = kick - ALT_PEEL - ALT_KICK_LEAD;
+    // merge back past the bend, or sooner if a tunnel is coming
+    const nextSec = Math.min(...sections.filter((sc) => sc.s1 > kick).map((sc) => sc.s0), rampDownS - 190);
+    const s1 = Math.round(Math.min(t.s1 + rng.range(10, 40) + ALT_MERGE, kick + 400, nextSec - 40));
+    if (s0 < 260 || s1 - kick < 170) continue;
+    if (!stableLanes(kick) || !stableLanes(kick + 25)) continue;
+    if (sections.some((sc) => sc.s1 > s0 - 40 && sc.s0 < s1 + 40)) continue;
+    if (parallels.some((q) => s1 > q.s0 - 30 && s0 < q.s1 + 30)) continue;
+    // crossings may pass over or under the shortcut, just not where it swings down to the ground
+    if (crossings.some((c) => c.s > s0 - 25 && c.s < s0 + ALT_PEEL + 20)) continue;
+    // higher only on the right: on the camera side a raised deck would hide the road
+    const dy = side > 0 && rng.chance(0.5) ? rng.range(3.2, 4) : -rng.range(3.4, 4.6);
+    const par = { s0, s1, side, dy, gap: rng.range(2.5, 5), lanes: 2, peel: ALT_PEEL, merge: ALT_MERGE, alt: true, kick, seed: rng.int(1, 1e9) };
+    parallels.push(par);
+    altsLeft--;
+    // the kicker: a wreck with a slab leaned on it in the lane nearest the shortcut, turned toward it
+    const kx = side * (lanes[kick] * LANE_W / 2 - LANE_W / 2);
+    hazards.push({ type: 'ramp', model: 'car_sedan', s: kick, x: kx, hl: 2.3, hw: 1.3, rot: side * 0.2, alt: par });
+    // keep the run-up, the take-off and the merge clear
+    const mergeS = s1 - ALT_MERGE * 0.35;
+    for (let i = hazards.length - 1; i >= 0; i--) {
+      const h = hazards[i];
+      if (h.alt === par) continue;
+      if ((h.s > kick - 22 && h.s < kick + 12 && Math.abs(h.x - kx) < 4.5) || (h.s > mergeS && h.s < s1 + 20 && side * h.x > -LANE_W)) hazards.splice(i, 1);
+    }
+    const clear = (a, b) => (g) => g.s1 < a || g.s0 > b;
+    for (const [list, a, b] of [[gaps, kick - 30, kick + 20], [gaps, mergeS - 10, s1 + 20]]) {
+      const keep = list.filter(clear(a, b));
+      list.length = 0;
+      list.push(...keep);
+    }
+    // no broken edge along the shortcut side: the barrier there is what you jump
+    const keepE = edges.filter((e) => e.side !== side || e.s1 < s0 || e.s0 > s1 + 20);
+    edges.length = 0;
+    edges.push(...keepE);
+  }
+  hazards.sort((a, b) => a.s - b.s);
+
+  // ---- 7) twin decks: a second freeway running beside the route at another height, its ends
+  // peeling away as ramps (REF 050_anim.blend interchange) ----
   for (const d of districts) {
     if (!rng.chance({ stack: 0.95, canyon: 0.75, flooded: 0.6, jungle: 0.45 }[d.kind])) continue;
     for (let tries = 0; tries < 12; tries++) {
@@ -321,6 +381,38 @@ export function generateLevel(level, seed) {
     level, seed, D, n, total, px, pz, py, hd, lanes, type, turnIdx, segs, sections, turns, hazards,
     districts, crossings, parallels, gaps, edges, exitS, rampDownS, endS, exitView, timeLimit, rivalSpeed: exitS / rivalTime, turnCount: D.turns,
   };
+}
+
+/**
+ * Shape of a twin or shortcut deck at route position s, in track space: off = its centre's offset
+ * right of the route centreline, dy = its height above the route, half = its half lane width.
+ * Twin decks peel away to the ground at both ends; a shortcut peels in at its start and merges
+ * back at its end (level out, close the gap, then its lane runs out into the freeway's).
+ * open: its inner barrier and the freeway's are gone; joined: the decks meet and can be crossed.
+ */
+export function deckShape(L, par, s, out = {}) {
+  const sc = Math.min(Math.max(s, 0), L.n - 1.001);
+  const i = Math.floor(sc), f = sc - i;
+  const half = (L.lanes[i] + (L.lanes[i + 1] - L.lanes[i]) * f) * LANE_W / 2;
+  const routeY = L.py[i] + (L.py[i + 1] - L.py[i]) * f;
+  const ph = par.lanes * LANE_W / 2;
+  const u0 = smooth((par.s0 + par.peel - s) / par.peel);
+  let ground = u0, dyK = 1, gapK = 1, phK = 1;
+  if (par.alt) {
+    const m = Math.min(1, Math.max(0, (s - (par.s1 - par.merge)) / par.merge));
+    dyK = 1 - smooth(m / 0.5);
+    gapK = 1 - smooth((m - 0.4) / 0.4);
+    phK = 1 - smooth((m - 0.8) / 0.2);
+  } else ground = Math.max(u0, smooth((s - (par.s1 - par.peel)) / par.peel));
+  out.half = Math.max(0.05, ph * phK);
+  out.phK = phK;
+  out.off = par.side * (half + SHOULDER + out.half + SHOULDER + (2 * BARRIER_W + par.gap) * gapK + 34 * ground * ground);
+  const dy = par.dy * dyK;
+  out.dy = dy + (GROUND_Y - routeY - dy) * smooth(ground * 1.12);
+  out.open = !!par.alt && gapK < 0.35;
+  out.joined = !!par.alt && gapK < 0.04;
+  out.routeHalf = half;
+  return out;
 }
 
 function smooth(t) {

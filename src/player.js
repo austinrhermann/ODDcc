@@ -2,7 +2,7 @@
 // crashes (they cost speed, never end the run), skid marks, the headlight (a spot light plus a
 // painted pool on the road) and exhaust. Moves along the route in track space (s along, x across).
 import * as THREE from 'three';
-import { frameAt, SHOULDER, GROUND_Y, gapSpan, edgeBite } from './track.js';
+import { frameAt, SHOULDER, GROUND_Y, gapSpan, edgeBite, deckShape } from './track.js';
 import { toonMaterial, glowMaterial, glowSprite, beamTexture } from './materials.js';
 import { Skids } from './skids.js';
 import { LITTER_LAYER } from './litter.js';
@@ -33,6 +33,7 @@ const WHEEL_MAX_STEP = 0.45;
 const AXLE = new THREE.Vector3(1, 0, 0);
 const _spin = new THREE.Quaternion();
 const G = 24;
+const HOP_TIME = 1.0; // s in the air on the jump from a kicker across to a shortcut deck
 
 /** Freeze one frame of a clip into a single-key pose clip (robust to float32 key times). */
 function poseClip(clip, name, frame) {
@@ -200,6 +201,9 @@ export class Player {
     this.hazardIdx = 0;
     this.scrape = 0;
     this.falling = null;
+    this.deck = null; // the shortcut deck being ridden, or null on the freeway
+    this.deckY = 0; // its height above the freeway
+    this.hop = null; // the jump across to it
     this.events = [];
     this.root.visible = true;
     this.pkg.visible = true;
@@ -220,6 +224,10 @@ export class Player {
     const F = frameAt(L, this.s, this.F);
     if (this.falling) { this.updateFall(dt, F); return; }
     const s0 = this.s, x0 = this.x;
+    // on a hop yAir can be below zero (climbing toward a higher deck) and still be in the air
+    const air = this.yAir > 0 || !!this.hop;
+    const sh = this.deck ? deckShape(L, this.deck, this.s, this.sh || (this.sh = {})) : null;
+    this.deckY = sh ? sh.dy : 0;
 
     // ---- boost: pushes the bike up to its real top speed while the tank lasts ----
     this.boosting = !!input.boost && this.nitro > 0 && this.crashT <= 0;
@@ -238,16 +246,16 @@ export class Player {
     else acc -= 3 + this.v * 0.02;
     if (input.brake) acc -= 26;
     if (this.crashT > 0) acc = Math.min(acc, 0);
-    if (this.yAir > 0) acc *= 0.2;
+    if (air) acc *= 0.2;
     acc -= F.slope * 9.8 * 0.6;
     this.v = Math.max(0, Math.min(this.v + acc * dt, Math.max(vmax + 2, this.v)));
 
     // ---- wheelies: hard acceleration lifts the front wheel, up to 45° (less in first person) ----
     const cap = this.headHidden ? 0.26 : WHEELIE_MAX;
     let want = 0;
-    if (throttle && this.yAir <= 0 && this.crashT <= 0) want = THREE.MathUtils.clamp((acc - 6) / 10, 0, 1) * cap * (1 - 0.5 * Math.abs(input.steer));
+    if (throttle && !air && this.crashT <= 0) want = THREE.MathUtils.clamp((acc - 6) / 10, 0, 1) * cap * (1 - 0.5 * Math.abs(input.steer));
     // boosting always stands the bike up on its back wheel
-    if (this.boosting && this.yAir <= 0) want = Math.max(want, cap * (0.72 + 0.06 * Math.sin(this.s * 0.15)) * (1 - 0.35 * Math.abs(input.steer)));
+    if (this.boosting && !air) want = Math.max(want, cap * (0.72 + 0.06 * Math.sin(this.s * 0.15)) * (1 - 0.35 * Math.abs(input.steer)));
     this.wheelieV += ((want - this.wheelie) * 38 - this.wheelieV * 7.5) * dt;
     this.wheelie += this.wheelieV * dt;
     // the front tyre slaps back down with a little bounce
@@ -260,7 +268,7 @@ export class Player {
     // ---- lateral ----
     const steer = this.crashT > 0 ? 0 : input.steer;
     const latMax = (3.5 + Math.min(this.v, 45) * 0.17) * 1.2;
-    const target = steer * latMax * (this.yAir > 0 ? 0.45 : 1);
+    const target = steer * latMax * (air ? 0.45 : 1);
     this.xdot += (target - this.xdot) * Math.min(1, dt * 10.8);
     // centrifugal drift through curves (heading increases to the left)
     const curv = (L.hd[Math.min(L.n - 1, Math.floor(this.s) + 1)] - L.hd[Math.floor(this.s)]) || 0;
@@ -270,21 +278,44 @@ export class Player {
 
     const lim = F.half + SHOULDER - 0.45;
     this.scrape = 0;
-    // where the edge has broken away there is no barrier to stop you riding off
-    const open = this.brokenSide(this.x);
-    if (Math.abs(this.x) > lim && !open) {
-      this.x = Math.sign(this.x) * lim;
-      this.xdot *= -0.2;
-      this.v *= Math.pow(0.55, dt);
-      this.scrape = Math.sign(this.x);
+    if (this.hop) {
+      // carried across the gap onto the shortcut, steering only nudges
+      const hp = this.hop;
+      hp.t += dt;
+      const k = THREE.MathUtils.smoothstep(hp.t / HOP_TIME, 0, 1);
+      hp.x0 += this.xdot * dt * 0.5;
+      this.x = hp.x0 + (sh.off - hp.x0) * k;
+      if (hp.t >= HOP_TIME) this.hop = null;
+      this.deckOff = sh.off;
+    } else if (sh) {
+      // on a shortcut deck: its own barriers, until it opens into the freeway at the merge
+      // the deck closes in on the freeway at the merge: ride along with it
+      if (this.deckOff !== undefined && !sh.joined) this.x += sh.off - this.deckOff;
+      this.deckOff = sh.off;
+      const side = this.deck.side, w = sh.half + SHOULDER - 0.45;
+      const inner = side * (sh.off * side - w);
+      // the lane runs out: the outer barrier closes in to the freeway's
+      const outer = side * (lim + ((sh.off * side + w) - lim) * sh.phK);
+      // where its lane runs out the deck funnels you into the freeway rather than scraping you along
+      if (side * (this.x - outer) > 0) {
+        if (sh.joined) this.x += (outer - this.x) * Math.min(1, dt * 5);
+        else this.wall(outer, dt);
+      }
+      else if (!sh.joined && side * (this.x - inner) < 0) this.wall(inner, dt);
+      if ((sh.joined && side * this.x < lim) || this.s >= this.deck.s1) { this.deck = null; this.deckY = 0; this.deckOff = undefined; }
+    } else {
+      // where the edge has broken away there is no barrier to stop you riding off
+      const open = this.brokenSide(this.x);
+      if (Math.abs(this.x) > lim && !open) this.wall(Math.sign(this.x) * lim, dt);
     }
     this.steerVis += (steer * Math.min(1, this.v / 8) - this.steerVis) * Math.min(1, dt * 6);
 
     // ---- vertical (jumps) ----
-    if (this.yAir > 0 || this.vy > 0) {
+    if (this.yAir > 0 || this.vy > 0 || this.hop) {
       this.vy -= G * dt;
       this.yAir += this.vy * dt;
-      if (this.yAir <= 0) {
+      if (this.yAir <= 0 && this.vy <= 0) {
+        this.hop = null;
         this.yAir = 0;
         this.vy = 0;
         this.boost = 7;
@@ -293,7 +324,12 @@ export class Player {
       }
     }
 
-    this.s += this.v * dt;
+    // a shortcut on the inside of a bend is shorter than the freeway: the same speed covers more of the route
+    if (sh) {
+      const i = Math.floor(this.s);
+      const curv = (L.hd[Math.min(L.n - 1, i + 1)] - L.hd[i]) || 0;
+      this.s += (this.v * dt) / THREE.MathUtils.clamp(1 + this.x * curv, 0.6, 1.4);
+    } else this.s += this.v * dt;
     this.invuln = Math.max(0, this.invuln - dt);
     this.crashT = Math.max(0, this.crashT - dt);
     this.bumpCool = Math.max(0, this.bumpCool - dt);
@@ -308,6 +344,14 @@ export class Player {
     this.exhaustDir.copy(EXHAUST_DIR).transformDirection(this.lean.matrixWorld);
   }
 
+  /** Scrape along a barrier at x = at. */
+  wall(at, dt) {
+    this.scrape = Math.sign(this.x - at) || Math.sign(this.x);
+    this.x = at;
+    this.xdot *= -0.2;
+    this.v *= Math.pow(0.55, dt);
+  }
+
   /** Is the barrier missing on the side of x here (a broken-off edge)? */
   brokenSide(x) {
     const side = Math.sign(x);
@@ -320,7 +364,7 @@ export class Player {
 
   /** Rode into a hole in the deck or off a broken edge: drop, then pick up a bit before it. */
   checkFall(F) {
-    if (this.yAir > 0.05 || this.falling) return;
+    if (this.yAir > 0.05 || this.falling || this.deck) return;
     const L = this.L;
     for (const g of L.gaps) {
       if (g.s0 > this.s) break;
@@ -364,6 +408,9 @@ export class Player {
     const L = this.L;
     const src = this.falling.src;
     this.falling = null;
+    this.deck = this.hop = null;
+    this.deckOff = undefined;
+    this.deckY = 0;
     this.s = Math.max(10, src.s0 - 16);
     const F = frameAt(L, this.s, this.F);
     if (src.xc !== undefined) {
@@ -403,10 +450,23 @@ export class Player {
       const dx = this.x - h.x;
       if (Math.abs(ds) > h.hl + 7) return false;
       if (h.type === 'ramp') {
-        if (!h.used && Math.abs(dx) < 1.25 && ds > -6.6 && ds < -1.2 && this.yAir < 0.4) {
+        // the slab runs from h.back to h.slabTop (metres along the road from the wreck's centre)
+        const back = h.back ?? -5.8, top = h.slabTop ?? 0.4;
+        if (!h.used && !this.deck && Math.abs(dx) < 1.25 && ds > back - 0.4 && ds < top - 0.6 && this.yAir < 0.4) {
           h.used = true;
-          this.vy = 5.2 + Math.min(this.v, 45) * 0.11 + (h.rise || 1.3) * 1.2;
-          this.yAir = Math.max(this.yAir, 0.01 + (h.rise || 1.2) * Math.min(1, (ds + 6.6) / 5.4));
+          const up = THREE.MathUtils.clamp((ds - back) / (top - back), 0, 1);
+          const y0 = 0.01 + (h.rise || 1.3) * up;
+          if (h.alt) {
+            // kicker: across and onto the shortcut deck, landing on it after HOP_TIME
+            this.deck = h.alt;
+            this.deckY = deckShape(this.L, h.alt, this.s, this.sh || (this.sh = {})).dy;
+            this.hop = { t: 0, x0: this.x };
+            this.yAir = Math.max(this.yAir, y0) - this.deckY;
+            this.vy = (G * HOP_TIME * HOP_TIME / 2 - this.yAir) / HOP_TIME;
+          } else {
+            this.vy = 5.2 + Math.min(this.v, 45) * 0.11 + (h.rise || 1.3) * 1.2;
+            this.yAir = Math.max(this.yAir, y0);
+          }
           this.emit('jump');
           return false;
         }
@@ -420,7 +480,7 @@ export class Player {
       if (Math.abs(ds) < h.hl + 0.9 && Math.abs(dx) < h.hw + 0.4) return this.crash(h, dx);
       return false;
     };
-    if (this.invuln > 0 || this.bumpCool > 0) return;
+    if (this.invuln > 0 || this.bumpCool > 0 || this.hop) return;
     // at top speed the bike covers several metres a frame: test the path in short steps so it can't
     // skip over a hazard; a hit leaves the bike where it happened
     const s1 = this.s, x1 = this.x;
@@ -523,7 +583,7 @@ export class Player {
   updateSkids(F) {
     const sk = this.skid;
     sk.rear = sk.front = 0;
-    if (this.yAir > 0.02 || this.falling) { this.skids.lift(0); this.skids.lift(1); return; }
+    if (this.yAir > 0.02 || this.falling || this.hop) { this.skids.lift(0); this.skids.lift(1); return; }
     const speedK = THREE.MathUtils.clamp((this.v - 12) / 18, 0, 1);
     const turn = THREE.MathUtils.smoothstep(Math.abs(this.steerVis) * speedK, 0.5, 0.95);
     const spin = THREE.MathUtils.clamp((this.launch - 10) / 8, 0, 1);
@@ -534,9 +594,9 @@ export class Player {
     if (this.wheelie > 0.05) sk.front = 0;
     // tyre contact points on the road surface
     this.rearPos.copy(REAR_CONTACT);
-    this.root.localToWorld(this.rearPos).y = F.pos.y + 0.03;
+    this.root.localToWorld(this.rearPos).y = F.pos.y + this.deckY + 0.03;
     this.frontPos.copy(FRONT_CONTACT);
-    this.root.localToWorld(this.frontPos).y = F.pos.y + 0.03;
+    this.root.localToWorld(this.frontPos).y = F.pos.y + this.deckY + 0.03;
     if (sk.rear > 0.15) this.skids.add(0, this.rearPos, sk.rear); else this.skids.lift(0);
     if (sk.front > 0.15) this.skids.add(1, this.frontPos, sk.front); else this.skids.lift(1);
   }
@@ -552,7 +612,7 @@ export class Player {
 
   place(F) {
     this.root.position.copy(F.pos).addScaledVector(F.right, this.x);
-    this.root.position.y += this.yAir;
+    this.root.position.y += this.yAir + (this.deckY || 0);
     // The light pool stays on the road under a jump and goes out with a fall. It follows the lamp:
     // leaning carries the lamp toward the low side and swings its pool after it, and a wheelie
     // lifts the beam off the road, sliding the pool up the road and putting it out once the lamp
@@ -572,7 +632,7 @@ export class Player {
     this.beam.visible = !this.falling;
     const yawRel = Math.atan2(-this.xdot, Math.max(this.v, 4)) * 0.8;
     this.root.rotation.y = F.heading + yawRel;
-    const pitch = this.yAir > 0 ? -Math.atan2(this.vy, Math.max(this.v, 5)) * 0.5 : -Math.atan(F.slope);
+    const pitch = this.yAir > 0 || this.hop ? -Math.atan2(this.vy, Math.max(this.v, 5)) * 0.5 : -Math.atan(F.slope);
     this.root.rotation.x += (pitch - this.root.rotation.x) * 0.25;
   }
 

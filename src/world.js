@@ -4,7 +4,7 @@
 // the freeway, flood water, vegetation (instanced, with lighter far versions), wrecks
 // (vehicles.js) and their fires (fires.js), plus the litter (litter.js) and set pieces.
 import * as THREE from 'three';
-import { frameAt, LANE_W, SHOULDER, BARRIER_H, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite } from './track.js';
+import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite, deckShape } from './track.js';
 import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
@@ -15,7 +15,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 const CHUNK = 80;
 const ROW = 2;
 const DECK_T = 1.9; // deck thickness (fascia height)
-const BW = 0.45; // barrier width
+const BW = BARRIER_W;
 const EDGE = SHOULDER + BW; // deck beyond the outer lane edge
 const TUNNEL_H = 6.2;
 const NARROW_H = 2.5;
@@ -305,6 +305,8 @@ export class World {
     const F = this.tmp;
     const near = (list) => list.filter((g) => g.s1 > s0 - 8 && g.s0 < s1 + 8);
     const gaps = near(L.gaps), edges = near(L.edges);
+    const alts = L.parallels.filter((p) => p.alt && p.s1 > s0 - 2 && p.s1 - p.merge < s1 + 2);
+    const sh = {};
     // finer rows where the deck is broken, so the jagged outline reads
     const fine = (s) => gaps.some((g) => s > g.s0 - 1.5 && s < g.s1 + 1.5) || edges.some((e) => s > e.s0 - 1.5 && s < e.s1 + 1.5);
     const S = [];
@@ -319,6 +321,10 @@ export class World {
       if (g) {
         row.split = gapSpan(g, s) || [g.xc, g.xc];
         row.holeRow = s >= g.s0 && s <= g.s1;
+      }
+      for (const par of alts) {
+        if (s < par.s1 - par.merge || s > par.s1 + 0.5) continue;
+        if (deckShape(L, par, s, sh).open || s > par.s1 - 0.5) row[par.side > 0 ? 'barR' : 'barL'] = false;
       }
       for (const e of edges) {
         const bite = edgeBite(e, s);
@@ -398,12 +404,11 @@ export class World {
 
   // ---------------- twin decks beside the route (REF 050 interchange) ----------------
   /** Centre of a twin deck at route position s: alongside in the middle, peeling away and down to the ground at both ends. */
-  parCenter(par, s, out) {
+  parCenter(par, s, out, shape = this.parShape || (this.parShape = {})) {
     const F = frameAt(this.L, s, this.tmp2);
-    const ph = par.lanes * LANE_W / 2;
-    const u = Math.max(smooth01((par.s0 + par.peel - s) / par.peel), smooth01((s - (par.s1 - par.peel)) / par.peel));
-    out.copy(F.pos).addScaledVector(F.right, par.side * (F.half + EDGE + par.gap + ph + EDGE + 34 * u * u));
-    out.y = F.pos.y + par.dy + (GROUND_Y - F.pos.y - par.dy) * smooth01(u * 1.12);
+    deckShape(this.L, par, s, shape);
+    out.copy(F.pos).addScaledVector(F.right, shape.off);
+    out.y = F.pos.y + shape.dy;
     return out;
   }
 
@@ -425,9 +430,14 @@ export class World {
         t1.normalize();
         return { pos, right: new THREE.Vector3(-t1.z, 0, t1.x), fwd: t1.clone() };
       };
+      const sh = {};
       const rows = S.map((s) => {
         const f = frame(s);
-        return { pos: f.pos, right: f.right, half: ph, lanes: par.lanes, s: s + 1000, H: BARRIER_H };
+        deckShape(this.L, par, s, sh);
+        const row = { pos: f.pos, right: f.right, half: sh.half, lanes: par.lanes, s: s + 1000, H: BARRIER_H };
+        // where a shortcut meets the freeway its inner barrier is gone
+        if (sh.open) row[par.side > 0 ? 'barL' : 'barR'] = false;
+        return row;
       });
       const X = this.mats.cross;
       group.add(this.deckMeshes(rows, { road: this.crossRoad, barrier: X.barrier, side: X.side, under: X.under }));
@@ -444,7 +454,9 @@ export class World {
       }
       if (pil.length) group.add(this.pillarMesh(pil, X.pillar));
 
-      // abandoned traffic on the flat middle stretch, often nose to tail like REF 050
+      // abandoned traffic on the flat middle stretch, often nose to tail like REF 050. A shortcut
+      // stays clear: an empty deck is the reward for taking the jump.
+      if (par.alt) continue;
       const cars = [], grown = [];
       const r = mulberry32((par.seed + Math.floor(a) * 31) >>> 0);
       for (let s = Math.max(a, par.s0 + par.peel); s < Math.min(b, par.s1 - par.peel); s += r.range(6, 11)) {
@@ -810,15 +822,18 @@ export class World {
       obj.add(car);
       grown.push(this.grownAt(v, p, F.heading + hz.rot));
       if (hz.type === 'ramp') {
-        // broken highway slab leaned onto the wreck = jump
-        const slab = new THREE.Mesh(this.slabGeo || (this.slabGeo = new THREE.BoxGeometry(2.3, 0.28, 6.4)), this.mats.ramp);
-        const rise = hz.model === 'car_suv' ? 1.75 : 1.25;
-        const ang = Math.atan2(rise, 5.6);
-        slab.rotation.x = -ang;
-        slab.position.set(0, rise / 2 + 0.05, -2.6);
+        // broken highway slab leaned onto the wreck = jump. It rests on top of the body and is laid
+        // shallow enough to clear everything behind that, so nothing pokes through.
+        const fit = rampFit(geo);
+        const slab = new THREE.Mesh(this.slabGeo || (this.slabGeo = new THREE.BoxGeometry(2.3, 0.28, 1)), this.mats.ramp);
+        slab.scale.z = Math.hypot(fit.run, fit.rise) + 0.1;
+        slab.rotation.x = -Math.atan2(fit.rise, fit.run);
+        slab.position.set(0, fit.rise / 2 + 0.15, fit.top - fit.run / 2);
         slab.castShadow = slab.receiveShadow = true;
-        obj.add(slab);
-        hz.rise = rise;
+        car.add(slab);
+        hz.rise = fit.rise + 0.28;
+        hz.back = fit.top - fit.run;
+        hz.slabTop = fit.top;
       }
       if (burns) this.fires.ignite(obj, car, v.type, hz);
       obj.position.copy(p);
@@ -1219,4 +1234,35 @@ function instanceScene(src, matrices, { far = null, segs = 2 } = {}) {
     }
   }
   return g;
+}
+
+const RAMP_MAX_SLOPE = 0.42; // steepest slab, rise over run
+const fits = new WeakMap();
+/**
+ * How a slab leans on a wreck (in its own space, nose at +z): where along the body its top edge
+ * rests, how high that is, and how far back it reaches the road.
+ */
+function rampFit(geo) {
+  if (fits.has(geo)) return fits.get(geo);
+  const P = geo.attributes.position, n = P.count;
+  const bb = geo.boundingBox;
+  let best = null;
+  // try resting the slab's top edge at points along the body; keep the steepest slab (up to
+  // RAMP_MAX_SLOPE) that sits on top of the body there and clears everything behind
+  for (let t = bb.min.z + 0.2; t <= bb.max.z - 0.4; t += 0.1) {
+    let rise = 0;
+    for (let i = 0; i < n; i++) if (Math.abs(P.getZ(i) - t) < 0.15) rise = Math.max(rise, P.getY(i));
+    rise += 0.06;
+    if (rise < 1) continue;
+    let slope = RAMP_MAX_SLOPE;
+    for (let i = 0; i < n; i++) {
+      const dz = t - P.getZ(i);
+      if (dz > 0.05) slope = Math.min(slope, (rise - P.getY(i) - 0.04) / dz);
+    }
+    if (!best || slope > best.slope + 0.01 || (slope > best.slope - 0.01 && rise > best.rise)) best = { top: t, rise, slope };
+  }
+  const slope = Math.max(best.slope, 0.12);
+  const fit = { top: best.top, rise: best.rise, run: best.rise / slope };
+  fits.set(geo, fit);
+  return fit;
 }
