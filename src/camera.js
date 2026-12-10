@@ -3,8 +3,12 @@ import { frameAt, SHOULDER } from './track.js';
 
 // Low, close chase angle: tilted forward so the view runs down the highway ahead of the courier.
 const ISO = { fov: 30, elev: THREE.MathUtils.degToRad(34), az: THREE.MathUtils.degToRad(28) };
-const FPV_FOV = 74;
-const FPV_PITCH = -0.42; // rad, look down over the handlebar phone
+// Handlebar view framed like REF/FPV.png: the eye sits behind and above the bars, so both
+// gloved hands sit on the grips in the lower corners, the phone stands in the middle and the
+// road runs out to a horizon near the top. eye is in the bike's own space (+z forward).
+// near clips away the rider's own back and neck right under the eye, leaving the arms and bars.
+// Portrait screens tilt up (pitchTall) so the road keeps the top of a tall screen.
+const FPV = { eye: new THREE.Vector3(0.17, 1.58, -0.14), pitch: -0.42, pitchTall: -0.26, fov: 64, near: 0.36 };
 const BLEND_TIME = 1.7;
 
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -29,6 +33,7 @@ export class CameraRig {
     this.m = new THREE.Matrix4();
     this.up = new THREE.Vector3(0, 1, 0);
     this.flip = new THREE.Quaternion();
+    this.fpv = FPV;
   }
 
   resize(aspect) {
@@ -69,23 +74,21 @@ export class CameraRig {
     this.m.lookAt(this.isoPos, this.look, this.up);
     this.isoQ.setFromRotationMatrix(this.m);
 
-    // ---- fpv pose: REF POV_CAM node riding on the fork ----
-    if (P.pov) {
-      P.pov.updateWorldMatrix(true, false);
-      P.pov.getWorldPosition(this.fpvPos);
-    } else {
-      this.fpvPos.copy(P.root.position).y += 1.4;
-    }
+    // ---- fpv pose: over the rider's shoulders, looking past the bars ----
+    P.root.updateWorldMatrix(true, false);
+    this.fpvPos.copy(this.fpv.eye);
+    P.root.localToWorld(this.fpvPos);
     // keep the eye inside the barriers when scraping a wall
     const Fp = frameAt(L, P.s, this.Fp || (this.Fp = {}));
     const lat = (this.fpvPos.x - Fp.pos.x) * Fp.right.x + (this.fpvPos.z - Fp.pos.z) * Fp.right.z;
     const lim = Fp.half + SHOULDER - 0.35;
     if (Math.abs(lat) > lim) this.fpvPos.addScaledVector(Fp.right, Math.sign(lat) * lim - lat);
-    // REF POV_CAM rides on the steering fork; aim from the bike frame instead so the view
-    // doesn't swing with the bars. Pitch looks over the phone to the road (FPV.png).
+    // aim from the bike frame so the view doesn't swing with the bars; roll a little with the lean
     const bikeYaw = P.root.rotation.y;
     const roll = P.lean ? P.lean.rotation.z * 0.35 : 0;
-    this.fpvQ.setFromEuler(new THREE.Euler(FPV_PITCH, bikeYaw + Math.PI, -roll, 'YXZ'));
+    const tall = THREE.MathUtils.clamp(1.5 - (this.cam.aspect || 1.6), 0, 1);
+    const pitch = THREE.MathUtils.lerp(this.fpv.pitch, this.fpv.pitchTall, tall);
+    this.fpvQ.setFromEuler(new THREE.Euler(pitch, bikeYaw + Math.PI, -roll, 'YXZ'));
     if (P.setHeadHidden) P.setHeadHidden(e > 0.6);
 
     // ---- swoop between them like a camera drone ----
@@ -96,8 +99,12 @@ export class CameraRig {
     const side = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     pos.addScaledVector(side, arc * 4);
     this.cam.quaternion.slerpQuaternions(this.isoQ, this.fpvQ, e);
-    this.cam.fov = THREE.MathUtils.lerp(ISO.fov, FPV_FOV, e);
-    this.cam.near = THREE.MathUtils.lerp(0.5, 0.04, e);
+    // on a portrait phone widen the vertical angle so both grips still fit across the screen
+    const a = this.cam.aspect || 1.6;
+    const fpvFov = a >= 1.5 ? this.fpv.fov
+      : Math.min(100, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.fpv.fov) / 2) * 1.5 / a)));
+    this.cam.fov = THREE.MathUtils.lerp(ISO.fov, fpvFov, e);
+    this.cam.near = THREE.MathUtils.lerp(0.5, this.fpv.near, e);
 
     if (this.shake > 0) {
       this.shake = Math.max(0, this.shake - dt * 2.5);

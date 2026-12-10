@@ -58,7 +58,8 @@ export class Player {
       this.wheels.push({ obj: w, base: w.quaternion.clone(), dir: Math.sign(axle.x) || 1, angle: 0 });
     }
     this.pov = this.model.getObjectByName('POV_CAM');
-    this.headBone = this.model.getObjectByName('head_DEF');
+    // collapsing the neck takes the head and helmet with it, leaving no stub in front of the eye
+    this.headBone = this.model.getObjectByName('neck_DEF') || this.model.getObjectByName('head_DEF');
     this.headHidden = false;
     this.courier = this.model.getObjectByName('courier');
 

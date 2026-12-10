@@ -49,7 +49,23 @@ export function generateLevel(level, seed) {
       const tunnel = rng.chance(0.55);
       const sl = tunnel ? rng.int(2, 3) : 1;
       push(SEC.ROAD, 50, 0, sl, { approach: true });
-      push(tunnel ? SEC.TUNNEL : SEC.NARROW, tunnel ? rng.range(140, 230) : rng.range(100, 160), 0, sl);
+      if (tunnel) {
+        // a long tunnel that snakes left and right so the far end stays out of sight.
+        // Bends go +a, -(a+b), +(b+c), ... -c: they alternate and cancel, so the
+        // freeway leaves on the heading it came in on.
+        const bends = rng.int(3, 5);
+        const amp = [...Array(bends - 1)].map(() => THREE.MathUtils.degToRad(rng.range(13, 21)));
+        const sign = rng.chance(0.5) ? 1 : -1;
+        push(SEC.TUNNEL, rng.range(30, 45), 0, sl);
+        for (let b = 0; b < bends; b++) {
+          const a = ((amp[b - 1] || 0) + (amp[b] || 0)) * (b % 2 ? -sign : sign);
+          push(SEC.TUNNEL, Math.max(30, Math.abs(a) * rng.range(90, 130)), a, sl);
+          if (b < bends - 1) push(SEC.TUNNEL, rng.range(14, 34), 0, sl);
+        }
+        push(SEC.TUNNEL, rng.range(25, 40), 0, sl);
+      } else {
+        push(SEC.NARROW, rng.range(100, 160), 0, sl);
+      }
       push(SEC.ROAD, 40, 0, sl);
     }
     // turn: keep overall heading roughly forward so the freeway never loops into itself
@@ -78,7 +94,12 @@ export function generateLevel(level, seed) {
   segs.forEach((sg, si) => {
     sg.s0 = s;
     sg.s1 = s + sg.len;
-    if (sg.type !== SEC.ROAD) sections.push({ type: sg.type, s0: sg.s0, s1: sg.s1 });
+    if (sg.type !== SEC.ROAD) {
+      // back-to-back pieces of one tunnel are one section (one pair of portals, one FPV stretch)
+      const last = sections[sections.length - 1];
+      if (last && last.type === sg.type && last.s1 === sg.s0) last.s1 = sg.s1;
+      else sections.push({ type: sg.type, s0: sg.s0, s1: sg.s1 });
+    }
     if (sg.turn) turns.push({ s0: sg.s0, s1: sg.s1, dir: sg.dir, index: sg.turn });
     const taper = Math.min(40, sg.len * 0.6);
     for (let i = 0; i < sg.len; i++, s++) {
@@ -136,7 +157,8 @@ export function generateLevel(level, seed) {
       hs += Math.round(D.spacing * rng.range(0.9, 1.4));
       continue;
     }
-    let kind = rng.weighted({ gap: L >= 2 ? 15 : 0, edge: sec === SEC.ROAD ? 12 : 0, car: 26, truck: L >= 2 ? 9 : 0, row: L >= 2 ? 15 : 0, ramp: 14, pair: L >= 3 ? 10 : 0 });
+    // no holes inside tunnels: round a blind bend into one and there is no way to react
+    let kind = rng.weighted({ gap: L >= 2 && sec !== SEC.TUNNEL ? 15 : 0, edge: sec === SEC.ROAD ? 12 : 0, car: 26, truck: L >= 2 ? 9 : 0, row: L >= 2 ? 15 : 0, ramp: 14, pair: L >= 3 ? 10 : 0 });
     if (sec === SEC.TUNNEL && (kind === 'row' || kind === 'ramp')) kind = 'car';
     const lane = rng.int(0, L - 1);
     const lx = laneX(L, lane);
