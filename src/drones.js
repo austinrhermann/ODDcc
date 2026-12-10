@@ -64,6 +64,9 @@ function shockTexture() {
   return new THREE.CanvasTexture(c);
 }
 
+const RIVAL_ALT = 3.4; // metres over the deck: below the overpasses and the 6.2 m tunnel roof
+const WRECK_TOP = { car_sedan: 1.6, car_suv: 1.9, truck: 3.7 };
+
 /** 0-MEGA drones: the rival delivery drone, thieves and kamikaze crashers. */
 export class Drones {
   constructor(scene, gltf) {
@@ -129,7 +132,7 @@ export class Drones {
     this.nextSpawn = 8;
     this.thiefCooldown = 0;
     this.randomThief = this.rng.range(35, 75);
-    this.rival = { ...this.makeDrone(true), kind: 'rival', s: 0, x: 0, alt: 11 };
+    this.rival = { ...this.makeDrone(true), kind: 'rival', s: 0, x: 0, vx: 0, alt: RIVAL_ALT };
     this.list.push(this.rival);
     this.chase = null;
     this.stolen = false;
@@ -152,7 +155,7 @@ export class Drones {
     // ---- rival drone: constant pace along the route ----
     const r = this.rival;
     r.s = Math.min(L.exitS, L.rivalSpeed * Math.max(0, t - 1.5));
-    r.x = Math.sin(t * 0.4) * 3;
+    this.steerRival(r, dt, t, P);
 
     const sec = sectionAt(L, P.s);
     const sheltered = sec && (sec.type === SEC.TUNNEL || sec.type === SEC.NARROW);
@@ -216,6 +219,60 @@ export class Drones {
   }
 
   get thiefTop() { return this.L.D.vmax * 0.78; }
+
+  /**
+   * The rival flies low over the deck (under the overpasses, inside the tunnels) and weaves round
+   * the wrecks ahead, picking the clearest line; it only climbs over one it can't get round.
+   */
+  steerRival(r, dt, t, P) {
+    const L = this.L;
+    const F = frameAt(L, r.s, this.F);
+    const lim = Math.max(0, F.half - 1.3);
+    const look = Math.max(25, L.rivalSpeed * 0.9);
+    // wrecks from just behind to about a second ahead (hazards are sorted by s)
+    const near = [];
+    for (const h of L.hazards) {
+      if (h.s < r.s - 8) continue;
+      if (h.s > r.s + look) break;
+      near.push(h);
+    }
+    const wander = Math.sin(t * 0.4) * Math.min(3, lim);
+    let best = r.x, bestCost = Infinity;
+    for (let x = -lim; x <= lim + 0.01; x += 0.5) {
+      let cost = 0.02 * (x - wander) ** 2 + 0.06 * Math.abs(x - r.x);
+      for (const h of near) {
+        const ds = h.s - r.s;
+        const w = ds < 0 ? (ds > -h.hl - 2 ? 1 : 0) : 1 - (ds / look) * 0.7;
+        const clear = h.hw + 1.5, gap = Math.abs(x - h.x);
+        if (gap < clear) cost += 40 * w * (1.3 - gap / clear);
+        // don't cut across a wreck to reach a line beyond it before there's room to get past
+        const lo = Math.min(x, r.x), hi = Math.max(x, r.x);
+        if (ds > -h.hl && h.x + clear > lo && h.x - clear < hi && ds < h.hl + (L.rivalSpeed * (hi - lo)) / 9) cost += 30 * w;
+      }
+      // don't buzz straight over the courier's head
+      if (Math.abs(P.s - r.s) < 10 && Math.abs(x - P.x) < 2) cost += 4;
+      if (cost < bestCost) { bestCost = cost; best = x; }
+    }
+    const want = THREE.MathUtils.clamp((best - r.x) * 3, -10, 10);
+    r.vx += (want - r.vx) * Math.min(1, dt * 6);
+    r.x = THREE.MathUtils.clamp(r.x + r.vx * dt, -lim, lim);
+    r.roll = -r.vx * 0.045;
+    r.yaw = Math.atan2(r.vx, Math.max(8, L.rivalSpeed)) * -1;
+    // climb only over a wreck it can't weave round, starting about half a second out; stay under
+    // a tunnel's roof
+    let alt = RIVAL_ALT + Math.sin(t * 1.3) * 0.25;
+    const ahead = L.rivalSpeed * 0.45;
+    for (const h of near) {
+      const ds = h.s - r.s;
+      if (ds < -h.hl - 2 || ds > h.hl + 3 + ahead) continue;
+      if (Math.min(Math.abs(r.x - h.x), Math.abs(best - h.x)) < h.hw + 1.1) alt = Math.max(alt, (WRECK_TOP[h.model] || 2) + 1.4);
+    }
+    if (F.type === SEC.TUNNEL) alt = Math.min(alt, 4.6);
+    // duck under the Exit 26 gantry sign (its bottom edge hangs at about 3.6 m)
+    const gd = r.s - (L.rampDownS - 45);
+    if (gd > -14 && gd < 4) alt = Math.min(alt, 2.6);
+    r.alt += (alt - r.alt) * Math.min(1, dt * 6);
+  }
 
   place(d, dt, P) {
     const F = frameAt(this.L, d.s, this.F);
@@ -453,13 +510,15 @@ export class Drones {
     if (this.exT > 0) return;
     this.exT = 0.018;
     const R = this.rng;
-    const back = (k) => [fwd.x * v * k + R.range(-0.3, 0.3), R.range(0.1, 0.6), fwd.z * v * k + R.range(-0.3, 0.3)];
-    // the flame trails a metre or two behind the pipe: it moves with the bike, just a little slower
-    this.sprite(this.v3.copy(p), { tex: 'flame', color: R.pick([FX.yellow, FX.orange, FX.orange]), size: [1.3, 0.35], max: R.range(0.14, 0.22), vel: back(0.8) });
+    const vel = (k) => [fwd.x * v * k + R.range(-0.3, 0.3), R.range(0.1, 0.6), fwd.z * v * k + R.range(-0.3, 0.3)];
+    // start behind the pipe tip by `back` metres, less the step the FX update will carry it before
+    // it's first drawn, so the flame grows out of the tip instead of floating over the bike
+    const at = (back, k) => this.v3.copy(p).addScaledVector(fwd, -back - v * k * dt);
+    this.sprite(at(0.28, 0.8), { tex: 'flame', color: R.pick([FX.yellow, FX.orange, FX.orange]), size: [0.5, 0.95], max: R.range(0.12, 0.2), vel: vel(0.8) });
     if (R.chance(0.7)) {
-      this.sprite(this.v3.copy(p), {
-        tex: 'puff', color: R.chance(0.6) ? FX.smoke : FX.smoke2, size: [0.6, R.range(2.4, 3.6)], max: R.range(0.7, 1.1),
-        vel: back(0.7), drag: 1.6, opacity: 0.6, fadeIn: 0.05,
+      this.sprite(at(0.55, 0.7), {
+        tex: 'puff', color: R.chance(0.6) ? FX.smoke : FX.smoke2, size: [0.5, R.range(2.4, 3.6)], max: R.range(0.7, 1.1),
+        vel: vel(0.7), drag: 1.6, opacity: 0.6, fadeIn: 0.05,
       });
     }
   }

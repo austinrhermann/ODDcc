@@ -145,6 +145,20 @@ export class Hud {
       g.beginPath(); g.arc(mx, my, 5, 0, Math.PI * 2); g.fill();
     }
     g.restore();
+    // the 0-MEGA rival: a blue dot, held on the map's edge while it's out of range
+    if (drones.rival && L.rivalSpeed) {
+      const r = drones.rival;
+      const Fr = frameAt(L, r.s, F);
+      let [mx, my] = toMap(Fr.pos.x + Fr.right.x * r.x, Fr.pos.z + Fr.right.z * r.x);
+      const inset = 8;
+      const off = mx < gx + inset || mx > gx + gw - inset || my < gy + inset || my > gy + gh - inset;
+      mx = Math.min(gx + gw - inset, Math.max(gx + inset, mx));
+      my = Math.min(gy + gh - inset, Math.max(gy + inset, my));
+      g.fillStyle = BLUE;
+      g.strokeStyle = '#000';
+      g.lineWidth = 3;
+      g.beginPath(); g.arc(mx, my, off ? 6 : 8, 0, Math.PI * 2); g.fill(); g.stroke();
+    }
     g.fillStyle = YELLOW;
     g.beginPath(); g.arc(cx + P.x * sc, cy, 9, 0, Math.PI * 2); g.fill();
 
