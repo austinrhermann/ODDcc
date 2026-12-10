@@ -7,6 +7,7 @@ const WHEELIE_MAX = Math.PI / 4; // 45°
 // where the rear tyre touches the road, in the bike's own space: the wheelie pivot
 const REAR_CONTACT = new THREE.Vector3(0.07, -0.05, -0.76);
 const FRONT_CONTACT = new THREE.Vector3(0.08, -0.05, 0.85);
+const BEAM_DOWN = Math.atan2(1.05, 8.9); // the lamp's aim below level: its pool lands about 9 m ahead
 
 const FPS = 24;
 // Frames of the REF riding animation used as poses (see tools/blender/export_bike.py)
@@ -92,9 +93,14 @@ export class Player {
       blending: THREE.AdditiveBlending, fog: false, toneMapped: false,
     }));
     this.beam.rotation.x = -Math.PI / 2;
-    this.beam.position.set(0.16, 0.06, 8.9);
+    this.beam.position.set(0, 0, 8);
     this.beam.renderOrder = 3;
-    this.root.add(this.beam);
+    // the pool hangs off a rig at the lamp so it can follow the bike's lean and wheelie
+    this.beamRig = new THREE.Group();
+    this.beamRig.position.set(0.16, 0.06, 0.9);
+    this.beamRig.add(this.beam);
+    this.root.add(this.beamRig);
+    this.beamBase = 0.3;
     this.spot = new THREE.SpotLight('#ffe2b0', 20, 45, 0.42, 0.7, 1.3);
     this.spot.position.set(0.16, 1.05, 0.9);
     this.spot.target.position.set(0.16, 0, 14);
@@ -183,6 +189,7 @@ export class Player {
     const L = this.L;
     const F = frameAt(L, this.s, this.F);
     if (this.falling) { this.updateFall(dt, F); return; }
+    const s0 = this.s, x0 = this.x;
 
     // ---- longitudinal ----
     const vmax = this.vmax + this.boost;
@@ -250,7 +257,7 @@ export class Player {
     this.bumpCool = Math.max(0, this.bumpCool - dt);
     this.trouble = Math.max(0, this.trouble - dt * 0.04);
 
-    this.collide(extraHazards);
+    this.collide(extraHazards, s0, x0);
     this.checkFall(F);
     this.pose(dt, F);
     this.updateSkids(F);
@@ -342,10 +349,10 @@ export class Player {
     return this._anchor;
   }
 
-  collide(extra) {
+  collide(extra, s0 = this.s, x0 = this.x) {
     const L = this.L;
     const hz = L.hazards;
-    while (this.hazardIdx < hz.length && hz[this.hazardIdx].s < this.s - 12) this.hazardIdx++;
+    while (this.hazardIdx < hz.length && hz[this.hazardIdx].s < s0 - 12) this.hazardIdx++;
     const check = (h) => {
       const ds = this.s - h.s;
       const dx = this.x - h.x;
@@ -353,7 +360,7 @@ export class Player {
       if (h.type === 'ramp') {
         if (!h.used && Math.abs(dx) < 1.25 && ds > -6.6 && ds < -1.2 && this.yAir < 0.4) {
           h.used = true;
-          this.vy = 5.2 + this.v * 0.11 + (h.rise || 1.3) * 1.2;
+          this.vy = 5.2 + Math.min(this.v, 45) * 0.11 + (h.rise || 1.3) * 1.2;
           this.yAir = Math.max(this.yAir, 0.01 + (h.rise || 1.2) * Math.min(1, (ds + 6.6) / 5.4));
           this.emit('jump');
           return false;
@@ -369,8 +376,18 @@ export class Player {
       return false;
     };
     if (this.invuln > 0 || this.bumpCool > 0) return;
-    for (let i = this.hazardIdx; i < hz.length && hz[i].s < this.s + 12; i++) if (check(hz[i])) return;
-    if (extra) for (const h of extra) if (check(h)) return;
+    // at top speed the bike covers several metres a frame: test the path in short steps so it can't
+    // skip over a hazard; a hit leaves the bike where it happened
+    const s1 = this.s, x1 = this.x;
+    const n = Math.max(1, Math.ceil((s1 - s0) / 1.2));
+    for (let k = 1; k <= n; k++) {
+      this.s = s0 + ((s1 - s0) * k) / n;
+      this.x = x0 + ((x1 - x0) * k) / n;
+      for (let i = this.hazardIdx; i < hz.length && hz[i].s < this.s + 12; i++) if (check(hz[i])) return;
+      if (extra) for (const h of extra) if (check(h)) return;
+    }
+    this.s = s1;
+    this.x = x1;
   }
 
   /**
@@ -483,7 +500,7 @@ export class Player {
 
   /** dark: 0 in daylight, 1 at night or deep in a tunnel. Lights read stronger the darker it is. */
   setLights(dark) {
-    this.beam.material.opacity = 0.16 + 0.5 * dark;
+    this.beamBase = 0.16 + 0.5 * dark;
     this.spot.intensity = 12 + 60 * dark;
     this.headGlow.material.opacity = 0.65 + 0.35 * dark;
   }
@@ -491,8 +508,17 @@ export class Player {
   place(F) {
     this.root.position.copy(F.pos).addScaledVector(F.right, this.x);
     this.root.position.y += this.yAir;
-    // the light pool stays on the road under a jump, and goes out with a fall
-    this.beam.position.y = 0.06 - Math.max(0, this.yAir);
+    // The light pool stays on the road under a jump and goes out with a fall. It follows the lamp:
+    // leaning tips the lamp so its pool swings toward the low side, and a wheelie lifts the beam
+    // off the road, stretching the pool up the road until it's gone.
+    const R = this.beamRig;
+    R.position.y = 0.06 - Math.max(0, this.yAir);
+    R.rotation.y = -this.lean.rotation.z * 1.1;
+    const aim = BEAM_DOWN - this.wheelie; // how far the lamp points below level
+    const reach = Math.min(3, Math.tan(BEAM_DOWN) / Math.tan(Math.max(aim, 0.02)));
+    R.scale.set(1, 1, reach);
+    // aimed above the road the pool thins to a faint wash far ahead rather than going out
+    this.beam.material.opacity = this.beamBase * (0.3 + 0.7 * THREE.MathUtils.smoothstep(aim, 0, BEAM_DOWN));
     this.beam.visible = !this.falling;
     const yawRel = Math.atan2(-this.xdot, Math.max(this.v, 4)) * 0.8;
     this.root.rotation.y = F.heading + yawRel;

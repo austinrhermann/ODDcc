@@ -206,7 +206,7 @@ function updateCutout(e) {
   cutV.applyMatrix4(rig.cam.projectionMatrix);
   renderer.getDrawingBufferSize(bufSize);
   U.uCutPx.value.set((cutV.x * 0.5 + 0.5) * bufSize.x, (cutV.y * 0.5 + 0.5) * bufSize.y);
-  U.uCutR.value = Math.min(bufSize.x, bufSize.y) * 0.17;
+  U.uCutR.value = Math.min(bufSize.x, bufSize.y) * 0.27;
 }
 
 function step(dt) {

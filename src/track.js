@@ -16,7 +16,9 @@ export function difficulty(level) {
     // routes are twice as long as they first were: twice the turns and twice the tunnels/chutes
     // (+1 on the first routes, whose fixed on-ramp and exit make up more of the distance)
     turns: Math.min(3 + level, 12) * 2 + (level < 3 ? 1 : 0),
-    vmax: Math.min(30 + k * 2.6, 48) * 1.2,
+    // cruise was the bike's top speed before it was doubled; delivery windows and the rival are still set from it
+    cruise: Math.min(30 + k * 2.6, 48) * 1.2,
+    vmax: Math.min(30 + k * 2.6, 48) * 1.2 * 2,
     spacing: Math.max(15, 50 - k * 4.5),
     droneEvery: Math.max(6, 19 - k * 2),
     specials: Math.min(1 + Math.floor(level / 2), 4) * 2,
@@ -290,7 +292,7 @@ export function generateLevel(level, seed) {
   parallels.sort((a, b) => a.s0 - b.s0);
 
   // scenery seed per chunk is derived from the level seed
-  const avgSpeed = D.vmax * 0.66;
+  const avgSpeed = D.cruise * 0.66;
   const timeLimit = Math.ceil(exitS / avgSpeed + 14);
   const rivalTime = timeLimit * 0.8;
 
