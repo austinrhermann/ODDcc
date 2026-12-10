@@ -15,6 +15,9 @@ abandoned freeway before the timer and before the 0-MEGA rival drone.
   comment says which one.
 - **Keep on-screen text minimal.** Don't add pop-ups or toasts during a ride. The phone HUD is
   mostly symbols and bars.
+- **All text is drawn in the 0-MEGA hand** (`megafont.js`). Text in a `.screen` is converted at boot
+  (`megaize`); text set later goes through `setMega(el, text)`, never `textContent`; on a canvas use
+  `megaCanvas`. Mark an element `data-raw` to leave it alone.
 - **Crashes only cost speed;** they never end a run. Falling through a hole respawns you behind it.
   A run ends on a timeout, when a thief gets away with the package, or at the delivery.
 - **No test suite.** Check changes in the running game (see Debugging). Game-feel tuning such as
@@ -44,7 +47,7 @@ URL parameters:
 | File | What it owns |
 |---|---|
 | `main.js` | Renderer, screen flow (start > route pick A/B/C > ride), the frame loop, the settings and camera panels, shader warm-up, and the `window.oddcc` debug handle |
-| `track.js` | `generateLevel(level, seed)` builds the route `L`; `frameAt(L, s)` gives the road's position, heading and width at distance `s` |
+| `track.js` | `generateLevel(level, seed, tier)` builds the route `L` (`tier` 0–2 is route A–C: tighter turns, S-bends, fewer lanes, closer wrecks; see `TIERS`); `frameAt(L, s)` gives the road's position, heading and width at distance `s` |
 | `world.js` | Streams the route in 80 m chunks: deck, barriers, holes, tunnels, pillars, twin decks, crossings, city, water, vegetation, wrecks and set pieces |
 | `player.js` | The bike: speed, boost tank, lean, wheelies, jumps and falls, crashes, headlight, skids and exhaust |
 | `drones.js` | The rival (`paceRival`, `steerRival`), package thieves, bombers, and the puff, flash and debris effects |
@@ -54,7 +57,7 @@ URL parameters:
 | `vehicles.js` | Abandoned wrecks built in code after REF/cars_Highway: extruded profiles, one painted atlas, overgrowth |
 | `litter.js` | Bones, trash and rubble heaps: one BatchedMesh, stacked up to 4 high, scatter when hit, never slow the bike |
 | `fires.js` | Burning wrecks (pixel flame sprites, light pool, halo) and the boost flame |
-| `megafont.js` | The 0-MEGA lettering as a stroke font after the REF logo, rendered as inline SVG (`megaSvg`, `data-mega`) |
+| `megafont.js` | The 0-MEGA lettering as a stroke font after the REF logo: inline SVG for HTML (`megaize`, `setMega`, `megaSvg`, `data-mega`) and `megaCanvas` for the HUD |
 | `hud.js` | The 0-MEGA phone, drawn on a canvas used both as the 2D HUD and on the 3D handlebar phone |
 | `input.js` | Keyboard, the floating thumb joystick and the boost button |
 | `assets.js` | Loads `public/assets` and toonifies the models |
@@ -67,7 +70,8 @@ URL parameters:
   - Main fields: `hazards`, `gaps` (holes), `edges` (broken deck edges), `sections` (tunnels,
     narrow chutes and ramps, typed by `SEC`), `parallels` (twin decks, plus shortcut decks marked
     `alt: true`), `crossings`, `districts`,
-    `exitS` (the delivery point), `timeLimit`, `D.vmax`, `D.boostTop`.
+    `exitS` (the delivery point), `timeLimit`, `D.vmax`, `D.boostTop`. Every speed in the game
+    follows `D.vmax`, which `SPEED` in track.js scales.
   - Hazards are `{type:'car'|'ramp', model:'car_sedan'|'car_suv'|'truck', s, x, hl, hw, rot, row?}`.
     `model` is a size class; `pickVehicle` turns it into a wreck type. A ramp's slab is fitted to
     its wreck in world.js (`rampFit`), which sets `back`, `slabTop` and `rise` for the jump check.

@@ -13,7 +13,7 @@ import { BoostFlame, Fires } from './fires.js';
 import { CameraRig, CAM_DEFAULTS } from './camera.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
-import { megaSvg, megaFill } from './megafont.js';
+import { megaSvg, megaize, megaWords, setMega } from './megafont.js';
 import { toonUniforms, MATERIALS } from './materials.js';
 
 const $ = (id) => document.getElementById(id);
@@ -89,7 +89,7 @@ resize();
   buildSettingsUI();
   wireButtons();
   input.onPause = () => { if (state === 'play') pause(); else if (state === 'paused') resume(); };
-  megaFill();
+  document.querySelectorAll('.screen').forEach((s) => megaize(s));
   if (params.has('level')) { level = Math.max(1, parseInt(params.get('level'), 10) || 1); }
   show('title');
   state = 'title';
@@ -106,7 +106,7 @@ let pick = 0;
 function openRoutes(n) {
   level = n;
   const seed0 = params.has('seed') ? parseInt(params.get('seed'), 10) : (Math.random() * 2 ** 31) | 0;
-  picks = ROUTE_STEP.map((k, i) => generateLevel(level + k, (seed0 + i * 7919) >>> 0));
+  picks = ROUTE_STEP.map((k, i) => generateLevel(level + k, (seed0 + i * 7919) >>> 0, i));
   $('routes').innerHTML = picks.map((Lp, i) => `
     <button class="route-card" data-i="${i}" aria-label="Route ${'ABC'[i]}">
       <div class="letter">${megaSvg('ABC'[i])}</div>
@@ -252,8 +252,8 @@ function finishEnd() {
     $('done-stats').innerHTML = [
       ['Delivery fee', base], ['Time left ' + fmtTime(remaining), timeBonus],
       [rivalDone ? 'Rival drone got there first' : 'Beat the 0-MEGA drone', tip],
-    ].map(([k, v]) => `<span>${k}</span><span>${v >= 0 ? '+' : ''}${v}</span>`).join('') +
-      `<span class="total">Paid</span><span class="total">${total} cr</span>`;
+    ].map(([k, v]) => `<span>${megaWords(k)}</span><span>${megaWords(`${v >= 0 ? '+' : ''}${v}`)}</span>`).join('') +
+      `<span class="total">${megaWords('Paid')}</span><span class="total">${megaWords(`${total} cr`)}</span>`;
     show('done');
     state = 'done';
   } else {
@@ -261,8 +261,8 @@ function finishEnd() {
       time: ['Window closed', '0-MEGA reassigned the drop to a drone. Nobody will remember the courier.'],
       lost: ['Package lost', 'The thief drone got away with the delivery.'],
     }[pendingEnd] || ['Run over', ''];
-    $('death-title').textContent = msg[0];
-    $('death-body').textContent = `${msg[1]} Reached route ${level}.`;
+    setMega($('death-title'), msg[0]);
+    setMega($('death-body'), `${msg[1]} Reached route ${level}.`);
     save.best = Math.max(save.best, level - 1);
     persist();
     show('death');
@@ -435,14 +435,14 @@ function buildSettingsUI() {
   const fields = [['az', 'v-az', (v) => `${v}°`], ['el', 'v-el', (v) => `${v}°`], ['int', 'v-int', (v) => (+v).toFixed(2)],
     ['warm', 'v-warm', (v) => `${Math.round(v * 100)}%`], ['shadow', 'v-shadow', (v) => `${Math.round(v * 100)}%`], ['fog', 'v-fog', (v) => `${Math.round(v * 100)}%`]];
   const sync = () => {
-    for (const [k, lab, f] of fields) { $(`s-${k}`).value = settings[k]; $(lab).textContent = f(settings[k]); }
+    for (const [k, lab, f] of fields) { $(`s-${k}`).value = settings[k]; setMega($(lab), f(settings[k])); }
     $('s-shadows').checked = settings.shadows;
     $('s-hq').checked = settings.hq;
     pre.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.p === settings.preset));
   };
   for (const [key, p] of Object.entries(PRESETS)) {
     const b = document.createElement('button');
-    b.textContent = p.label;
+    setMega(b, p.label);
     b.dataset.p = key;
     b.onclick = () => { Object.assign(settings, { preset: key, az: p.az, el: p.el, int: p.int, warm: p.warm, shadow: p.shadow, fog: p.fog }); commit(); };
     pre.appendChild(b);
@@ -460,7 +460,7 @@ function buildCameraUI() {
   const deg = (v) => `${Math.round(v)}°`, m = (v) => `${(+v).toFixed(1)} m`;
   const fields = { dist: m, height: deg, swing: deg, fov: deg, ahead: m, right: m, pull: (v) => (+v).toFixed(2) };
   const sync = () => {
-    for (const [k, f] of Object.entries(fields)) { $(`c-${k}`).value = settings.cam[k]; $(`v-c-${k}`).textContent = f(settings.cam[k]); }
+    for (const [k, f] of Object.entries(fields)) { $(`c-${k}`).value = settings.cam[k]; setMega($(`v-c-${k}`), f(settings.cam[k])); }
     const c = settings.cam;
     $('cam-readout').textContent = `camera: dist ${c.dist} · pull ${c.pull} · height ${c.height} · swing ${c.swing} · fov ${c.fov} · ahead ${c.ahead} · side ${c.right}` +
       ` (screen x${(rig.distScale || 1).toFixed(2)})`;
@@ -470,7 +470,7 @@ function buildCameraUI() {
   $('cam-reset').onclick = () => { settings.cam = { ...CAM_DEFAULTS }; commit(); };
   $('cam-copy').onclick = () => {
     const text = $('cam-readout').textContent;
-    const done = () => { $('cam-copy').textContent = 'Copied'; setTimeout(() => ($('cam-copy').textContent = 'Copy'), 1400); };
+    const done = () => { setMega($('cam-copy'), 'Copied'); setTimeout(() => setMega($('cam-copy'), 'Copy'), 1400); };
     if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, () => selectReadout());
     else selectReadout();
   };

@@ -134,8 +134,10 @@ if os.path.exists(ui_path):
     save_png(black_to_alpha(ui.crop((470, 70, 660, 290))), "ui_arrow.png")
 
 # --- Screens ---
-def screen(name, out, w=1920, q=82):
+def screen(name, out, w=1920, q=82, black_below=None):
     im = Image.open(os.path.join(REF, name)).convert("RGB")
+    if black_below:  # paint out what the game draws itself (the start screen's buttons)
+        im.paste((0, 0, 0), (0, int(im.height * black_below), im.width, im.height))
     s = w / im.width
     im = im.resize((w, int(im.height * s)), Image.LANCZOS)
     save_jpg(im, out, q=q, out=OUT_S)
@@ -144,5 +146,5 @@ def screen(name, out, w=1920, q=82):
 screen("loadingscreen_v2.png", "loading.jpg")
 screen("deathscreen.png", "death.jpg")
 screen("highway_ref.jpg", "highway.jpg")
-screen("startscreen.png", "start.jpg")
+screen("startscreen.png", "start.jpg", black_below=0.86)
 screen("2Dbackground.png", "backdrop.jpg", w=1600)

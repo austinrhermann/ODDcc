@@ -25,15 +25,28 @@ export const BLOCK_LEAD = 20; // m before its end where a fallen building's rubb
 export const SEC = { ROAD: 0, TUNNEL: 1, NARROW: 2, RAMP_UP: 3, RAMP_DOWN: 4 };
 export const WATER_Y = GROUND_Y + 1.4;
 
+const SPEED = 0.96; // scales every top speed (was 1.2; cut 20%)
+
+/**
+ * How the three routes on the route pick (A, B, C = tier 0, 1, 2) differ beyond their level:
+ * harder ones turn tighter and further, add quick S-bends, run narrower and pack the wrecks closer.
+ */
+const TIERS = [
+  { ang: [22, 62], radius: [95, 210], sBend: 0, lanes: { 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }, spacing: 1 },
+  { ang: [35, 85], radius: [55, 120], sBend: 0.3, lanes: { 2: 4, 3: 4, 4: 2, 5: 1 }, spacing: 0.85 },
+  { ang: [50, 110], radius: [32, 70], sBend: 0.55, lanes: { 2: 5, 3: 3, 4: 1 }, spacing: 0.7 },
+];
+
 function difficulty(level) {
   const k = level - 1;
   return {
     // routes are twice as long as they first were: twice the turns and twice the tunnels/chutes
     // (+1 on the first routes, whose fixed on-ramp and exit make up more of the distance)
     turns: Math.min(3 + level, 12) * 2 + (level < 3 ? 1 : 0),
-    vmax: Math.min(30 + k * 2.6, 48) * 1.2,
+    // top speed (everything else, the rival, the thieves and the delivery window, follows it)
+    vmax: Math.min(30 + k * 2.6, 48) * SPEED,
     // the boost button takes the bike up to twice its cruising top speed
-    boostTop: Math.min(30 + k * 2.6, 48) * 1.2 * 2,
+    boostTop: Math.min(30 + k * 2.6, 48) * SPEED * 2,
     spacing: Math.max(15, 50 - k * 4.5),
     droneEvery: Math.max(6, 19 - k * 2),
     specials: Math.min(1 + Math.floor(level / 2), 4) * 2,
@@ -45,9 +58,11 @@ function difficulty(level) {
  * A level is a dense list of samples (1 m apart) along the freeway centerline plus hazard specs.
  * Heading h: forward = (sin h, 0, cos h); right = (-cos h, 0, sin h).
  */
-export function generateLevel(level, seed) {
+export function generateLevel(level, seed, tier = 0) {
   const rng = mulberry32(seed);
   const D = difficulty(level);
+  const T = TIERS[tier] || TIERS[0];
+  D.spacing *= T.spacing;
 
   // ---- 1) segment plan ----
   const segs = [];
@@ -62,7 +77,7 @@ export function generateLevel(level, seed) {
   while (specialSlots.size < Math.min(D.specials, D.turns - 1)) specialSlots.add(rng.int(1, D.turns - 1));
 
   for (let i = 0; i < D.turns; i++) {
-    const lanes = rng.weighted({ 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }) | 0;
+    const lanes = rng.weighted(T.lanes) | 0;
     push(SEC.ROAD, rng.range(95, 190), 0, lanes);
     if (specialSlots.has(i)) {
       // every special is a roofed, snaking tunnel ridden in first person (no open-topped chutes)
@@ -84,12 +99,22 @@ export function generateLevel(level, seed) {
       push(SEC.ROAD, 40, 0, sl);
     }
     // turn: keep overall heading roughly forward so the freeway never loops into itself
-    let ang = THREE.MathUtils.degToRad(rng.range(22, 62));
+    let ang = THREE.MathUtils.degToRad(rng.range(...T.ang));
     let dir = rng.chance(0.5) ? 1 : -1;
     if (Math.abs(heading + dir * ang) > 1.25) dir = -dir;
+    if (Math.abs(heading + dir * ang) > 1.25) ang = Math.max(0.35, 1.25 - dir * heading);
     heading += dir * ang;
-    const radius = rng.range(95, 210);
-    push(SEC.ROAD, ang * radius, dir * ang, segs[segs.length - 1].lanes, { turn: i + 1, dir });
+    const radius = rng.range(...T.radius);
+    const tl = segs[segs.length - 1].lanes;
+    push(SEC.ROAD, ang * radius, dir * ang, tl, { turn: i + 1, dir });
+    // harder routes: a quick S-bend straight after, flicking back the other way and returning
+    if (rng.chance(T.sBend)) {
+      const a2 = THREE.MathUtils.degToRad(rng.range(25, 45)), r2 = rng.range(...T.radius) * 0.8;
+      push(SEC.ROAD, rng.range(12, 25), 0, tl);
+      push(SEC.ROAD, a2 * r2, -dir * a2, tl);
+      push(SEC.ROAD, rng.range(10, 20), 0, tl);
+      push(SEC.ROAD, a2 * r2, dir * a2, tl);
+    }
   }
   push(SEC.ROAD, 140, 0, 2);
   push(SEC.ROAD, 60, 0, 1, { approach: true });
@@ -310,6 +335,15 @@ export function generateLevel(level, seed) {
   // and back. Each finds its way back to the route one of three ways: it merges in, it ends in a
   // broken edge you drop off, or a collapsed building blocks it and its rubble throws you back. ----
   const parallels = [];
+  // a deck on the inside of a bend tighter than this would fold over itself (it runs ~20 m out)
+  const DECK_MIN_R = 34;
+  const tooTight = (a, b, side) => {
+    for (let s = Math.max(1, Math.floor(a)); s < Math.min(n - 1, b); s++) {
+      const c = hd[s] - hd[s - 1];
+      if (Math.sign(c) === -side && Math.abs(c) > 1 / DECK_MIN_R) return true;
+    }
+    return false;
+  };
   const wantAlts = Math.min(5 + level * 2, 16);
   const cands = [];
   for (const t of turns) cands.push({ turn: t, w: rng() });
@@ -333,6 +367,7 @@ export function generateLevel(level, seed) {
     if (s0 < 260 || s1 - kick < exitLen + 55) continue;
     if (!stableLanes(kick) || !stableLanes(kick + 25)) continue;
     if (sections.some((sc) => sc.s1 > s0 - 40 && sc.s0 < s1 + 40)) continue;
+    if (tooTight(s0, s1 + 30, side)) continue;
     // one deck per side at a time; the other side may have its own
     if (parallels.some((q) => q.side === side && s1 > q.s0 - 30 && s0 < q.s1 + 30)) continue;
     // crossings may pass over or under a side deck at a modest height, never where it swings down
@@ -358,6 +393,7 @@ export function generateLevel(level, seed) {
       if (sections.some((sc) => p1 > sc.s0 - 40 && p0 < sc.s1 + 40)) continue;
       const side = rng.chance(0.72) ? 1 : -1;
       if (parallels.some((q) => q.side === side && p1 > q.s0 - 30 && p0 < q.s1 + 30)) continue;
+      if (tooTight(p0, p1 + 30, side)) continue;
       // the peeling ramp ends must not run into a crossing deck
       if (crossings.some((c) => (c.s > p0 - 20 && c.s < p0 + 80) || (c.s > p1 - 80 && c.s < p1 + 20))) continue;
       // on the right it can ride higher or lower; on the camera side only lower, so it never hides the road
@@ -428,13 +464,13 @@ export function generateLevel(level, seed) {
   hazards.sort((a, b) => a.s - b.s);
 
   // scenery seed per chunk is derived from the level seed
-  const avgSpeed = D.vmax * 0.66;
+  const avgSpeed = D.vmax * 0.66 * (1 - 0.05 * tier); // a little slack for the twistier routes
   const timeLimit = Math.ceil(exitS / avgSpeed + 14);
   // the 0-MEGA drone is twice as quick as it used to be: beating it is a bonus, not the goal
   const rivalTime = (timeLimit * 0.8) / 1.2; // the 0-MEGA drone gets there in two-thirds of the delivery window
 
   return {
-    level, seed, D, n, total, px, pz, py, hd, lanes, type, turnIdx, segs, sections, turns, hazards,
+    level, seed, tier, D, n, total, px, pz, py, hd, lanes, type, turnIdx, segs, sections, turns, hazards,
     districts, crossings, parallels, gaps, edges, exitS, rampDownS, endS, exitView, timeLimit, rivalSpeed: exitS / rivalTime, turnCount: D.turns,
   };
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { megaCanvas, setMega } from './megafont.js';
 import { frameAt } from './track.js';
 
 // Colors sampled from the REF phone UI (UI.png packed in 010_anim.blend)
@@ -27,7 +28,7 @@ export class Hud {
   }
 
   toast(text, secs = 1.6, warn = false) {
-    this.toastEl.textContent = text;
+    setMega(this.toastEl, text);
     this.toastEl.classList.toggle('warn', warn);
     this.toastEl.classList.add('show');
     this.toastT = secs;
@@ -181,9 +182,8 @@ export class Hud {
     const tl = Math.max(0, L.timeLimit - time);
     const mm = Math.floor(tl / 60), ss = Math.floor(tl % 60);
     g.fillStyle = tl < 10 && Math.floor(time * 3) % 2 ? RED : YELLOW;
-    g.font = '700 34px "Avenir Next Condensed", "Trebuchet MS", sans-serif';
-    g.textAlign = 'left';
-    g.fillText(`${mm}:${String(ss).padStart(2, '0')}`, 22, 404);
+    g.strokeStyle = g.fillStyle;
+    megaCanvas(g, `${mm}:${String(ss).padStart(2, '0')}`, 22, 378, 26, { weight: 0.75 });
     // speed as a bar instead of a number
     const sk = Math.min(1, P.v / Math.max(1, L.D.vmax));
     g.strokeStyle = YELLOW; g.lineWidth = 2;
