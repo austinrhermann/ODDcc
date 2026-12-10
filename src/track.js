@@ -312,7 +312,7 @@ export function generateLevel(level, seed) {
   const avgSpeed = D.vmax * 0.66;
   const timeLimit = Math.ceil(exitS / avgSpeed + 14);
   // the 0-MEGA drone is twice as quick as it used to be: beating it is a bonus, not the goal
-  const rivalTime = timeLimit * 0.8; // the 0-MEGA drone gets there in 80% of the delivery window
+  const rivalTime = (timeLimit * 0.8) / 1.2; // the 0-MEGA drone gets there in two-thirds of the delivery window
 
   return {
     level, seed, D, n, total, px, pz, py, hd, lanes, type, turnIdx, segs, sections, turns, hazards,
