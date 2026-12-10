@@ -14,7 +14,42 @@ export const toonUniforms = {
   // REF plants are black alpha-mask cards; highway_ref paints their lit tips olive (#7a6b32)
   uFoliageDark: { value: new THREE.Color('#151714') },
   uFoliageLit: { value: new THREE.Color('#7a6b32') },
+  // see-through hole around the courier for anything between the camera and the bike (buildings, overpasses)
+  uCutOn: { value: 0 },
+  uCutPx: { value: new THREE.Vector2() },
+  uCutR: { value: 100 },
+  uCutDepth: { value: 0 },
+  uTime: { value: 0 },
 };
+
+const CUT_GLSL = /* glsl */ `
+  if (uCutOn > 0.5) {
+    float _cr = length((gl_FragCoord.xy - uCutPx) * vec2(1.0, 0.85));
+    if (_cr < uCutR && vViewPosition.z < uCutDepth) {
+      float _edge = smoothstep(uCutR * 0.55, uCutR, _cr);
+      float _ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      if (_ign > _edge) discard;
+    }
+  }
+`;
+
+// Flood water: flat murky colour with long pale brush streaks, like the water in REF 2Dbackground.png.
+const WATER_PARS = /* glsl */ `
+  varying vec3 vWPos;
+  float _h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float _vn(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(_h(i), _h(i + vec2(1.0, 0.0)), f.x), mix(_h(i + vec2(0.0, 1.0)), _h(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+`;
+const WATER_COLOR = /* glsl */ `
+  #include <color_fragment>
+  vec2 _wp = vWPos.xz + vec2(uTime * 0.6, 0.0);
+  float _st = _vn(vec2(_wp.x * 0.03, _wp.y * 0.5)) * 0.65 + _vn(vec2(_wp.x * 0.12, _wp.y * 1.7)) * 0.35;
+  float _streak = smoothstep(0.6, 0.78, _st);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.58, 0.5), _streak * 0.75);
+`;
 
 const FOLIAGE_GLSL = /* glsl */ `
   outgoingLight = mix(uFoliageDark, uFoliageLit * (0.55 + 0.45 * uLightTint), _t);
@@ -66,24 +101,35 @@ const ROAD_MAP = /* glsl */ `
   #endif
 `;
 
-export function toonify(mat, { road = false, foliage = false } = {}) {
+export function toonify(mat, { road = false, foliage = false, water = false } = {}) {
   if (mat.userData.toon) return mat;
   mat.userData.toon = true;
   const prev = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
     if (prev) prev(shader, renderer);
     Object.assign(shader.uniforms, toonUniforms);
+    const cut = !!mat.userData.cutout;
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
-        uniform vec3 uShadowTint; uniform vec3 uLightTint; uniform float uRampLo; uniform float uRampHi; uniform float uPosterize; uniform vec3 uFoliageDark; uniform vec3 uFoliageLit;`
+        uniform vec3 uShadowTint; uniform vec3 uLightTint; uniform float uRampLo; uniform float uRampHi; uniform float uPosterize; uniform vec3 uFoliageDark; uniform vec3 uFoliageLit;
+        uniform float uCutOn; uniform vec2 uCutPx; uniform float uCutR; uniform float uCutDepth; uniform float uTime;`
       )
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${cut ? CUT_GLSL : ''}`)
       .replace(
         'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',
         `vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;
         ${TOON_GLSL}${foliage ? FOLIAGE_GLSL : ''}`
       );
+    if (water) {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\n${WATER_PARS}`)
+        .replace('#include <color_fragment>', WATER_COLOR);
+    }
     if (road) {
       shader.uniforms.uLaneW = { value: 3.6 };
       shader.uniforms.uRoadLen = { value: 30.0 };
@@ -95,7 +141,16 @@ export function toonify(mat, { road = false, foliage = false } = {}) {
         .replace('#include <map_fragment>', ROAD_MAP);
     }
   };
-  mat.customProgramCacheKey = () => (road ? 'toon-road' : foliage ? 'toon-foliage' : 'toon');
+  mat.customProgramCacheKey = () =>
+    ['toon', road && 'road', foliage && 'foliage', water && 'water', mat.userData.cutout && 'cut'].filter(Boolean).join('-');
+  mat.needsUpdate = true;
+  return mat;
+}
+
+/** Let the courier show through this material where it blocks the camera's view of the bike. */
+export function enableCutout(mat) {
+  if (mat.userData.cutout) return mat;
+  mat.userData.cutout = true;
   mat.needsUpdate = true;
   return mat;
 }

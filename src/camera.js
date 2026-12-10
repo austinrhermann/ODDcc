@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { frameAt, SHOULDER } from './track.js';
 
-const ISO = { fov: 30, dist: 52, elev: THREE.MathUtils.degToRad(47), az: THREE.MathUtils.degToRad(36) };
+// Low, close chase angle: tilted forward so the view runs down the highway ahead of the courier.
+const ISO = { fov: 30, elev: THREE.MathUtils.degToRad(34), az: THREE.MathUtils.degToRad(28) };
 const FPV_FOV = 74;
 const FPV_PITCH = -0.42; // rad, look down over the handlebar phone
 const BLEND_TIME = 1.7;
@@ -57,11 +58,13 @@ export class CameraRig {
     if (this.yaw === null) this.yaw = wantYaw;
     this.yaw += (wantYaw - this.yaw) * Math.min(1, dt * 1.1);
     const az = this.yaw + Math.PI - ISO.az; // behind, swung to the left of the courier
-    const dist = (30 + P.v * 0.32) * (this.distScale || 1);
+    const dist = (24 + P.v * 0.256) * (this.distScale || 1);
     const off = new THREE.Vector3(Math.sin(az) * Math.cos(ISO.elev), Math.sin(ISO.elev), Math.cos(az) * Math.cos(ISO.elev)).multiplyScalar(dist);
     const fwd = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
-    this.look.copy(P.root.position).addScaledVector(fwd, 2.5 + P.v * 0.1);
-    this.look.y -= 0.5;
+    // aim ahead of the courier so more of the road shows, but keep them in the lower-middle of the frame
+    const right = new THREE.Vector3(-Math.cos(this.yaw), 0, Math.sin(this.yaw));
+    this.look.copy(P.anchor || P.root.position).addScaledVector(fwd, 4.5 + Math.min(P.v, 50) * 0.08).addScaledVector(right, 1.6);
+    this.look.y -= 0.3;
     this.isoPos.copy(this.look).add(off);
     this.m.lookAt(this.isoPos, this.look, this.up);
     this.isoQ.setFromRotationMatrix(this.m);

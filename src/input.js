@@ -17,7 +17,7 @@ export class Input {
     addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
     addEventListener('blur', () => { this.keys.clear(); this.releaseStick(); });
 
-    // The stick rests at the bottom centre; a touch anywhere in the lower part of the screen grabs it there.
+    // The stick rests at the bottom left; a touch anywhere in the lower part of the screen grabs it there.
     this.zone = document.getElementById('touch');
     this.stickEl = document.getElementById('stick');
     this.knob = this.stickEl.querySelector('.knob');

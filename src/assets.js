@@ -11,7 +11,7 @@ const MODELS = [
 ];
 const TEXTURES = [
   'road.jpg', 'road2.jpg', 'barrier.jpg', 'concrete_side.jpg', 'ground.jpg', 'facade_a.jpg', 'facade_b.jpg',
-  'facade_c.jpg', 'facade_plain.jpg', 'exit_sign.jpg', 'wood.jpg', 'tank_roof.png', 'hole.png',
+  'facade_c.jpg', 'facade_plain.jpg', 'exit_sign.jpg', 'wood.jpg', 'tank_roof.png', 'hanging_moss.png',
 ];
 const IMAGES = ['ui_logo.png', 'ui_arrow.png'];
 

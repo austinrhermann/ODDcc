@@ -1,16 +1,57 @@
 import * as THREE from 'three';
-import { frameAt, LANE_W, SHOULDER, BARRIER_H, GROUND_Y, SEC } from './track.js';
-import { toonMaterial } from './materials.js';
+import { frameAt, LANE_W, SHOULDER, BARRIER_H, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite } from './track.js';
+import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 
 const CHUNK = 80;
 const ROW = 2;
 const DECK_T = 1.9; // deck thickness (fascia height)
 const BW = 0.45; // barrier width
+const EDGE = SHOULDER + BW; // deck beyond the outer lane edge
 const TUNNEL_H = 6.2;
 const NARROW_H = 2.5;
+const WATER_W = 115; // flood water reaches this far either side of the route
+const MOSS_BANDS = 5; // strands in hanging_moss.png
+const PALM_H = 7.8; // REF palm height at scale 1
 
-/** Builds and streams the freeway around the player in 80 m chunks. */
+// How heavily each district is dressed (chances per 4-6 m of road, per side).
+const DRESS = {
+  canyon: { palms: 0.14, groundPalms: 0.1, trees: 0.05, ferns: 0.35, moss: 0.3 },
+  stack: { palms: 0.24, groundPalms: 0.18, trees: 0.08, ferns: 0.4, moss: 0.4 },
+  flooded: { palms: 0.3, groundPalms: 0.26, trees: 0.1, ferns: 0.45, moss: 0.45 },
+  jungle: { palms: 0.5, groundPalms: 0.42, trees: 0.2, ferns: 0.65, moss: 0.65 },
+};
+
+// Building rows per district, after REF 050_anim.blend: mid-rise blocks packed tight against the
+// decks so the camera looks down onto their roofs (water towers, TV antennas), with a few taller
+// blocks behind. h is total height above the ground; the deck runs 14 m up. Near-left blocks stay
+// below the deck because the camera sits behind and left of the courier.
+const ROWS = {
+  canyon: [
+    { side: 1, gap: [1.2, 4], w: [14, 28], d: [14, 24], h: [12, 30], alley: [1, 4], p: 0.95, mats: [1, 0, 3, 2] },
+    { side: 1, gap: [26, 40], w: [16, 30], d: [16, 26], h: [26, 52], alley: [2, 8], p: 0.8, mats: [1, 3, 2] },
+    { side: -1, gap: [1.5, 5], w: [12, 24], d: [12, 20], h: [7, 14.5], alley: [1, 5], p: 0.9, mats: [0, 2, 3] },
+    { side: -1, gap: [20, 32], w: [14, 28], d: [14, 24], h: [18, 40], alley: [2, 9], p: 0.8, mats: [1, 3, 0] },
+  ],
+  stack: [
+    { side: 1, gap: [4, 12], w: [14, 26], d: [12, 22], h: [10, 26], alley: [4, 14], p: 0.7, mats: [0, 2, 1] },
+    { side: 1, gap: [30, 46], w: [16, 28], d: [14, 24], h: [24, 46], alley: [4, 12], p: 0.6, mats: [1, 3] },
+    { side: -1, gap: [3, 8], w: [10, 20], d: [10, 18], h: [6, 13], alley: [4, 12], p: 0.6, mats: [0, 2, 3] },
+    { side: -1, gap: [24, 38], w: [12, 24], d: [12, 22], h: [16, 36], alley: [4, 12], p: 0.6, mats: [0, 1, 2] },
+  ],
+  flooded: [
+    { side: 1, gap: [5, 14], w: [12, 24], d: [10, 20], h: [10, 26], alley: [6, 20], p: 0.6, mats: [0, 1, 2, 3] },
+    { side: -1, gap: [5, 14], w: [10, 18], d: [8, 16], h: [5, 12], alley: [6, 18], p: 0.5, mats: [0, 2, 3] },
+    { side: -1, gap: [26, 40], w: [12, 24], d: [12, 22], h: [14, 34], alley: [6, 18], p: 0.5, mats: [1, 3] },
+  ],
+  jungle: [
+    { side: 1, gap: [8, 24], w: [10, 20], d: [8, 16], h: [6, 18], alley: [10, 30], p: 0.4, mats: [0, 2, 3] },
+    { side: -1, gap: [6, 20], w: [8, 16], d: [8, 14], h: [4, 10], alley: [10, 30], p: 0.35, mats: [0, 2] },
+    { side: -1, gap: [26, 44], w: [12, 22], d: [12, 20], h: [10, 24], alley: [10, 26], p: 0.3, mats: [1, 3] },
+  ],
+};
+
+/** Builds and streams the freeway and the drowned city around the player in 80 m chunks. */
 export class World {
   constructor(scene, assets, settings) {
     this.scene = scene;
@@ -19,10 +60,17 @@ export class World {
     this.root = new THREE.Group();
     scene.add(this.root);
     this.chunks = new Map();
+    this.crossObjs = new Map();
     this.mats = this.makeMaterials();
+    this.mossGeos = this.makeMossGeos();
+    this.protos = this.makeProtos();
     this.tmp = {};
     this.tmp2 = {};
     this.makeGround();
+    // tall palms and moss trees crowd the deck edge; let the courier show through them too
+    for (const k of ['palm', 'moss_tree']) {
+      this.assets.models[k].traverse((o) => { if (o.isMesh) [].concat(o.material).forEach(enableCutout); });
+    }
   }
 
   makeMaterials() {
@@ -30,25 +78,83 @@ export class World {
     const rep = (t, x, y) => { t = t.clone(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(x, y); t.needsUpdate = true; return t; };
     const road = toonMaterial({ map: rep(T.road, 1, 1) }, { road: true });
     const road2 = toonMaterial({ map: rep(T.road2, 1, 1) }, { road: true });
+    const dbl = { side: THREE.DoubleSide };
+    const facades = ['facade_a', 'facade_b', 'facade_c'].map((k) => enableCutout(toonMaterial({ map: rep(T[k], 1, 1) })));
+    const plain = enableCutout(toonMaterial({ map: rep(T.facade_plain, 1, 1), color: 0xc9c0ad }));
+    const crossRoad = (t) => enableCutout(toonMaterial({ map: rep(t, 1, 1), ...dbl }, { road: true }));
     return {
       road, road2,
-      barrier: toonMaterial({ map: rep(T.barrier, 1, 1) }),
-      side: toonMaterial({ map: rep(T.concrete_side, 1, 1) }),
-      under: toonMaterial({ color: 0x55524c }),
+      barrier: toonMaterial({ map: rep(T.barrier, 1, 1), ...dbl }),
+      side: toonMaterial({ map: rep(T.concrete_side, 1, 1), ...dbl }),
+      under: toonMaterial({ color: 0x55524c, ...dbl }),
+      // crossing highways reuse the deck look but can be seen through around the courier
+      cross: {
+        roads: [crossRoad(T.road), crossRoad(T.road2)],
+        barrier: enableCutout(toonMaterial({ map: rep(T.barrier, 1, 1), ...dbl })),
+        side: enableCutout(toonMaterial({ map: rep(T.concrete_side, 1, 1), ...dbl })),
+        under: enableCutout(toonMaterial({ color: 0x55524c, ...dbl })),
+        pillar: enableCutout(toonMaterial({ map: rep(T.concrete_side, 1, 1), color: 0xcfc8b8 })),
+      },
       tunnel: toonMaterial({ map: rep(T.concrete_side, 1, 1), color: 0xb9b2a4, side: THREE.DoubleSide }),
-      roof: toonMaterial({ map: rep(T.ground, 1, 1) }),
+      roof: toonMaterial({ map: rep(T.ground, 1, 1), side: THREE.DoubleSide }),
       pillar: toonMaterial({ map: rep(T.concrete_side, 1, 1), color: 0xcfc8b8 }),
+      portal: toonMaterial({ map: rep(T.concrete_side, 1, 1), color: 0xcfc8b8, side: THREE.DoubleSide }),
       lamp: new THREE.MeshBasicMaterial({ color: 0xffe7a8, fog: true }),
-      hole: toonMaterial({ map: T.hole, transparent: true, alphaTest: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
-      facades: ['facade_a', 'facade_b', 'facade_c'].map((k) => toonMaterial({ map: rep(T[k], 1, 1) })),
-      plain: toonMaterial({ map: rep(T.facade_plain, 1, 1), color: 0xc9c0ad }),
-      roofTop: toonMaterial({ color: 0x4a4740 }),
+      blds: [...facades, plain],
+      roofTop: enableCutout(toonMaterial({ map: rep(T.ground, 1, 1), color: 0x8a8274 })),
+      antenna: toonMaterial({ color: 0x1b1b1d }),
       wood: toonMaterial({ map: rep(T.wood, 1, 1) }),
       tankRoof: toonMaterial({ map: T.tank_roof }),
       sign: toonMaterial({ map: T.exit_sign }),
       metal: toonMaterial({ color: 0x5d625f }),
       slab: toonMaterial({ map: rep(T.barrier, 1, 1), color: 0xd8d2c4 }),
+      water: toonMaterial({ color: 0x4b4d44 }, { water: true }),
+      // REF moss is black strands whose density lives in alpha: blend it so the wisps show
+      moss: enableCutout(toonMaterial({ name: 'hanging moss', map: T.hanging_moss, transparent: true, depthWrite: false, alphaTest: 0.03, side: THREE.DoubleSide }, { foliage: true })),
     };
+  }
+
+  /** Rooftop props from REF 050: the wooden water tower and a black TV antenna. Instanced per chunk. */
+  makeProtos() {
+    const M = this.mats;
+    const tower = new THREE.Group();
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 3.6, 14), M.wood);
+    barrel.position.y = 3.8;
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(2.5, 1.6, 14), M.tankRoof);
+    cap.position.y = 6.4;
+    tower.add(barrel, cap);
+    const leg = new THREE.BoxGeometry(0.22, 2.1, 0.22);
+    for (let i = 0; i < 4; i++) {
+      const m = new THREE.Mesh(leg, M.metal);
+      m.position.set(Math.cos(i * 1.57 + 0.78) * 1.6, 1.05, Math.sin(i * 1.57 + 0.78) * 1.6);
+      tower.add(m);
+    }
+    const antenna = new THREE.Group();
+    const bar = (w, h, d, x, y, z, rz = 0) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), M.antenna);
+      m.position.set(x, y, z);
+      m.rotation.z = rz;
+      antenna.add(m);
+    };
+    bar(0.08, 5.2, 0.08, 0, 2.6, 0);
+    bar(0.05, 0.05, 2.6, 0, 4.4, 0);
+    [2.6, 2.2, 1.8, 1.4].forEach((w, i) => bar(w, 0.05, 0.05, 0, 3.4 + i * 0.5, -0.9 + i * 0.6));
+    bar(0.04, 3.4, 0.04, 0.9, 1.6, 0, 0.32);
+    bar(0.04, 3.4, 0.04, -0.9, 1.6, 0, -0.32);
+    return { tower, antenna };
+  }
+
+  /** One plane per moss strand, anchored at its top edge, UVs on that strand's band of the texture. */
+  makeMossGeos() {
+    const out = [];
+    for (let b = 0; b < MOSS_BANDS; b++) {
+      const g = new THREE.PlaneGeometry(1, 1);
+      g.translate(0, -0.5, 0);
+      const uv = g.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setX(i, (b + 0.08 + uv.getX(i) * 0.84) / MOSS_BANDS);
+      out.push(g);
+    }
+    return out;
   }
 
   makeGround() {
@@ -68,31 +174,50 @@ export class World {
     this.clear();
     this.L = L;
     this.roadMat = L.level % 2 ? this.mats.road : this.mats.road2;
+    this.crossRoad = this.mats.cross.roads[L.level % 2];
     this.hazardObjs = [];
+    // footprint polyline of each twin deck, for keeping buildings, palms and pillars off it
+    const v = new THREE.Vector3();
+    for (const par of L.parallels) {
+      par.pts = [];
+      for (let s = par.s0; s <= par.s1; s += 3) {
+        this.parCenter(par, s, v);
+        par.pts.push({ x: v.x, z: v.z, s, r: par.lanes * LANE_W / 2 + EDGE });
+      }
+    }
   }
 
   clear() {
-    for (const c of this.chunks.values()) this.disposeChunk(c);
+    for (const c of this.chunks.values()) this.disposeGroup(c.group);
+    for (const g of this.crossObjs.values()) this.disposeGroup(g);
     this.chunks.clear();
+    this.crossObjs.clear();
   }
 
-  disposeChunk(c) {
-    this.root.remove(c.group);
-    c.group.traverse((o) => {
+  disposeGroup(group) {
+    this.root.remove(group);
+    group.traverse((o) => {
       if (o.isMesh && o.userData.ownGeo) o.geometry.dispose();
       if (o.isInstancedMesh) o.dispose();
     });
   }
 
-  /** Stream chunks around s. Builds at most one chunk per call to avoid frame spikes. */
+  /** Stream chunks and crossings around s. Builds at most one piece per call to avoid frame spikes. */
   update(s, playerPos) {
     const L = this.L;
     if (!L) return;
+    toonUniforms.uTime.value = performance.now() / 1000;
     const first = Math.max(0, Math.floor((s - 70) / CHUNK));
     const last = Math.min(Math.floor((L.n - 2) / CHUNK), Math.floor((s + 300) / CHUNK));
-    for (const [k, c] of this.chunks) if (k < first || k > last) { this.disposeChunk(c); this.chunks.delete(k); }
+    for (const [k, c] of this.chunks) if (k < first || k > last) { this.disposeGroup(c.group); this.chunks.delete(k); }
+    let built = false;
     for (let k = first; k <= last; k++) {
-      if (!this.chunks.has(k)) { this.chunks.set(k, this.buildChunk(k)); break; }
+      if (!this.chunks.has(k)) { this.chunks.set(k, this.buildChunk(k)); built = true; break; }
+    }
+    for (const c of L.crossings) {
+      const live = c.s > s - 130 && c.s < s + 330;
+      if (live && !this.crossObjs.has(c) && !built) { this.crossObjs.set(c, this.buildCrossing(c)); built = true; }
+      else if (!live && this.crossObjs.has(c)) { this.disposeGroup(this.crossObjs.get(c)); this.crossObjs.delete(c); }
     }
     // ground follows the player on a texture-aligned grid so it doesn't swim
     const g = 960 / 24;
@@ -101,7 +226,7 @@ export class World {
   }
 
   prewarm(s) {
-    for (let i = 0; i < 6; i++) this.update(s, this.frame(s).pos);
+    for (let i = 0; i < 10; i++) this.update(s, this.frame(s).pos);
   }
 
   frame(s, out = this.tmp) { return frameAt(this.L, s, out); }
@@ -118,6 +243,8 @@ export class World {
     return h;
   }
 
+  inTunnel(s) { return this.L.sections.some((sc) => sc.type === SEC.TUNNEL && s > sc.s0 - 4 && s < sc.s1 + 4); }
+
   buildChunk(k) {
     const L = this.L;
     const s0 = k * CHUNK;
@@ -127,10 +254,14 @@ export class World {
     const rng = mulberry32((L.seed * 7919 + k * 104729) >>> 0);
 
     group.add(this.buildRoad(s0, s1));
+    this.buildParallels(group, s0, s1, rng);
     this.buildTunnels(group, s0, s1);
     this.buildPillars(group, s0, s1);
     this.buildHazards(group, s0, s1);
-    this.buildScenery(group, s0, s1, rng);
+    const foot = [];
+    this.buildCity(group, s0, s1, rng, foot);
+    this.buildWater(group, s0, s1);
+    this.buildScenery(group, s0, s1, rng, foot);
     this.buildSetPieces(group, s0, s1);
     this.root.add(group);
     return { group, s0, s1 };
@@ -138,79 +269,164 @@ export class World {
 
   // ---------------- road deck, barriers, fascia ----------------
   buildRoad(s0, s1) {
-    const pos = [], nor = [], uv = [], road = [], idx = [];
-    const bPos = [], bNor = [], bUv = [], bIdx = [];
-    const fPos = [], fNor = [], fUv = [], fIdx = [];
-    const uPos = [], uNor = [], uIdx = [];
+    const L = this.L;
     const F = this.tmp;
-    const rows = [];
-    for (let s = s0; s <= s1 + 0.001; s += ROW) rows.push(Math.min(s, s1));
-    if (rows[rows.length - 1] < s1) rows.push(s1);
-    const quad = (I, a) => { I.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); };
-
-    rows.forEach((s, r) => {
-      frameAt(this.L, s, F);
-      const w = F.half + SHOULDER;
-      const y = F.pos.y;
-      const P = (x, dy) => [F.pos.x + F.right.x * x, y + dy, F.pos.z + F.right.z * x];
-      // deck top
-      pos.push(...P(-w, 0), ...P(w, 0));
-      nor.push(0, 1, 0, 0, 1, 0);
-      uv.push(0, 0, 1, 0);
-      road.push(-SHOULDER, F.lanes, s, 2 * F.half + SHOULDER, F.lanes, s);
-      // barriers: inner face, top (texture barrier) per side; outer fascia (concrete side)
-      const H = this.barrierHeight(s);
-      for (const side of [-1, 1]) {
-        const xi = side * w, xo = side * (w + BW);
-        const n = [-side * F.right.x, 0, -side * F.right.z];
-        const v = s / 6;
-        bPos.push(...P(xi, 0), ...P(xi, H)); bNor.push(...n, ...n); bUv.push(0, v, 0.55, v);
-        bPos.push(...P(xi, H), ...P(xo, H)); bNor.push(0, 1, 0, 0, 1, 0); bUv.push(0.55, v, 0.75, v);
-        const no = [side * F.right.x, 0, side * F.right.z];
-        fPos.push(...P(xo, H), ...P(xo, -DECK_T)); fNor.push(...no, ...no); fUv.push(0, v, 1, v);
+    const near = (list) => list.filter((g) => g.s1 > s0 - 8 && g.s0 < s1 + 8);
+    const gaps = near(L.gaps), edges = near(L.edges);
+    // finer rows where the deck is broken, so the jagged outline reads
+    const fine = (s) => gaps.some((g) => s > g.s0 - 1.5 && s < g.s1 + 1.5) || edges.some((e) => s > e.s0 - 1.5 && s < e.s1 + 1.5);
+    const S = [];
+    for (let s = s0; s < s1; s += fine(s) ? 0.5 : ROW) S.push(s);
+    for (const g of [...gaps, ...edges]) for (const k of [g.s0, g.s1]) if (k > s0 && k < s1) S.push(k);
+    S.push(s1);
+    S.sort((a, b) => a - b);
+    const rows = S.filter((s, i) => i === 0 || s - S[i - 1] > 0.05).map((s) => {
+      frameAt(L, s, F);
+      const row = { pos: F.pos.clone(), right: F.right.clone(), half: F.half, lanes: F.lanes, s, H: this.barrierHeight(s) };
+      const g = gaps.find((q) => s >= q.s0 - 6 && s <= q.s1 + 6);
+      if (g) {
+        row.split = gapSpan(g, s) || [g.xc, g.xc];
+        row.holeRow = s >= g.s0 && s <= g.s1;
       }
-      uPos.push(...P(-w - BW, -DECK_T), ...P(w + BW, -DECK_T)); uNor.push(0, -1, 0, 0, -1, 0);
-      if (r > 0) {
-        quad(idx, (r - 1) * 2);
-        // 4 strips (left inner, left top, right inner, right top) each 2 verts per row
-        for (let st = 0; st < 4; st++) {
-          const a = (r - 1) * 8 + st * 2, b = r * 8 + st * 2;
-          bIdx.push(a, b, a + 1, a + 1, b, b + 1);
-        }
-        for (let st = 0; st < 2; st++) {
-          const a = (r - 1) * 4 + st * 2, b = r * 4 + st * 2;
-          fIdx.push(a, b, a + 1, a + 1, b, b + 1);
-        }
-        uIdx.push((r - 1) * 2, (r - 1) * 2 + 1, r * 2, r * 2, (r - 1) * 2 + 1, r * 2 + 1);
+      for (const e of edges) {
+        const bite = edgeBite(e, s);
+        const broken = s >= e.s0 - 0.6 && s <= e.s1 + 0.6;
+        if (e.side < 0) { row.biteL = (row.biteL || 0) + bite; if (broken) row.barL = false; }
+        else { row.biteR = (row.biteR || 0) + bite; if (broken) row.barR = false; }
       }
+      return row;
     });
+    return this.deckMeshes(rows, { road: this.roadMat, barrier: this.mats.barrier, side: this.mats.side, under: this.mats.under });
+  }
 
+  /**
+   * Deck top (lane-mapped road texture), barriers, outer fascia and underside along a list of rows.
+   * Rows may carry a hole (`split` = [x0, x1], `holeRow`) and broken edges (`biteL/R`, `barL/R` false).
+   */
+  deckMeshes(rows, M) {
+    const top = new Buf(), bar = new Buf(), fas = new Buf(), und = new Buf();
+    const V = (R, x, dy) => [R.pos.x + R.right.x * x, R.pos.y + dy, R.pos.z + R.right.z * x];
+    const UP = [0, 1, 0], DOWN = [0, -1, 0];
+    const lay = rows.map((R) => {
+      const w = R.half + SHOULDER;
+      const xl = -w + (R.biteL || 0), xr = w - (R.biteR || 0);
+      const sp = R.split || [(xl + xr) / 2, (xl + xr) / 2];
+      return { xl, xr, h0: sp[0], h1: sp[1], barL: R.barL !== false, barR: R.barR !== false, hole: !!R.holeRow };
+    });
+    for (let r = 1; r < rows.length; r++) {
+      const A = rows[r - 1], B = rows[r], a = lay[r - 1], b = lay[r];
+      const ra = (x) => [x + A.half, A.lanes, A.s], rb = (x) => [x + B.half, B.lanes, B.s];
+      const strip = (buf, y, xa0, xa1, xb0, xb1, n, road) => buf.quad(V(A, xa0, y), V(A, xa1, y), V(B, xb0, y), V(B, xb1, y), n, null,
+        road ? [ra(xa0), ra(xa1), rb(xb0), rb(xb1)] : null);
+      const midOpen = a.hole && b.hole;
+      const midW = Math.max(a.h1 - a.h0, b.h1 - b.h0);
+      // deck top, split around a hole
+      strip(top, 0, a.xl, a.h0, b.xl, b.h0, UP, true);
+      strip(top, 0, a.h1, a.xr, b.h1, b.xr, UP, true);
+      if (!midOpen && midW > 1e-3) strip(top, 0, a.h0, a.h1, b.h0, b.h1, UP, true);
+      // underside
+      const ul = (l) => l.xl - (l.barL ? BW : 0), ur = (l) => l.xr + (l.barR ? BW : 0);
+      strip(und, -DECK_T, ul(a), a.h0, ul(b), b.h0, DOWN);
+      strip(und, -DECK_T, a.h1, ur(a), b.h1, ur(b), DOWN);
+      if (!midOpen && midW > 1e-3) strip(und, -DECK_T, a.h0, a.h1, b.h0, b.h1, DOWN);
+      const va = A.s / 6, vb = B.s / 6;
+      const WALL_UV = [[0, va], [1, va], [0, vb], [1, vb]];
+      // broken slab thickness around the hole
+      if (midOpen) {
+        fas.quad(V(A, a.h0, 0), V(A, a.h0, -DECK_T), V(B, b.h0, 0), V(B, b.h0, -DECK_T), [A.right.x, 0, A.right.z], null, null, WALL_UV);
+        fas.quad(V(A, a.h1, 0), V(A, a.h1, -DECK_T), V(B, b.h1, 0), V(B, b.h1, -DECK_T), [-A.right.x, 0, -A.right.z], null, null, WALL_UV);
+      }
+      for (const side of [-1, 1]) {
+        const has = (l) => (side < 0 ? l.barL : l.barR);
+        const xi = (l) => (side < 0 ? l.xl : l.xr);
+        const xo = (l) => xi(l) + side * BW;
+        const nIn = [-side * A.right.x, 0, -side * A.right.z];
+        const nOut = [side * A.right.x, 0, side * A.right.z];
+        if (has(a) && has(b)) {
+          bar.quad(V(A, xi(a), 0), V(A, xi(a), A.H), V(B, xi(b), 0), V(B, xi(b), B.H), nIn, null, null, [[0, va], [0.55, va], [0, vb], [0.55, vb]]);
+          bar.quad(V(A, xi(a), A.H), V(A, xo(a), A.H), V(B, xi(b), B.H), V(B, xo(b), B.H), UP, null, null, [[0.55, va], [0.75, va], [0.55, vb], [0.75, vb]]);
+        } else if (has(a) !== has(b)) {
+          // snapped-off end of the barrier
+          const R = has(a) ? A : B, l = has(a) ? a : b;
+          const f = has(a) ? 1 : -1;
+          const n = [R.right.z * f, 0, -R.right.x * f];
+          bar.quad(V(R, xi(l), 0), V(R, xo(l), 0), V(R, xi(l), R.H), V(R, xo(l), R.H), n, null, null, [[0, 0], [0.2, 0], [0, 0.3], [0.2, 0.3]]);
+        }
+        // outer fascia from the barrier top (or the broken lip) down to the soffit
+        const fx = (l) => (has(l) ? xo(l) : xi(l));
+        const fy = (R, l) => (has(l) ? R.H : 0);
+        fas.quad(V(A, fx(a), fy(A, a)), V(A, fx(a), -DECK_T), V(B, fx(b), fy(B, b)), V(B, fx(b), -DECK_T), nOut, null, null, WALL_UV);
+      }
+    }
     const g = new THREE.Group();
-    const mk = (P, N, U, I, mat, extra) => {
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
-      if (U) geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
-      if (extra) geo.setAttribute('aRoad', new THREE.Float32BufferAttribute(extra, 3));
-      geo.setIndex(I);
-      // the index order above produces consistent winding per strip; render both sides for safety
-      const m = new THREE.Mesh(geo, mat);
-      m.userData.ownGeo = true;
-      m.receiveShadow = true;
-      m.castShadow = mat !== this.roadMat;
-      g.add(m);
-      return m;
-    };
-    mk(pos, nor, uv, idx, this.roadMat, road);
-    mk(bPos, bNor, bUv, bIdx, this.mats.barrier);
-    mk(fPos, fNor, fUv, fIdx, this.mats.side);
-    mk(uPos, uNor, null, uIdx, this.mats.under);
-    // Strip winding differs per side; double-side the vertical pieces.
-    this.mats.barrier.side = THREE.DoubleSide;
-    this.mats.side.side = THREE.DoubleSide;
-    this.mats.under.side = THREE.DoubleSide;
-    this.roadMat.side = THREE.DoubleSide;
+    M.road.side = THREE.DoubleSide;
+    g.add(top.mesh(M.road, false), bar.mesh(M.barrier, true), fas.mesh(M.side, true), und.mesh(M.under, true));
     return g;
+  }
+
+  // ---------------- twin decks beside the route (REF 050 interchange) ----------------
+  /** Centre of a twin deck at route position s: alongside in the middle, peeling away and down to the ground at both ends. */
+  parCenter(par, s, out) {
+    const F = frameAt(this.L, s, this.tmp2);
+    const ph = par.lanes * LANE_W / 2;
+    const u = Math.max(smooth01((par.s0 + par.peel - s) / par.peel), smooth01((s - (par.s1 - par.peel)) / par.peel));
+    out.copy(F.pos).addScaledVector(F.right, par.side * (F.half + EDGE + par.gap + ph + EDGE + 34 * u * u));
+    out.y = F.pos.y + par.dy + (GROUND_Y - F.pos.y - par.dy) * smooth01(u * 1.12);
+    return out;
+  }
+
+  buildParallels(group, s0, s1, rng) {
+    const A = this.assets.models;
+    const up = new THREE.Vector3(0, 1, 0);
+    for (const par of this.L.parallels) {
+      const a = Math.max(s0, par.s0), b = Math.min(s1, par.s1);
+      if (b <= a) continue;
+      const ph = par.lanes * LANE_W / 2;
+      const S = [];
+      for (let s = a; s < b; s += ROW) S.push(s);
+      S.push(b);
+      const t0 = new THREE.Vector3(), t1 = new THREE.Vector3();
+      const frame = (s) => {
+        const pos = this.parCenter(par, s, new THREE.Vector3());
+        this.parCenter(par, Math.min(par.s1, s + 0.5), t1).sub(this.parCenter(par, Math.max(par.s0, s - 0.5), t0));
+        t1.y = 0;
+        t1.normalize();
+        return { pos, right: new THREE.Vector3(-t1.z, 0, t1.x), fwd: t1.clone() };
+      };
+      const rows = S.map((s) => {
+        const f = frame(s);
+        return { pos: f.pos, right: f.right, half: ph, lanes: par.lanes, s: s + 1000, H: BARRIER_H };
+      });
+      const X = this.mats.cross;
+      group.add(this.deckMeshes(rows, { road: this.crossRoad, barrier: X.barrier, side: X.side, under: X.under }));
+
+      // pillars to the ground, staggered from the route's bents
+      const pil = [];
+      for (let s = Math.ceil((a - 12) / 36) * 36 + 12; s < b; s += 36) {
+        const f = frame(s);
+        const top = f.pos.y - DECK_T;
+        if (top - GROUND_Y < 2 || this.inCrossing(f.pos.x, f.pos.z, 2, s)) continue;
+        const yaw = Math.atan2(f.fwd.x, f.fwd.z);
+        for (const x of [-ph * 0.55, ph * 0.55]) pil.push({ x: f.pos.x + f.right.x * x, z: f.pos.z + f.right.z * x, h: top - GROUND_Y, yaw, top });
+        pil.push({ x: f.pos.x, z: f.pos.z, h: 1.1, yaw, top, beam: ph * 2 + 1 });
+      }
+      if (pil.length) group.add(this.pillarMesh(pil, X.pillar));
+
+      // abandoned traffic on the flat middle stretch, often nose to tail like REF 050
+      const cars = { car_sedan: [], car_suv: [], truck: [] };
+      const r = mulberry32((par.seed + Math.floor(a) * 31) >>> 0);
+      for (let s = Math.max(a, par.s0 + par.peel); s < Math.min(b, par.s1 - par.peel); s += r.range(6, 11)) {
+        if (!r.chance(0.42)) continue;
+        const f = frame(s);
+        const model = r.weighted({ car_sedan: 6, car_suv: 4, truck: 0.8 });
+        const lane = r.int(0, par.lanes - 1);
+        const x = -ph + (lane + 0.5) * LANE_W + r.range(-0.4, 0.4);
+        const p = f.pos.clone().addScaledVector(f.right, x);
+        const yaw = Math.atan2(f.fwd.x, f.fwd.z) + (r.chance(0.2) ? Math.PI : 0) + r.range(-0.3, 0.3);
+        cars[model].push(new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(up, yaw), new THREE.Vector3(1, 1, 1)));
+      }
+      for (const k of Object.keys(cars)) if (cars[k].length) group.add(instanceScene(A[k], cars[k]));
+    }
   }
 
   buildTunnels(group, s0, s1) {
@@ -226,7 +442,7 @@ export class World {
       for (let s = a; s <= b + 0.001; s += ROW, r++) {
         const ss = Math.min(s, b);
         frameAt(this.L, ss, F);
-        const w = F.half + SHOULDER + BW;
+        const w = F.half + EDGE;
         const y = F.pos.y;
         const p = (x, dy) => [F.pos.x + F.right.x * x, y + dy, F.pos.z + F.right.z * x];
         const v = ss / 6;
@@ -263,7 +479,6 @@ export class World {
       rg.setAttribute('uv', new THREE.Float32BufferAttribute(RU, 2));
       rg.setIndex(RI);
       const roof = new THREE.Mesh(rg, this.mats.roof);
-      roof.material.side = THREE.DoubleSide;
       roof.userData.ownGeo = true;
       roof.castShadow = true;
       roof.receiveShadow = true;
@@ -272,12 +487,11 @@ export class World {
       for (const edge of [sc.s0, sc.s1]) {
         if (edge < s0 || edge > s1) continue;
         frameAt(this.L, edge, F);
-        const w = F.half + SHOULDER + BW + 0.6;
-        const portal = new THREE.Mesh(new THREE.PlaneGeometry(w * 2, TUNNEL_H + 0.7 - TUNNEL_H + 1.4), this.mats.pillar);
+        const w = F.half + EDGE + 0.6;
+        const portal = new THREE.Mesh(new THREE.PlaneGeometry(w * 2, 1.4), this.mats.portal);
         portal.userData.ownGeo = true;
-        portal.position.copy(F.pos).addScaledVector(new THREE.Vector3(0, 1, 0), TUNNEL_H + 0.35 - 0.7);
+        portal.position.copy(F.pos).y += TUNNEL_H + 0.35 - 0.7;
         portal.rotation.y = F.heading;
-        portal.material.side = THREE.DoubleSide;
         group.add(portal);
       }
       if (lamps.length) {
@@ -299,22 +513,221 @@ export class World {
       if (h < 2) continue;
       const xs = F.half > 6 ? [-F.half * 0.55, F.half * 0.55] : [0];
       for (const x of xs) list.push({ x: F.pos.x + F.right.x * x, z: F.pos.z + F.right.z * x, h, yaw: F.heading, top: F.pos.y - DECK_T });
-      // cross beam
       list.push({ x: F.pos.x, z: F.pos.z, h: 1.1, yaw: F.heading, top: F.pos.y - DECK_T, beam: F.half * 2 + 1 });
     }
-    if (!list.length) return;
-    const geo = new THREE.BoxGeometry(1, 1, 1);
-    const im = new THREE.InstancedMesh(geo, this.mats.pillar, list.length);
-    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), T = new THREE.Vector3();
+    if (list.length) group.add(this.pillarMesh(list, this.mats.pillar));
+  }
+
+  pillarMesh(list, mat) {
+    const geo = this.boxGeo || (this.boxGeo = new THREE.BoxGeometry(1, 1, 1));
+    const im = new THREE.InstancedMesh(geo, mat, list.length);
+    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), T = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
     list.forEach((p, i) => {
-      Q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.yaw);
-      if (p.beam) { S.set(p.beam, p.h, 1.6); T.set(p.x, p.top - p.h / 2, p.z); }
-      else { S.set(2.2, p.h, 1.7); T.set(p.x, p.top - p.h / 2, p.z); }
+      Q.setFromAxisAngle(Y, p.yaw);
+      if (p.beam) S.set(p.beam, p.h, 1.6); else S.set(2.2, p.h, 1.7);
+      T.set(p.x, p.top - p.h / 2, p.z);
       im.setMatrixAt(i, M.compose(T, Q, S));
     });
     im.castShadow = true;
     im.receiveShadow = true;
-    group.add(im);
+    return im;
+  }
+
+  // ---------------- crossing highways ----------------
+  crossingFrame(c) {
+    const F = frameAt(this.L, c.s, {});
+    const fwd = new THREE.Vector3(Math.sin(c.ang), 0, Math.cos(c.ang));
+    const right = new THREE.Vector3(-Math.cos(c.ang), 0, Math.sin(c.ang));
+    const C = F.pos.clone();
+    C.y += c.dy;
+    return { C, fwd, right, half: c.lanes * LANE_W / 2, mainHalf: F.half + EDGE };
+  }
+
+  buildCrossing(c) {
+    const g = new THREE.Group();
+    const rng = mulberry32(c.seed);
+    const A = this.assets.models;
+    const { C, fwd, right, half, mainHalf } = this.crossingFrame(c);
+    const rows = [];
+    for (let t = -c.lenL; t <= c.lenR + 0.01; t += 4) rows.push({ pos: C.clone().addScaledVector(fwd, t), right, half, lanes: c.lanes, s: t + 500, H: BARRIER_H });
+    const X = this.mats.cross;
+    g.add(this.deckMeshes(rows, { road: this.crossRoad, barrier: X.barrier, side: X.side, under: X.under }));
+
+    // pillars down to the ground (or into the flood), clear of the route's deck
+    const yaw = c.ang;
+    const pil = [];
+    const top = C.y - DECK_T;
+    for (let t = -c.lenL + 8; t <= c.lenR - 8; t += 30) {
+      if (Math.abs(t) < mainHalf + 4) continue;
+      const base = C.clone().addScaledVector(fwd, t);
+      if (!this.clearOfRoute(base.x, base.z, 2, c.s, c)) continue;
+      const xs = half > 5 ? [-half * 0.55, half * 0.55] : [0];
+      for (const x of xs) pil.push({ x: base.x + right.x * x, z: base.z + right.z * x, h: top - GROUND_Y, yaw, top });
+      pil.push({ x: base.x, z: base.z, h: 1.1, yaw, top, beam: half * 2 + 1 });
+    }
+    if (pil.length) g.add(this.pillarMesh(pil, X.pillar));
+
+    // collapsed ends: the deck snapped and the last slab hangs down
+    for (const [len, dir] of [[c.lenL, -1], [c.lenR, 1]]) {
+      if (len > 100) continue;
+      const slab = new THREE.Mesh(this.boxGeo || (this.boxGeo = new THREE.BoxGeometry(1, 1, 1)), X.side);
+      slab.scale.set(half * 2 + EDGE * 2, DECK_T * 0.6, 10);
+      const end = C.clone().addScaledVector(fwd, dir * (len + 4.2));
+      slab.position.copy(end).y -= 2.6;
+      slab.rotation.order = 'YXZ';
+      slab.rotation.set(dir * 0.5, yaw, rng.range(-0.15, 0.15));
+      slab.castShadow = slab.receiveShadow = true;
+      g.add(slab);
+    }
+
+    // abandoned cars, ferns and hanging moss on the crossing
+    const cars = [], ferns = [[], [], [], []], moss = [...Array(MOSS_BANDS)].map(() => []);
+    const up = new THREE.Vector3(0, 1, 0);
+    const mat4 = (p, yw, s) => new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(up, yw), new THREE.Vector3(s, s, s));
+    for (let i = rng.int(1, 3); i > 0; i--) {
+      const t = (rng.chance(0.5) ? -1 : 1) * rng.range(mainHalf + 10, 70);
+      if (t < -c.lenL + 6 || t > c.lenR - 6) continue;
+      const p = C.clone().addScaledVector(fwd, t).addScaledVector(right, rng.range(-half + 1.2, half - 1.2));
+      cars.push(mat4(p, yaw + (rng.chance(0.5) ? 0 : Math.PI) + rng.range(-0.5, 0.5), 1));
+    }
+    const dr = DRESS[c.kind] || DRESS.stack;
+    for (let t = -c.lenL; t < c.lenR; t += 4) {
+      const p0 = C.clone().addScaledVector(fwd, t);
+      for (const side of [-1, 1]) {
+        if (rng.chance(dr.ferns * 0.8)) {
+          const p = p0.clone().addScaledVector(right, side * (half + SHOULDER * 0.4));
+          ferns[rng.int(0, 3)].push(mat4(p, rng.range(0, 6.28), rng.range(0.9, 1.6)));
+        }
+        if (rng.chance(dr.moss)) moss[rng.int(0, MOSS_BANDS - 1)].push(this.mossMatrix(p0, right, side, half, BARRIER_H, rng));
+      }
+    }
+    if (cars.length) g.add(instanceScene(A.car_sedan, cars));
+    ['fern_1', 'fern_2', 'fern_1_002', 'fern_2_002'].forEach((k, i) => { if (ferns[i].length) g.add(instanceScene(A[k], ferns[i])); });
+    this.addMoss(g, moss);
+    this.root.add(g);
+    return g;
+  }
+
+  /** Is a footprint of radius r at (x, z) clear of the route deck, the twin decks and every crossing deck nearby? */
+  clearOfRoute(x, z, r, sHint, skip = null) {
+    const L = this.L;
+    const a = Math.max(0, Math.floor(sHint - 170)), b = Math.min(L.n - 1, Math.ceil(sHint + 170));
+    for (let i = a; i <= b; i += 3) {
+      const lim = L.lanes[i] * LANE_W / 2 + EDGE + r;
+      const dx = x - L.px[i], dz = z - L.pz[i];
+      if (dx * dx + dz * dz < lim * lim) return false;
+    }
+    return this.clearOfPar(x, z, r, sHint) && !this.inCrossing(x, z, r, sHint, skip);
+  }
+
+  clearOfPar(x, z, r, sHint) {
+    for (const par of this.L.parallels) {
+      if (par.s1 < sHint - 220 || par.s0 > sHint + 220) continue;
+      for (const pt of par.pts) {
+        const lim = pt.r + r;
+        const dx = x - pt.x, dz = z - pt.z;
+        if (dx * dx + dz * dz < lim * lim) return false;
+      }
+    }
+    return true;
+  }
+
+  inCrossing(x, z, r, sHint, skip = null) {
+    for (const c of this.L.crossings) {
+      if (c === skip || Math.abs(c.s - sHint) > 260) continue;
+      const cf = c.frame || (c.frame = this.crossingFrame(c));
+      const dx = x - cf.C.x, dz = z - cf.C.z;
+      const t = dx * cf.fwd.x + dz * cf.fwd.z;
+      if (t < -c.lenL - 12 - r || t > c.lenR + 12 + r) continue;
+      const lat = Math.abs(dx * cf.right.x + dz * cf.right.z);
+      if (lat < cf.half + EDGE + r + 2) return true;
+    }
+    return false;
+  }
+
+  // ---------------- city blocks ----------------
+  buildCity(group, s0, s1, rng, foot) {
+    const L = this.L;
+    const F = this.tmp;
+    const buckets = this.mats.blds.map(() => newBucket());
+    const roofB = newBucket();
+    const roofs = [];
+    Object.keys(ROWS).forEach((kind, ki) => {
+      ROWS[kind].forEach((row, ri) => {
+        // each row walks the chunk; it only places buildings while inside a district of its kind
+        const rr = mulberry32((L.seed * 31 + Math.floor(s0) * 13 + ri * 977 + ki * 7919) >>> 0);
+        let cur = s0 + rr.range(0, 8);
+        while (cur < s1) {
+          const D = districtAt(L, cur);
+          if (D.kind !== kind) { cur += 6; continue; }
+          const w = rr.range(...row.w), d = rr.range(...row.d);
+          const sc = cur + w / 2;
+          cur += w + rr.range(...row.alley);
+          if (sc >= s1 || sc > L.rampDownS - 30 || !rr.chance(row.p)) continue;
+          frameAt(L, sc, F);
+          const gap = rr.range(...row.gap);
+          const lat = row.side * (F.half + EDGE + gap + d / 2);
+          const p = F.pos.clone().addScaledVector(F.right, lat);
+          const r = Math.hypot(w, d) / 2;
+          if (foot.some((f) => Math.hypot(f.x - p.x, f.z - p.z) < (f.r + r) * 0.72)) continue;
+          if (!this.clearOfRoute(p.x, p.z, r * 0.92, sc)) continue;
+          const h = rr.range(...row.h);
+          const yaw = F.heading + rr.range(-0.12, 0.12);
+          addBox(buckets[rr.pick(row.mats)], roofB, p, GROUND_Y, w, h, d, yaw);
+          foot.push({ x: p.x, z: p.z, r });
+          roofs.push({ p, y: GROUND_Y + h, w, d, yaw, deck: F.pos.y });
+        }
+      });
+    });
+    buckets.forEach((b, i) => { if (b.idx.length) group.add(bucketMesh(b, this.mats.blds[i])); });
+    if (roofB.idx.length) group.add(bucketMesh(roofB, this.mats.roofTop));
+
+    // water towers and TV antennas on the roofs the camera looks down onto
+    const towers = [], antennas = [];
+    const up = new THREE.Vector3(0, 1, 0);
+    for (const b of roofs) {
+      if (b.y < b.deck - 11 || b.y > b.deck + 24) continue;
+      const along = new THREE.Vector3(Math.sin(b.yaw), 0, Math.cos(b.yaw)), across = new THREE.Vector3(-Math.cos(b.yaw), 0, Math.sin(b.yaw));
+      const spot = () => b.p.clone().addScaledVector(along, rng.range(-0.3, 0.3) * b.w).addScaledVector(across, rng.range(-0.3, 0.3) * b.d).setY(b.y);
+      if (b.w > 9 && b.d > 9 && rng.chance(0.42) && towers.length < 8) {
+        const sc = rng.range(0.85, 1.25);
+        towers.push(new THREE.Matrix4().compose(spot(), new THREE.Quaternion().setFromAxisAngle(up, rng.range(0, 6.28)), new THREE.Vector3(sc, sc, sc)));
+      }
+      if (rng.chance(0.38) && antennas.length < 10) {
+        const sc = rng.range(0.8, 1.3);
+        antennas.push(new THREE.Matrix4().compose(spot(), new THREE.Quaternion().setFromAxisAngle(up, rng.range(0, 6.28)), new THREE.Vector3(sc, sc, sc)));
+      }
+    }
+    if (towers.length) group.add(instanceScene(this.protos.tower, towers));
+    if (antennas.length) group.add(instanceScene(this.protos.antenna, antennas));
+  }
+
+  // ---------------- flood water ----------------
+  buildWater(group, s0, s1) {
+    const L = this.L;
+    const F = this.tmp;
+    const P = [], N = [], I = [];
+    let prevWet = false, r = 0;
+    for (let s = s0; s <= s1 + 0.001; s += 4) {
+      const ss = Math.min(s, s1);
+      frameAt(L, ss, F);
+      // no water where the deck runs down to street level (on-ramp, off-ramp, exit)
+      const wet = districtAt(L, ss).wet && F.pos.y > WATER_Y + 3 && ss < L.rampDownS - 40;
+      for (const x of [-WATER_W, WATER_W]) { P.push(F.pos.x + F.right.x * x, WATER_Y, F.pos.z + F.right.z * x); N.push(0, 1, 0); }
+      if (r > 0 && wet && prevWet) { const a = (r - 1) * 2; I.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+      prevWet = wet;
+      r++;
+    }
+    if (!I.length) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+    geo.setIndex(I);
+    const m = new THREE.Mesh(geo, this.mats.water);
+    this.mats.water.side = THREE.DoubleSide;
+    m.userData.ownGeo = true;
+    m.receiveShadow = true;
+    group.add(m);
   }
 
   // ---------------- hazards ----------------
@@ -325,80 +738,99 @@ export class World {
       if (hz.s < s0 || hz.s >= s1) continue;
       frameAt(this.L, hz.s, F);
       const p = F.pos.clone().addScaledVector(F.right, hz.x);
-      let obj;
-      if (hz.type === 'hole') {
-        obj = new THREE.Mesh(this.holeGeo || (this.holeGeo = new THREE.PlaneGeometry(3.4, 2.8)), this.mats.hole);
-        obj.rotation.set(-Math.PI / 2, 0, F.heading + hz.rot);
-        obj.position.copy(p).y += 0.03;
-        obj.receiveShadow = true;
-      } else {
-        obj = new THREE.Group();
-        const car = A[hz.model].clone(true);
-        car.rotation.y = hz.rot;
-        obj.add(car);
-        if (hz.type === 'ramp') {
-          // broken highway slab leaned onto the wreck = jump
-          const slab = new THREE.Mesh(this.slabGeo || (this.slabGeo = new THREE.BoxGeometry(2.3, 0.28, 6.4)), this.mats.slab);
-          const rise = hz.model === 'car_suv' ? 1.75 : 1.25;
-          const ang = Math.atan2(rise, 5.6);
-          slab.rotation.x = -ang;
-          slab.position.set(0, rise / 2 + 0.05, -2.6);
-          slab.castShadow = slab.receiveShadow = true;
-          obj.add(slab);
-          hz.rise = rise;
-        }
-        obj.position.copy(p);
-        obj.rotation.y = F.heading;
+      const obj = new THREE.Group();
+      const car = A[hz.model].clone(true);
+      car.rotation.y = hz.rot;
+      obj.add(car);
+      if (hz.type === 'ramp') {
+        // broken highway slab leaned onto the wreck = jump
+        const slab = new THREE.Mesh(this.slabGeo || (this.slabGeo = new THREE.BoxGeometry(2.3, 0.28, 6.4)), this.mats.slab);
+        const rise = hz.model === 'car_suv' ? 1.75 : 1.25;
+        const ang = Math.atan2(rise, 5.6);
+        slab.rotation.x = -ang;
+        slab.position.set(0, rise / 2 + 0.05, -2.6);
+        slab.castShadow = slab.receiveShadow = true;
+        obj.add(slab);
+        hz.rise = rise;
       }
+      obj.position.copy(p);
+      obj.rotation.y = F.heading;
       obj.userData.hazard = hz;
       hz.obj = obj;
       group.add(obj);
     }
   }
 
-  // ---------------- scenery ----------------
-  buildScenery(group, s0, s1, rng) {
+  // ---------------- palms, overgrowth, sunken cars ----------------
+  buildScenery(group, s0, s1, rng, foot) {
+    const L = this.L;
     const A = this.assets.models;
     const F = this.tmp;
-    const palms = [], trees = [], ferns = [[], [], [], []], deckFerns = [[], [], [], []], blds = [];
+    const palms = [], trees = [], ferns = [[], [], [], []], deckFerns = [[], [], [], []];
+    const moss = [...Array(MOSS_BANDS)].map(() => []);
+    const cars = { car_sedan: [], car_suv: [], truck: [] };
     const up = new THREE.Vector3(0, 1, 0);
     const M = (x, y, z, yaw, s) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(up, yaw), new THREE.Vector3(s, s, s));
-    const inTunnel = (s) => this.L.sections.some((sc) => sc.type === SEC.TUNNEL && s > sc.s0 - 4 && s < sc.s1 + 4);
+    const free = (p, r) => !foot.some((f) => Math.hypot(f.x - p.x, f.z - p.z) < f.r * 0.8 + r);
 
     for (let s = s0; s < s1; s += 4) {
-      frameAt(this.L, s, F);
+      frameAt(L, s, F);
+      const D = districtAt(L, s);
+      const dr = DRESS[D.kind];
       const elevated = F.pos.y > GROUND_Y + 3;
+      const tunnel = this.inTunnel(s);
       for (const side of [-1, 1]) {
-        // ground-level jungle under and beside the freeway
-        if (rng.chance(0.34)) {
-          const d = F.half + rng.range(6, 55);
+        // palms lining the freeway: crowns at deck height on the far side, just under it on the
+        // camera side (left) so they frame the road without hiding it
+        if (elevated && !tunnel && rng.chance(dr.palms * 0.67)) {
+          // far enough out that the drooping crown (about 3.8 m x scale wide) stays off the lanes
+          const p = F.pos.clone().addScaledVector(F.right, side * (F.half + EDGE + rng.range(3.5, 8)));
+          const top = F.pos.y - GROUND_Y;
+          const sc = side > 0 ? rng.range(1.75, 2.05) : Math.min(rng.range(1.3, 1.75), (top - 0.6) / PALM_H);
+          if (sc > 0.6 && free(p, 2) && this.clearOfRoute(p.x, p.z, 0.6, s)) palms.push(M(p.x, GROUND_Y, p.z, rng.range(0, 6.28), sc));
+        }
+        // jungle under and beside the freeway
+        if (rng.chance(dr.groundPalms)) {
+          const d = F.half + rng.range(8, 55);
           const p = F.pos.clone().addScaledVector(F.right, side * d);
-          if (!elevated && d < F.half + 8) continue;
-          palms.push(M(p.x, GROUND_Y, p.z, rng.range(0, 6.28), rng.range(1.1, 1.6)));
+          // checked against the whole route: beside a curve this spot can sit under the deck further on
+          if ((elevated || d > F.half + 10) && free(p, 2) && this.clearOfRoute(p.x, p.z, 3, s)) palms.push(M(p.x, GROUND_Y, p.z, rng.range(0, 6.28), rng.range(1.1, 1.7)));
         }
-        if (rng.chance(0.12)) {
+        if (rng.chance(dr.trees)) {
           const p = F.pos.clone().addScaledVector(F.right, side * (F.half + rng.range(10, 50)));
-          trees.push(M(p.x, GROUND_Y, p.z, rng.range(0, 6.28), rng.range(1.6, 2.6)));
+          if (free(p, 2) && this.clearOfRoute(p.x, p.z, 2.5, s)) trees.push(M(p.x, GROUND_Y, p.z, rng.range(0, 6.28), rng.range(1.4, 2)));
         }
-        if (rng.chance(0.4)) {
+        if (!D.wet && rng.chance(0.4)) {
           const p = F.pos.clone().addScaledVector(F.right, side * (F.half + rng.range(3, 40)));
-          ferns[rng.int(0, 3)].push(M(p.x, GROUND_Y, p.z, rng.range(0, 6.28), rng.range(2, 4)));
+          if (free(p, 1)) ferns[rng.int(0, 3)].push(M(p.x, GROUND_Y, p.z, rng.range(0, 6.28), rng.range(2, 4)));
         }
-        // overgrowth creeping over the deck edge
-        if (!inTunnel(s) && rng.chance(0.3)) {
+        if (tunnel) continue;
+        // overgrowth creeping over the deck edge and moss hanging off it
+        if (rng.chance(dr.ferns)) {
           const p = F.pos.clone().addScaledVector(F.right, side * (F.half + SHOULDER * 0.4 + rng.range(-0.2, 0.15)));
-          deckFerns[rng.int(0, 3)].push(M(p.x, F.pos.y, p.z, rng.range(0, 6.28), rng.range(0.9, 1.6)));
+          deckFerns[rng.int(0, 3)].push(M(p.x, F.pos.y, p.z, rng.range(0, 6.28), rng.range(0.9, 1.7)));
         }
+        if (elevated && rng.chance(dr.moss)) moss[rng.int(0, MOSS_BANDS - 1)].push(this.mossMatrix(F.pos, F.right, side, F.half, this.barrierHeight(s), rng));
       }
-      // buildings: tall ones on the right (away from the camera), low ones on the left
-      if (s % 20 === 0 && rng.chance(0.5)) {
-        const side = rng.chance(0.65) ? 1 : -1;
-        const w = rng.range(14, 30), dpt = rng.range(12, 26);
-        const d = F.half + 14 + w / 2 + rng.range(0, 40);
-        const maxH = side > 0 ? rng.range(14, 44) : rng.range(6, 13);
-        const p = F.pos.clone().addScaledVector(F.right, side * d);
-        blds.push({ p, w, d: dpt, h: maxH, yaw: F.heading + rng.range(-0.3, 0.3), mat: rng.int(0, 3), tank: rng.chance(0.35) });
-      }
+    }
+
+    // wrecks: sunk to the roof in flood water, or dumped on the ground under the freeway
+    const D = districtAt(L, (s0 + s1) / 2);
+    const count = D.wet ? (D.kind === 'flooded' ? rng.int(7, 11) : rng.int(3, 5)) : rng.int(2, 4);
+    for (let i = 0; i < count; i++) {
+      const s = rng.range(s0, s1);
+      frameAt(L, s, F);
+      if (F.pos.y < GROUND_Y + 6 || s > L.rampDownS - 40) continue;
+      // mostly out in the open beside the freeway, where the camera can see them (left = camera side)
+      const lat = (rng.chance(0.7) ? -1 : 1) * (F.half + EDGE + Math.pow(rng(), 1.3) * 34);
+      const p = F.pos.clone().addScaledVector(F.right, lat);
+      if (!free(p, 3) || !this.clearOfPar(p.x, p.z, 3, s)) continue;
+      const model = rng.weighted({ car_sedan: 5, car_suv: 3, truck: D.wet ? 1 : 0.5 });
+      const sunk = D.wet && model !== 'truck' ? rng.range(0.3, 1.2) : 0;
+      const y = D.wet ? WATER_Y - sunk - (model === 'truck' ? 1.8 : 0) : GROUND_Y;
+      const tilt = D.wet ? 0.4 : 0.12;
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rng.range(-tilt, tilt), rng.range(0, 6.28), rng.range(-tilt, tilt), 'YXZ'));
+      cars[model].push(new THREE.Matrix4().compose(new THREE.Vector3(p.x, y, p.z), q, new THREE.Vector3(1, 1, 1)));
     }
 
     const addInst = (src, mats) => { if (mats.length) group.add(instanceScene(src, mats)); };
@@ -406,46 +838,28 @@ export class World {
     addInst(A.moss_tree, trees);
     const fernKeys = ['fern_1', 'fern_2', 'fern_1_002', 'fern_2_002'];
     fernKeys.forEach((k, i) => { addInst(A[k], ferns[i]); addInst(A[k], deckFerns[i]); });
-    for (const b of blds) group.add(this.building(b, rng));
+    for (const k of Object.keys(cars)) addInst(A[k], cars[k]);
+    this.addMoss(group, moss);
   }
 
-  building(b, rng) {
-    const g = new THREE.Group();
-    const mat = b.mat < 3 ? this.mats.facades[b.mat] : this.mats.plain;
-    const geo = new THREE.BoxGeometry(b.w, b.h, b.d);
-    // scale facade UVs to real size so windows keep their proportions (~12 m per texture repeat)
-    const uv = geo.attributes.uv;
-    const nrm = geo.attributes.normal;
-    for (let i = 0; i < uv.count; i++) {
-      const ax = Math.abs(nrm.getX(i)) > 0.5 ? b.d : b.w;
-      const isTop = Math.abs(nrm.getY(i)) > 0.5;
-      uv.setXY(i, uv.getX(i) * (isTop ? 1 : ax / 12), uv.getY(i) * (isTop ? 1 : b.h / 15));
-    }
-    const box = new THREE.Mesh(geo, [mat, mat, this.mats.roofTop, this.mats.roofTop, mat, mat]);
-    box.userData.ownGeo = true;
-    box.position.set(0, b.h / 2, 0);
-    box.castShadow = box.receiveShadow = true;
-    g.add(box);
-    if (b.tank) {
-      // REF water tower: wood barrel on legs with the painted roof
-      const t = new THREE.Group();
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 3.6, 14, 1, true), this.mats.wood);
-      barrel.position.y = 3.8;
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(2.5, 1.6, 14), this.mats.tankRoof);
-      roof.position.y = 6.4;
-      t.add(barrel, roof);
-      for (let i = 0; i < 4; i++) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2, 0.2), this.mats.metal);
-        leg.position.set(Math.cos(i * 1.57 + 0.78) * 1.6, 1, Math.sin(i * 1.57 + 0.78) * 1.6);
-        t.add(leg);
-      }
-      t.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.userData.ownGeo = true; } });
-      t.position.set(rng.range(-b.w / 4, b.w / 4), b.h, rng.range(-b.d / 4, b.d / 4));
-      g.add(t);
-    }
-    g.position.set(b.p.x, GROUND_Y, b.p.z);
-    g.rotation.y = b.yaw;
-    return g;
+  /** A moss strand hanging from the outer edge of a deck, facing outward. */
+  mossMatrix(pos, right, side, half, H, rng) {
+    const p = pos.clone().addScaledVector(right, side * (half + EDGE + 0.05));
+    p.y += H;
+    const n = right.clone().multiplyScalar(side);
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(n.x, n.z) + rng.range(-0.2, 0.2));
+    return new THREE.Matrix4().compose(p, q, new THREE.Vector3(rng.range(1.6, 3.2), rng.range(3, 9), 1));
+  }
+
+  addMoss(group, bands) {
+    bands.forEach((list, b) => {
+      if (!list.length) return;
+      const im = new THREE.InstancedMesh(this.mossGeos[b], this.mats.moss, list.length);
+      list.forEach((m, i) => im.setMatrixAt(i, m));
+      im.castShadow = true;
+      im.computeBoundingSphere();
+      group.add(im);
+    });
   }
 
   buildSetPieces(group, s0, s1) {
@@ -456,7 +870,7 @@ export class World {
     if (gs >= s0 && gs < s1) {
       frameAt(L, gs, F);
       const g = new THREE.Group();
-      const w = F.half + SHOULDER + BW;
+      const w = F.half + EDGE;
       const postGeo = new THREE.BoxGeometry(0.35, 7, 0.35);
       for (const x of [-w - 0.3, w + 0.3]) {
         const post = new THREE.Mesh(postGeo, this.mats.metal);
@@ -491,6 +905,82 @@ export class World {
 function smooth01(t) {
   t = Math.min(1, Math.max(0, t));
   return t * t * (3 - 2 * t);
+}
+
+/** Quad soup for the deck builders; winds each quad to face its normal. */
+class Buf {
+  constructor() { this.P = []; this.N = []; this.U = []; this.R = []; this.I = []; }
+
+  quad(a, b, c, d, n, _unused, road, uv) {
+    const i = this.P.length / 3;
+    this.P.push(...a, ...b, ...c, ...d);
+    for (let k = 0; k < 4; k++) this.N.push(...n);
+    if (uv) for (const q of uv) this.U.push(q[0], q[1]);
+    else this.U.push(0, 0, 0, 0, 0, 0, 0, 0);
+    if (road) for (const q of road) this.R.push(q[0], q[1], q[2]);
+    // quad normal from the diagonals stays valid when one edge has collapsed to a point
+    const e1 = [d[0] - a[0], d[1] - a[1], d[2] - a[2]], e2 = [b[0] - c[0], b[1] - c[1], b[2] - c[2]];
+    const g = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    if (g[0] * n[0] + g[1] * n[1] + g[2] * n[2] >= 0) this.I.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
+    else this.I.push(i, i + 1, i + 2, i + 1, i + 3, i + 2);
+  }
+
+  mesh(mat, cast) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.P, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.N, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.U, 2));
+    if (this.R.length) geo.setAttribute('aRoad', new THREE.Float32BufferAttribute(this.R, 3));
+    geo.setIndex(this.I);
+    const m = new THREE.Mesh(geo, mat);
+    m.userData.ownGeo = true;
+    m.receiveShadow = true;
+    m.castShadow = cast;
+    return m;
+  }
+}
+
+function newBucket() { return { pos: [], nor: [], uv: [], idx: [] }; }
+
+/** Append a building box (4 facade walls into `b`, flat roof into `roof`) with facade UVs in real metres. */
+function addBox(b, roof, p, baseY, w, h, d, yaw) {
+  const u = [Math.sin(yaw), Math.cos(yaw)]; // along the road
+  const v = [-Math.cos(yaw), Math.sin(yaw)]; // across it
+  const corner = (a, c, y) => [p.x + u[0] * a + v[0] * c, y, p.z + u[1] * a + v[1] * c];
+  const y0 = baseY, y1 = baseY + h;
+  const hw = w / 2, hd = d / 2;
+  const walls = [
+    [[-hw, -hd], [hw, -hd], w, [-v[0], 0, -v[1]]],
+    [[hw, -hd], [hw, hd], d, [u[0], 0, u[1]]],
+    [[hw, hd], [-hw, hd], w, [v[0], 0, v[1]]],
+    [[-hw, hd], [-hw, -hd], d, [-u[0], 0, -u[1]]],
+  ];
+  for (const [a, c, len, n] of walls) {
+    const i = b.pos.length / 3;
+    b.pos.push(...corner(a[0], a[1], y0), ...corner(c[0], c[1], y0), ...corner(a[0], a[1], y1), ...corner(c[0], c[1], y1));
+    b.nor.push(...n, ...n, ...n, ...n);
+    // ~12 m of facade per texture repeat across, 15 m up, so windows keep their proportions
+    b.uv.push(0, 0, len / 12, 0, 0, h / 15, len / 12, h / 15);
+    b.idx.push(i, i + 1, i + 2, i + 2, i + 1, i + 3);
+  }
+  const i = roof.pos.length / 3;
+  roof.pos.push(...corner(-hw, -hd, y1), ...corner(hw, -hd, y1), ...corner(-hw, hd, y1), ...corner(hw, hd, y1));
+  roof.nor.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
+  roof.uv.push(0, 0, w / 14, 0, 0, d / 14, w / 14, d / 14);
+  roof.idx.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
+}
+
+function bucketMesh(b, mat) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(b.nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+  geo.setIndex(b.idx);
+  mat.side = THREE.DoubleSide;
+  const m = new THREE.Mesh(geo, mat);
+  m.userData.ownGeo = true;
+  m.castShadow = m.receiveShadow = true;
+  return m;
 }
 
 /** Turn every mesh in a glTF scene into an InstancedMesh placed at the given matrices. */

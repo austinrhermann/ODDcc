@@ -84,12 +84,6 @@ road2 = straighten_strip(hw, 400, 790, 270, 1990)
 road2 = make_tileable_v(road2.resize((256, 2048), Image.LANCZOS))
 save_jpg(road2.resize((256, 1024), Image.LANCZOS), "road2.jpg")
 
-# --- Pothole: the painted crack/hole splat from the highway atlas, dark paint -> opaque ---
-crack = np.asarray(hw.crop((520, 500, 740, 680)).convert("RGB")).astype(np.float32)
-lum = crack.mean(axis=2)
-alpha = np.clip((95 - lum) * 6, 0, 255)
-hole = np.dstack([crack, alpha]).astype(np.uint8)
-save_png(Image.fromarray(hole).resize((256, 210), Image.LANCZOS), "hole.png")
 
 # --- Barrier / concrete side: long vertical strips on the right of the atlas ---
 barrier = hw.crop((1530, 100, 1598, 2000)).convert("RGB")
@@ -100,6 +94,10 @@ save_jpg(make_tileable_v(side.resize((64, 1024), Image.LANCZOS), 48), "concrete_
 # --- Ground (overgrown) ---
 ground = load(os.path.join(TEX, "Ground-Color_v2.png")).crop((40, 40, 1960, 1960))
 save_jpg(ground.resize((1024, 1024), Image.LANCZOS), "ground.jpg")
+
+# --- Hanging moss: five painted strands, cropped into equal-width bands for deck-edge curtains ---
+moss = load(os.path.join(TEX, "hanging_moss.png")).crop((40, 20, 1960, 1400))
+save_png(moss.resize((640, 460), Image.LANCZOS), "hanging_moss.png")
 
 # --- Building facades + windows + exit sign ---
 bld = load(os.path.join(TEX, "Buildings-Color_v2.png"))

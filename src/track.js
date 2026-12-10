@@ -8,6 +8,7 @@ export const GROUND_Y = -14;
 export const BARRIER_H = 0.95;
 
 export const SEC = { ROAD: 0, TUNNEL: 1, NARROW: 2, RAMP_UP: 3, RAMP_DOWN: 4 };
+export const WATER_Y = GROUND_Y + 1.4;
 
 export function difficulty(level) {
   const k = level - 1;
@@ -120,23 +121,41 @@ export function generateLevel(level, seed) {
   };
   const laneX = (ln, i) => -ln * LANE_W / 2 + (i + 0.5) * LANE_W;
 
+  const gaps = [], edges = [];
   let hs = 230;
   while (hs < rampDownS - 70) {
     hs = Math.round(hs); // typed-array lookups need integer indices
     const L = stableLanes(hs);
     const sec = type[hs];
     if (!L || nearSection(hs, 28)) { hs += 8; continue; }
+    const half = L * LANE_W / 2;
     if (sec === SEC.NARROW) {
-      hazards.push({ type: 'hole', s: hs, x: rng.chance(0.5) ? -1.1 : 1.1, hl: 1.3, hw: 1.0, rot: rng.range(-0.4, 0.4) });
+      // the chute's deck has caved in along one side: squeeze past or drop through
+      const side = rng.chance(0.5) ? -1 : 1;
+      gaps.push(makeGap(rng, hs, rng.range(6, 8), side * 1.05, 0.85));
       hs += Math.round(D.spacing * rng.range(0.9, 1.4));
       continue;
     }
-    let kind = rng.weighted({ hole: 26, car: 26, truck: L >= 2 ? 9 : 0, row: L >= 2 ? 15 : 0, ramp: 14, pair: L >= 3 ? 10 : 0 });
+    let kind = rng.weighted({ gap: L >= 2 ? 15 : 0, edge: sec === SEC.ROAD ? 12 : 0, car: 26, truck: L >= 2 ? 9 : 0, row: L >= 2 ? 15 : 0, ramp: 14, pair: L >= 3 ? 10 : 0 });
     if (sec === SEC.TUNNEL && (kind === 'row' || kind === 'ramp')) kind = 'car';
     const lane = rng.int(0, L - 1);
     const lx = laneX(L, lane);
-    if (kind === 'hole') {
-      hazards.push({ type: 'hole', s: hs, x: lx + rng.range(-0.6, 0.6), hl: 1.4, hw: 1.3, rot: rng.range(0, Math.PI) });
+    if (kind === 'gap') {
+      // a collapsed slab you can see the ground through, leaving at least a lane to ride past
+      const hw = Math.min(rng.range(0.65, 1.15) * LANE_W, half - LANE_W * 0.7);
+      const side = rng.chance(0.5) ? -1 : 1;
+      const xc = THREE.MathUtils.clamp(side * rng.range(0, half), -half + hw, half - hw);
+      const len = rng.range(10, 17);
+      gaps.push(makeGap(rng, hs, len, xc, hw));
+      // sometimes a wreck has been shoved up as a ramp just before it: jump the hole
+      if (rng.chance(0.3)) hazards.push({ type: 'ramp', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs - 9, x: xc, hl: 2.3, hw: 1.05, rot: 0 });
+      hs += len;
+    } else if (kind === 'edge') {
+      // the outer edge and its barrier have broken away
+      const len = rng.range(16, 32);
+      const depth = Math.min(rng.range(1.4, 3.4), SHOULDER + LANE_W * (L - 0.8));
+      edges.push({ s0: hs, s1: hs + len, side: rng.chance(0.5) ? -1 : 1, depth, seed: rng.int(1, 1e6) });
+      hs += len;
     } else if (kind === 'car' || kind === 'pair') {
       const lanesUsed = kind === 'pair' ? pickDistinct(rng, L, 2) : [lane];
       for (const li of lanesUsed) {
@@ -159,6 +178,70 @@ export function generateLevel(level, seed) {
     hs += Math.round(D.spacing * rng.range(0.75, 1.35));
   }
   hazards.sort((a, b) => a.s - b.s);
+  gaps.sort((a, b) => a.s0 - b.s0);
+  edges.sort((a, b) => a.s0 - b.s0);
+
+  // ---- 4) districts: the city around the freeway changes every few hundred metres ----
+  // canyon: towers crowd the deck (REF 010_anim.blend); stack: highways crossing above and below;
+  // flooded: drowned streets and sunken cars; jungle: palms and overgrowth swallowing low ruins.
+  const districts = [];
+  const weights = { canyon: 4, stack: 2.2 + level * 0.3, flooded: 3, jungle: 2.4 };
+  let prevKind = null;
+  for (let ds = 0; ds < n;) {
+    let kind = rng.weighted(weights);
+    if (kind === prevKind) kind = rng.weighted(weights);
+    const len = Math.round(rng.range(200, 340));
+    const wetOdds = { flooded: 1, canyon: 0.5, stack: 0.45, jungle: 0.25 }[kind];
+    districts.push({ kind, s0: ds, s1: Math.min(n, ds + len), wet: rng.chance(wetOdds) });
+    prevKind = kind;
+    ds += len;
+  }
+
+  // ---- 5) crossing highways, perpendicular, over and under the route ----
+  const crossings = [];
+  for (const d of districts) {
+    let want = { stack: rng.int(2, 3), canyon: 1, flooded: rng.chance(0.6) ? 1 : 0, jungle: rng.chance(0.4) ? 1 : 0 }[d.kind];
+    for (let tries = 0; tries < 24 && want > 0; tries++) {
+      // halfway between the route's pillar bents (every 36 m) so the decks never meet a pillar
+      const cs = Math.round((rng.range(d.s0 + 25, d.s1 - 25) - 18) / 36) * 36 + 18;
+      if (cs < 280 || cs > rampDownS - 140 || cs + 30 >= n) continue;
+      if (sections.some((sc) => cs > sc.s0 - 45 && cs < sc.s1 + 45)) continue;
+      if (Math.abs(hd[cs + 30] - hd[cs - 30]) > 0.1) continue;
+      if (crossings.some((x) => Math.abs(x.s - cs) < 60)) continue;
+      const over = d.kind === 'stack' ? crossings.filter((x) => x.s >= d.s0).length % 2 === 0 : rng.chance(0.55);
+      const short = () => (rng.chance(0.22) ? rng.range(30, 70) : 170);
+      crossings.push({
+        s: cs, over, dy: over ? rng.range(8.5, 11) : -rng.range(8, 9),
+        ang: hd[cs] + Math.PI / 2 + rng.range(-0.22, 0.22), lanes: rng.int(2, 4),
+        lenL: short(), lenR: short(), seed: rng.int(1, 1e9), wet: d.wet, kind: d.kind,
+      });
+      want--;
+    }
+  }
+  crossings.sort((a, b) => a.s - b.s);
+
+  // ---- 6) twin decks: a second freeway running beside the route at another height, its ends
+  // peeling away as ramps (REF 050_anim.blend interchange) ----
+  const parallels = [];
+  for (const d of districts) {
+    if (!rng.chance({ stack: 0.95, canyon: 0.75, flooded: 0.6, jungle: 0.45 }[d.kind])) continue;
+    for (let tries = 0; tries < 12; tries++) {
+      const len = Math.round(rng.range(150, 300));
+      const p0 = Math.round(rng.range(d.s0 - 60, d.s1 - 100));
+      const p1 = Math.min(p0 + len, rampDownS - 120);
+      if (p0 < 220 || p1 - p0 < 130) continue;
+      if (sections.some((sc) => p1 > sc.s0 - 40 && p0 < sc.s1 + 40)) continue;
+      if (parallels.some((q) => p1 > q.s0 - 30 && p0 < q.s1 + 30)) continue;
+      // the peeling ramp ends must not run into a crossing deck
+      if (crossings.some((c) => (c.s > p0 - 20 && c.s < p0 + 80) || (c.s > p1 - 80 && c.s < p1 + 20))) continue;
+      // on the right it can ride higher or lower; on the camera side only lower, so it never hides the road
+      const side = rng.chance(0.72) ? 1 : -1;
+      const dy = side > 0 ? rng.pick([-4, -3, 3.5, 4]) : rng.range(-4.8, -4);
+      parallels.push({ s0: p0, s1: p1, side, dy, gap: rng.range(1.2, 4.5), lanes: rng.int(2, 3), peel: 64, seed: rng.int(1, 1e9) });
+      break;
+    }
+  }
+  parallels.sort((a, b) => a.s0 - b.s0);
 
   // scenery seed per chunk is derived from the level seed
   const avgSpeed = D.vmax * 0.66;
@@ -167,7 +250,7 @@ export function generateLevel(level, seed) {
 
   return {
     level, seed, D, n, total, px, pz, py, hd, lanes, type, turnIdx, segs, sections, turns, hazards,
-    exitS, rampDownS, timeLimit, rivalSpeed: exitS / rivalTime, turnCount: D.turns,
+    districts, crossings, parallels, gaps, edges, exitS, rampDownS, timeLimit, rivalSpeed: exitS / rivalTime, turnCount: D.turns,
   };
 }
 
@@ -200,6 +283,34 @@ export function frameAt(L, s, out = {}) {
   out.type = L.type[i];
   out.slope = L.py[j] - L.py[i];
   return out;
+}
+
+function makeGap(rng, s0, len, xc, hw) {
+  return { s0, s1: s0 + len, xc, hw, seed: rng.int(1, 1e6) };
+}
+
+// jagged broken-concrete outline: a few incommensurate sines, deterministic per hole
+const jag = (seed, s) => 1 + 0.13 * Math.sin(s * 1.9 + seed) + 0.08 * Math.sin(s * 4.3 + seed * 0.37) + 0.05 * Math.sin(s * 9.1 + seed * 1.3);
+
+/** Lateral span [x0, x1] of a deck hole at s, or null. The same outline drives the mesh and the fall check. */
+export function gapSpan(g, s) {
+  if (s <= g.s0 || s >= g.s1) return null;
+  const u = (s - g.s0) / (g.s1 - g.s0) * 2 - 1;
+  const env = Math.pow(Math.max(0, 1 - u * u), 0.45);
+  const a = g.hw * env * jag(g.seed, s), b = g.hw * env * jag(g.seed + 17, s);
+  return [g.xc - a, g.xc + b];
+}
+
+/** How far (m) a broken edge has bitten into the deck at s (0 outside it). */
+export function edgeBite(e, s) {
+  if (s <= e.s0 || s >= e.s1) return 0;
+  const u = (s - e.s0) / (e.s1 - e.s0);
+  return e.depth * Math.pow(Math.sin(Math.PI * u), 0.35) * jag(e.seed, s);
+}
+
+export function districtAt(L, s) {
+  for (const d of L.districts) if (s >= d.s0 && s < d.s1) return d;
+  return L.districts[L.districts.length - 1];
 }
 
 export function sectionAt(L, s) {

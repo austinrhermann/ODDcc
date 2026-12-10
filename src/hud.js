@@ -75,21 +75,9 @@ export class Hud {
       g.beginPath(); g.moveTo(0, 30); g.lineTo(0, -26); g.moveTo(-16, -10); g.lineTo(0, -28); g.lineTo(16, -10); g.stroke();
     }
     g.restore();
-    g.fillStyle = YELLOW;
-    g.font = '700 15px "Avenir Next Condensed", "Trebuchet MS", sans-serif';
-    g.textAlign = 'right';
-    if (dist > 0 && dist < 900) g.fillText(ramp ? `EXIT ${Math.max(0, dist | 0)}m` : `${dist | 0}m`, W - 18, 40);
-    g.textAlign = 'left';
-    g.fillText(`TURN ${Math.min(L.turnCount, (next ? next.index : L.turnCount))}/${L.turnCount}`, 18, 40);
-
     // ---- route progress bar ----
     const prog = Math.min(1, P.s / L.exitS);
     g.fillStyle = BLUE;
-    g.font = '600 13px "Avenir Next Condensed", "Trebuchet MS", sans-serif';
-    g.fillText('0', 22, 96);
-    g.textAlign = 'right';
-    g.fillText(`${(L.exitS / 1000).toFixed(1)}km`, W - 22, 96);
-    g.textAlign = 'left';
     g.strokeStyle = BLUE; g.lineWidth = 2;
     g.strokeRect(22, 102, W - 44, 16);
     g.fillRect(22, 102, (W - 44) * prog, 16);
@@ -161,15 +149,16 @@ export class Hud {
     g.font = '700 34px "Avenir Next Condensed", "Trebuchet MS", sans-serif';
     g.textAlign = 'left';
     g.fillText(`${mm}:${String(ss).padStart(2, '0')}`, 22, 404);
-    g.font = '600 15px "Avenir Next Condensed", "Trebuchet MS", sans-serif';
-    g.textAlign = 'right';
+    // speed as a bar instead of a number
+    const sk = Math.min(1, P.v / Math.max(1, L.D.vmax));
+    g.strokeStyle = YELLOW; g.lineWidth = 2;
+    g.strokeRect(W - 108, 380, 86, 14);
     g.fillStyle = YELLOW;
-    g.fillText(`${P.speedKmh | 0} km/h`, W - 22, 396);
+    g.fillRect(W - 108, 380, 86 * sk, 14);
+    // stolen package: the time left to catch the thief drains in red
     if (chase) {
       g.fillStyle = RED;
-      g.font = '700 15px "Avenir Next Condensed", "Trebuchet MS", sans-serif';
-      g.textAlign = 'center';
-      g.fillText(`RECOVER PACKAGE ${chase.timer.toFixed(1)}s`, W / 2, 426);
+      g.fillRect(22, 418, (W - 44) * Math.max(0, chase.timer / 13), 8);
     }
 
     // ---- brand ----

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { frameAt, LANE_W, SHOULDER, SEC } from './track.js';
+import { frameAt, LANE_W, SHOULDER, SEC, GROUND_Y, gapSpan, edgeBite } from './track.js';
 import { toonMaterial } from './materials.js';
 
 const FPS = 24;
@@ -117,8 +117,10 @@ export class Player {
     this.boost = 0;
     this.invuln = 0;
     this.crashT = 0;
+    this.trouble = 0; // recent-crash meter; thief drones only come for a courier who keeps hitting things
     this.hazardIdx = 0;
     this.scrape = 0;
+    this.falling = null;
     this.events = [];
     this.root.visible = true;
     this.pkg.visible = true;
@@ -136,6 +138,7 @@ export class Player {
   update(dt, input, extraHazards) {
     const L = this.L;
     const F = frameAt(L, this.s, this.F);
+    if (this.falling) { this.updateFall(dt, F); return; }
 
     // ---- longitudinal ----
     const vmax = this.vmax + this.boost;
@@ -151,16 +154,18 @@ export class Player {
 
     // ---- lateral ----
     const steer = this.crashT > 0 ? 0 : input.steer;
-    const latMax = 3.5 + Math.min(this.v, 45) * 0.17;
+    const latMax = (3.5 + Math.min(this.v, 45) * 0.17) * 1.2;
     const target = steer * latMax * (this.yAir > 0 ? 0.45 : 1);
-    this.xdot += (target - this.xdot) * Math.min(1, dt * 9);
+    this.xdot += (target - this.xdot) * Math.min(1, dt * 10.8);
     // centrifugal drift through curves (heading increases to the left)
     const curv = (L.hd[Math.min(L.n - 1, Math.floor(this.s) + 1)] - L.hd[Math.floor(this.s)]) || 0;
     this.x += (this.xdot + curv * this.v * this.v * 0.035) * dt;
 
     const lim = F.half + SHOULDER - 0.45;
     this.scrape = 0;
-    if (Math.abs(this.x) > lim) {
+    // where the edge has broken away there is no barrier to stop you riding off
+    const open = this.brokenSide(this.x);
+    if (Math.abs(this.x) > lim && !open) {
       this.x = Math.sign(this.x) * lim;
       this.xdot *= -0.2;
       this.v *= Math.pow(0.55, dt);
@@ -184,9 +189,95 @@ export class Player {
     this.s += this.v * dt;
     this.invuln = Math.max(0, this.invuln - dt);
     this.crashT = Math.max(0, this.crashT - dt);
+    this.trouble = Math.max(0, this.trouble - dt * 0.04);
 
     this.collide(extraHazards);
+    this.checkFall(F);
     this.pose(dt, F);
+  }
+
+  /** Is the barrier missing on the side of x here (a broken-off edge)? */
+  brokenSide(x) {
+    const side = Math.sign(x);
+    for (const e of this.L.edges) {
+      if (e.s0 - 0.6 > this.s) break;
+      if (e.side === side && this.s <= e.s1 + 0.6) return true;
+    }
+    return false;
+  }
+
+  /** Rode into a hole in the deck or off a broken edge: drop, then pick up a bit before it. */
+  checkFall(F) {
+    if (this.yAir > 0.05 || this.falling) return;
+    const L = this.L;
+    for (const g of L.gaps) {
+      if (g.s0 > this.s) break;
+      const sp = gapSpan(g, this.s);
+      if (sp && this.x > sp[0] + 0.3 && this.x < sp[1] - 0.3) return this.fall(g, 0);
+    }
+    const w = F.half + SHOULDER;
+    for (const e of L.edges) {
+      if (e.s0 - 0.6 > this.s) break;
+      if (this.s > e.s1 + 0.6) continue;
+      if (e.side * this.x > w - edgeBite(e, this.s) - 0.15) return this.fall(e, e.side);
+    }
+  }
+
+  fall(src, side) {
+    this.falling = { t: 0, src, side };
+    this.vy = 0;
+    this.emit('fall');
+  }
+
+  updateFall(dt, F) {
+    const f = this.falling;
+    f.t += dt;
+    this.v *= Math.pow(0.35, dt);
+    this.s += this.v * dt;
+    this.x += f.side * 2.5 * dt;
+    this.vy -= G * dt;
+    this.yAir += this.vy * dt;
+    const fr = frameAt(this.L, this.s, this.F);
+    // land on the ground (or the water) below instead of sinking through it
+    const floor = GROUND_Y + 0.3 - fr.pos.y;
+    if (this.yAir < floor) { this.yAir = floor; this.vy = 0; this.v *= Math.pow(0.02, dt); }
+    this.pose(dt, fr);
+    this.root.rotation.x = Math.min(1.2, f.t * 1.6);
+    if (f.t > 1.25) this.respawn();
+  }
+
+  respawn() {
+    const L = this.L;
+    const src = this.falling.src;
+    this.falling = null;
+    this.s = Math.max(10, src.s0 - 16);
+    const F = frameAt(L, this.s, this.F);
+    if (src.xc !== undefined) {
+      // back on the side of the hole with more road
+      const left = (src.xc - src.hw) + F.half, right = F.half - (src.xc + src.hw);
+      this.x = left > right ? -F.half + left / 2 : F.half - right / 2;
+    } else {
+      this.x = -src.side * F.half * 0.35;
+    }
+    this.v = 6;
+    this.xdot = 0;
+    this.yAir = 0;
+    this.vy = 0;
+    this.invuln = 1.6;
+    this.trouble += 1;
+    this.root.rotation.x = 0;
+    // ramps behind the drop can be used again
+    this.hazardIdx = 0;
+    for (const h of L.hazards) if (h.type === 'ramp' && h.s > this.s) h.used = false;
+    this.emit('respawn');
+  }
+
+  /** Where the camera should look: the courier, held at deck height while they fall. */
+  get anchor() {
+    if (!this.falling) return this.root.position;
+    this._anchor = (this._anchor || new THREE.Vector3()).copy(this.root.position);
+    this._anchor.y -= this.yAir;
+    return this._anchor;
   }
 
   collide(extra) {
@@ -209,10 +300,6 @@ export class Player {
         if (Math.abs(ds) < h.hl + 0.8 && Math.abs(dx) < h.hw + 0.45 && this.yAir < (h.rise || 1.3) + 0.3) return this.crash(h, dx);
         return false;
       }
-      if (h.type === 'hole') {
-        if (Math.abs(ds) < h.hl && Math.abs(dx) < h.hw && this.yAir < 0.15) return this.crash(h, dx);
-        return false;
-      }
       const height = h.model === 'truck' ? 3.6 : h.type === 'debris' ? 1.2 : 1.6;
       if (Math.abs(ds) < h.hl + 0.9 && Math.abs(dx) < h.hw + 0.4 && this.yAir < height) return this.crash(h, dx);
       return false;
@@ -228,6 +315,7 @@ export class Player {
     this.crashT = 0.5;
     this.v *= 0.4;
     this.xdot = (Math.sign(dx) || 1) * 4;
+    this.trouble += 1;
     this.emit('crash', { hazard: h });
     return true;
   }

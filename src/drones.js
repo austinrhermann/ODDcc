@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 import { frameAt, SEC, sectionAt } from './track.js';
 import { mulberry32 } from './rng.js';
+import { toonMaterial } from './materials.js';
 
 const FPS = 24;
 const SCALE = 0.72;
+const MAX_FX = 320;
+// Explosion palette from REF "crasehd drone.png": navy wreckage, acid-yellow and rust-red bits, plus flame.
+const FX = {
+  flash: '#f6e7b0', yellow: '#ecc94a', orange: '#d9762f', acid: '#c9d43a',
+  smoke: '#16181e', smoke2: '#3d3a34', navy: '#2b3140', rust: '#8a3b2a', metal: '#6b6f73',
+};
 
 function blobTexture() {
   const c = document.createElement('canvas');
@@ -31,6 +38,41 @@ function ringTexture() {
   return new THREE.CanvasTexture(c);
 }
 
+/** Painted blob for smoke and fire: overlapping dabs with dry-brush streaks, white so it can be tinted. */
+function brushTexture(seed, stretch) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const rnd = mulberry32(seed);
+  g.fillStyle = '#fff';
+  for (let i = 0; i < 30; i++) {
+    const a = rnd() * Math.PI * 2, r = rnd() * 24;
+    const rad = 10 + rnd() * 20;
+    g.globalAlpha = 0.5 + rnd() * 0.5;
+    g.beginPath();
+    g.ellipse(64 + Math.cos(a) * r, 64 + Math.sin(a) * r * stretch, rad, rad * (0.6 + rnd() * 0.4), rnd() * 3, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.globalAlpha = 0.35;
+  g.lineWidth = 2;
+  g.strokeStyle = '#fff';
+  for (let i = 0; i < 14; i++) {
+    const y = 30 + rnd() * 68, x = 18 + rnd() * 30;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + 30 + rnd() * 50, y + (rnd() - 0.5) * 8); g.stroke();
+  }
+  return new THREE.CanvasTexture(c);
+}
+
+function shockTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.strokeStyle = '#fff';
+  g.lineWidth = 7;
+  g.beginPath(); g.arc(64, 64, 54, 0, Math.PI * 2); g.stroke();
+  return new THREE.CanvasTexture(c);
+}
+
 /** 0-MEGA drones: the rival delivery drone, thieves and kamikaze crashers. */
 export class Drones {
   constructor(scene, gltf) {
@@ -43,9 +85,14 @@ export class Drones {
     this.blobMat = new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false, fog: false });
     this.ringMat = new THREE.MeshBasicMaterial({ map: ringTexture(), transparent: true, depthWrite: false, side: THREE.DoubleSide });
     this.blobGeo = new THREE.PlaneGeometry(2.6, 2.6);
+    this.tex = { puff: brushTexture(3, 0.85), flame: brushTexture(11, 1.35), shock: shockTexture() };
+    this.debrisGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.debrisMats = [FX.navy, FX.navy, FX.rust, FX.acid, FX.metal].map((c) => toonMaterial({ color: c }));
     this.list = [];
     this.debris = [];
+    this.fx = [];
     this.F = {};
+    this.v3 = new THREE.Vector3();
   }
 
   makeDrone(withPackage) {
@@ -66,7 +113,7 @@ export class Drones {
     blob.rotation.x = -Math.PI / 2;
     blob.renderOrder = 2;
     this.scene.add(g, blob);
-    return { g, m, mixer, claw, pkg, blob };
+    return { g, m, mixer, claw, pkg, blob, spin };
   }
 
   setLevel(L, seed) {
@@ -74,6 +121,7 @@ export class Drones {
     this.L = L;
     this.rng = mulberry32(seed ^ 0x9e3779b9);
     this.nextSpawn = 8;
+    this.thiefCooldown = 0;
     this.rival = { ...this.makeDrone(true), kind: 'rival', s: 0, x: 0, alt: 11 };
     this.list.push(this.rival);
     this.chase = null;
@@ -83,8 +131,10 @@ export class Drones {
   clear() {
     for (const d of this.list) { this.scene.remove(d.g, d.blob); if (d.ring) this.scene.remove(d.ring); }
     for (const d of this.debris) this.scene.remove(d.obj);
+    for (const p of this.fx) this.dropFx(p);
     this.list = [];
     this.debris = [];
+    this.fx = [];
   }
 
   get debrisHazards() { return this.debris; }
@@ -97,17 +147,30 @@ export class Drones {
     r.s = Math.min(L.exitS, L.rivalSpeed * Math.max(0, t - 1.5));
     r.x = Math.sin(t * 0.4) * 3;
 
-    // ---- spawn saboteurs ----
     const sec = sectionAt(L, P.s);
     const sheltered = sec && (sec.type === SEC.TUNNEL || sec.type === SEC.NARROW);
-    const upcoming = sectionAt(L, P.s + 90);
+    const onRoute = P.s > 200 && P.s < L.rampDownS - 160;
+    const haveThief = this.list.some((d) => d.kind === 'thief' && d.state !== 'gone');
+
+    // ---- thieves only come for a courier who keeps crashing and has slowed to a crawl ----
+    this.thiefCooldown -= dt;
+    if (!haveThief && !this.stolen && P.hasPackage && onRoute && !sheltered && this.thiefCooldown <= 0 &&
+        P.trouble >= 2.5 && P.v < this.thiefTop * 0.9) {
+      this.thiefCooldown = 25;
+      this.spawnThief(P, events);
+    }
+
+    // ---- crashers on a timer, only where the whole fall happens over open road ----
     this.nextSpawn -= dt;
-    const active = this.list.filter((d) => d.kind !== 'rival' && d.state !== 'gone').length;
-    if (this.nextSpawn <= 0 && !this.stolen && P.s > 200 && P.s < L.rampDownS - 160 && !sheltered && active < 2 && P.v > 8) {
+    const active = this.list.filter((d) => d.kind === 'crasher' && d.state !== 'gone').length;
+    if (this.nextSpawn <= 0 && onRoute && !sheltered && active < 1 && P.v > 8) {
       this.nextSpawn = L.D.droneEvery * this.rng.range(0.7, 1.3);
-      const haveThief = this.list.some((d) => d.kind === 'thief' && d.state !== 'gone');
-      if (!haveThief && P.hasPackage && this.rng.chance(L.D.thiefShare)) this.spawnThief(P, events);
-      else if (!(upcoming && upcoming.type !== SEC.ROAD)) this.spawnCrasher(P, events);
+      const reach = P.v * 4.4 + 50;
+      let clear = true;
+      for (let a = 20; a < reach; a += 15) { const sc = sectionAt(L, P.s + a); if (sc && sc.type !== SEC.ROAD) clear = false; }
+      // never under an overpass: the fall would pass through its deck
+      if (L.crossings.some((c) => c.over && c.s > P.s - 15 && c.s < P.s + reach)) clear = false;
+      if (clear && P.s + reach < L.rampDownS - 60) this.spawnCrasher(P, events);
     }
 
     for (const d of this.list) {
@@ -122,9 +185,23 @@ export class Drones {
     });
     this.debris = this.debris.filter((h) => {
       if (h.s < P.s - 80) { this.scene.remove(h.obj); return false; }
+      // the wreck keeps burning so it reads as a hazard from far off
+      if (h.burn > 0 && h.s > P.s - 20) {
+        h.burn -= dt;
+        h.emit = (h.emit || 0) - dt;
+        if (h.emit <= 0) {
+          h.emit = 0.09;
+          const p = this.v3.copy(h.obj.position).add(new THREE.Vector3(this.rng.range(-0.5, 0.5), 0.8, this.rng.range(-0.5, 0.5)));
+          this.sprite(p, { tex: 'flame', color: this.rng.pick([FX.yellow, FX.orange]), size: [1.4, 0.4], max: 0.4, vel: [0, 2.5, 0] });
+          if (this.rng.chance(0.5)) this.sprite(p, { tex: 'puff', color: FX.smoke, size: [1.5, 5.5], max: 2.6, vel: [this.rng.range(-0.6, 0.6), 3.2, this.rng.range(-0.6, 0.6)], drag: 0.3, opacity: 0.75, fadeIn: 0.15 });
+        }
+      }
       return true;
     });
+    this.updateFx(dt);
   }
+
+  get thiefTop() { return this.L.D.vmax * 0.6; }
 
   place(d, dt, P) {
     const F = frameAt(this.L, d.s, this.F);
@@ -142,48 +219,79 @@ export class Drones {
   }
 
   spawnThief(P, events) {
-    const d = { ...this.makeDrone(false), kind: 'thief', state: 'approach', s: P.s - 45, x: P.x + this.rng.range(-6, 6), alt: 14, grab: 0, t: 0 };
+    const d = { ...this.makeDrone(false), kind: 'thief', state: 'approach', s: P.s - 35, x: P.x + this.rng.range(-5, 5), alt: 12, grab: 0, t: 0 };
     this.list.push(d);
     events.push({ type: 'thief' });
   }
 
+  /** A failing drone drifts in from the right of the screen, smoking, and crashes onto the left of the road ahead. */
   spawnCrasher(P, events) {
-    const lead = P.v * 2.4 + 22;
-    const d = { ...this.makeDrone(true), kind: 'crasher', state: 'dive', s: P.s + lead + 60, x: P.x, alt: 22, t: 0, dur: 2.6 };
-    d.impactS = P.s + lead + P.v * 0.2;
-    d.impactX = THREE.MathUtils.clamp(P.x + this.rng.range(-1, 1), -frameAt(this.L, d.impactS, this.F).half + 1, this.F.half - 1);
-    d.s0 = d.s; d.x0 = d.x;
+    const R = this.rng;
+    const half = frameAt(this.L, P.s + 15, this.F).half;
+    // aim the fall in screen space so it reads on any screen shape: in low from just past the
+    // right edge, down onto the left half of the road a little ahead of the courier
+    const ALT0 = 5.5;
+    const start = this.screenToRoad(P, 1.12, R.range(0.35, 0.55), ALT0) || { rel: 4, x: half + 11 };
+    const hit = this.screenToRoad(P, R.range(-0.85, -0.45), R.range(0.15, 0.35), 0) || { rel: 16, x: -half / 2 };
+    const d = {
+      ...this.makeDrone(true), kind: 'crasher', state: 'fall', t: 0, dur: 4.4,
+      rel0: start.rel, x0: start.x, alt0: ALT0,
+      rel1: THREE.MathUtils.clamp(hit.rel, 10, 24),
+      impactX: THREE.MathUtils.clamp(hit.x, -Math.max(0.5, half - 1.1), -0.4),
+    };
+    d.s = P.s + d.rel0; d.x = d.x0; d.alt = d.alt0;
+    d.spin.timeScale = 0.9;
     d.ring = new THREE.Mesh(this.blobGeo, this.ringMat);
     d.ring.rotation.x = -Math.PI / 2;
     d.ring.renderOrder = 3;
-    const F = frameAt(this.L, d.impactS, this.F);
-    d.ring.position.copy(F.pos).addScaledVector(F.right, d.impactX).y += 0.08;
     d.ring.scale.setScalar(1.6);
+    d.ring.visible = false;
     this.scene.add(d.ring);
     this.list.push(d);
     events.push({ type: 'crasher' });
   }
 
+  /** Where a screen point (NDC) meets the height `alt` above the deck, as (metres ahead of the courier, lateral x). */
+  screenToRoad(P, nx, ny, alt) {
+    const cam = this.cam;
+    if (!cam) return null;
+    const L = this.L;
+    const o = cam.position;
+    const dir = new THREE.Vector3(nx, ny, 0.5).unproject(cam).sub(o).normalize();
+    if (dir.y > -0.02) return null;
+    const p = o.clone().addScaledVector(dir, (frameAt(L, P.s, this.F).pos.y + alt - o.y) / dir.y);
+    let s = P.s;
+    for (let i = 0; i < 3; i++) {
+      const F = frameAt(L, THREE.MathUtils.clamp(s, 0, L.n - 1), this.F);
+      s += this.v3.copy(p).sub(F.pos).dot(F.fwd);
+    }
+    const F = frameAt(L, THREE.MathUtils.clamp(s, 0, L.n - 1), this.F);
+    return { rel: s - P.s, x: this.v3.copy(p).sub(F.pos).dot(F.right) };
+  }
+
   updateThief(d, dt, P, events, sheltered) {
     d.t += dt;
+    const top = this.thiefTop;
     if (d.state === 'approach') {
+      // slow and hesitant: it only catches a courier who has slowed below its top speed
       const dz = P.s + 0.4 - d.s;
-      d.s += (P.v + THREE.MathUtils.clamp(dz * 1.6, -6, 22)) * dt;
-      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 7 * dt;
-      d.alt += (4.2 - d.alt) * Math.min(1, dt * 1.2);
-      d.pitch = 0.18;
+      d.s += Math.min(P.v + THREE.MathUtils.clamp(dz * 0.7, -4, 7), top) * dt;
+      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 4 * dt;
+      d.alt += (4.2 - d.alt) * Math.min(1, dt * 0.8);
+      d.pitch = 0.14;
       if (Math.abs(dz) < 3 && d.alt < 6) { d.state = 'hover'; d.t = 0; d.claw.reset().play(); events.push({ type: 'thief-hover' }); }
-      if (sheltered || d.t > 14) this.leave(d);
+      else if (dz > 60) { this.leave(d); events.push({ type: 'shook' }); }
+      else if (sheltered || d.t > 18) this.leave(d);
     } else if (d.state === 'hover') {
-      // hold position over the courier; lateral speed is limited so a hard swerve shakes it off
-      d.s += (P.v + THREE.MathUtils.clamp((P.s + 0.3 - d.s) * 3, -5, 5)) * dt;
-      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 5.2 * dt;
+      // hold over the courier; it is slow sideways, so a swerve or getting back up to speed shakes it off
+      d.s += Math.min(P.v + THREE.MathUtils.clamp((P.s + 0.3 - d.s) * 2, -4, 4), top) * dt;
+      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 3.2 * dt;
       d.alt += (3.6 - d.alt) * Math.min(1, dt * 2);
       d.pitch = 0;
       const dist = Math.hypot(P.s - d.s, P.x - d.x);
-      d.grab = THREE.MathUtils.clamp(d.grab + (dist < 1.7 && P.yAir < 0.5 ? dt : -dt * 1.5), 0, 2);
-      d.grabK = d.grab / 1.15;
-      if (d.grab >= 1.15 && P.hasPackage) {
+      d.grab = THREE.MathUtils.clamp(d.grab + (dist < 1.6 && P.yAir < 0.5 && P.v < top ? dt : -dt * 1.5), 0, 2.2);
+      d.grabK = d.grab / 1.6;
+      if (d.grab >= 1.6 && P.hasPackage) {
         P.detachPackage();
         if (d.pkg) d.pkg.visible = true;
         d.state = 'escape';
@@ -191,15 +299,14 @@ export class Drones {
         this.stolen = true;
         this.chase = { d, timer: 13 };
         events.push({ type: 'stolen' });
-      } else if (d.t > 6.5 || sheltered) {
+      } else if (d.t > 7 || sheltered || P.s - d.s > 6) {
         this.leave(d);
         events.push({ type: 'shook' });
       }
     } else if (d.state === 'escape') {
-      // pull ahead, then flee low over the road so the courier can chase it down
       // phase 1: dart 28 m ahead; phase 2: flee at a steady speed a flat-out courier can beat
       if (!d.fleeing && d.s > P.s + 28) d.fleeing = true;
-      const spd = d.fleeing ? Math.max(this.L.D.vmax * 0.84, 20) : P.v + 10;
+      const spd = d.fleeing ? Math.max(this.L.D.vmax * 0.72, 18) : P.v + 8;
       d.s += spd * dt;
       d.x = Math.sin(d.t * 0.9) * Math.max(0, frameAt(this.L, d.s, this.F).half - 2.2);
       d.alt += (2.9 - d.alt) * Math.min(1, dt * 1.5);
@@ -233,17 +340,36 @@ export class Drones {
   }
 
   updateCrasher(d, dt, P, events) {
-    if (d.state !== 'dive') return;
+    if (d.state !== 'fall') return;
     d.t += dt;
     const k = Math.min(1, d.t / d.dur);
-    d.s = d.s0 + (d.impactS - d.s0) * k;
-    d.x = d.x0 + (d.impactX - d.x0) * k;
-    d.alt = 22 * (1 - k * k);
-    d.pitch = -0.6 * k;
-    d.roll = Math.sin(d.t * 9) * 0.25 * k;
-    if (d.ring) d.ring.material.opacity = 0.5 + 0.5 * Math.sin(d.t * 14);
+    const e = k * k * (3 - 2 * k);
+    // rides along ahead of the courier so the whole fall stays on screen
+    d.s = P.s + d.rel0 + (d.rel1 - d.rel0) * k;
+    d.x = d.x0 + (d.impactX - d.x0) * e;
+    d.alt = d.alt0 * (1 - Math.pow(k, 1.8)) + Math.sin(d.t * 3.1) * 0.7 * (1 - k);
+    d.pitch = -0.2 - 0.5 * k;
+    d.roll = Math.sin(d.t * 2.4) * 0.45 + 1.1 * k;
+    d.yaw = d.t * 1.7;
+    // smoke trail and sputtering flame
+    d.emit = (d.emit || 0) - dt;
+    if (d.emit <= 0) {
+      d.emit = 0.045;
+      const p = d.g.position;
+      this.sprite(p, { tex: 'puff', color: this.rng.chance(0.7) ? FX.smoke : FX.smoke2, size: [1.2, 4.2], max: 1.6, vel: [0, 1.2, 0], drag: 0.6, opacity: 0.85, fadeIn: 0.08 });
+      if (this.rng.chance(0.6)) this.sprite(p, { tex: 'flame', color: this.rng.pick([FX.yellow, FX.orange, FX.acid]), size: [1.3, 0.3], max: 0.28 });
+    }
+    // landing reticle where it will hit, once it is committed
+    const rem = d.dur - d.t;
+    if (d.ring) {
+      d.ring.visible = rem < 2.4;
+      const F = frameAt(this.L, P.s + P.v * rem + d.rel1, this.F);
+      d.ring.position.copy(F.pos).addScaledVector(F.right, d.impactX).y += 0.08;
+      d.ring.material.opacity = 0.5 + 0.5 * Math.sin(d.t * 14);
+    }
     if (k >= 1) {
       d.state = 'gone';
+      const impactS = d.s;
       // leave the wreck on the road as a hazard
       const obj = new THREE.Group();
       const wreck = this.src.clone(true);
@@ -253,15 +379,100 @@ export class Drones {
       const pkg = wreck.getObjectByName('drone_package');
       if (pkg) { pkg.position.y += 1.4; pkg.rotation.z = 0.6; }
       obj.add(wreck);
-      const F = frameAt(this.L, d.impactS, this.F);
+      const F = frameAt(this.L, impactS, this.F);
       obj.position.copy(F.pos).addScaledVector(F.right, d.impactX);
       obj.rotation.y = F.heading;
       obj.traverse((o) => { if (o.isMesh) o.castShadow = true; });
       this.scene.add(obj);
-      const h = { type: 'debris', s: d.impactS, x: d.impactX, hl: 1.5, hw: 1.5, obj };
+      const h = { type: 'debris', s: impactS, x: d.impactX, hl: 1.5, hw: 1.5, obj, burn: 9 };
       this.debris.push(h);
-      events.push({ type: 'impact', s: d.impactS, x: d.impactX, pos: obj.position.clone() });
-      if (Math.abs(P.s - d.impactS) < 2.4 && Math.abs(P.x - d.impactX) < 2.2 && P.yAir < 1.5) events.push({ type: 'hit-by-drone' });
+      this.explode(obj.position, F.pos.y);
+      events.push({ type: 'impact', s: impactS, x: d.impactX, pos: obj.position.clone() });
+      if (Math.abs(P.s - impactS) < 2.4 && Math.abs(P.x - d.impactX) < 2.2 && P.yAir < 1.5) events.push({ type: 'hit-by-drone' });
     }
+  }
+
+  // ---------------- explosion + particles ----------------
+  explode(pos, floorY) {
+    const R = this.rng;
+    const at = (dx, dy, dz) => new THREE.Vector3(pos.x + dx, pos.y + dy, pos.z + dz);
+    this.sprite(at(0, 1.6, 0), { tex: 'puff', color: FX.flash, size: [3, 15], max: 0.38 });
+    for (let i = 0; i < 18; i++) {
+      this.sprite(at(R.range(-1.8, 1.8), R.range(0.6, 3.2), R.range(-1.8, 1.8)), {
+        tex: 'flame', color: R.pick([FX.yellow, FX.orange, FX.orange, FX.acid]), size: [2.4, R.range(7, 12)], max: R.range(0.9, 1.6),
+        vel: [R.range(-5, 5), R.range(3, 9), R.range(-5, 5)], drag: 2.2,
+      });
+    }
+    for (let i = 0; i < 16; i++) {
+      this.sprite(at(R.range(-2.2, 2.2), R.range(1, 3.2), R.range(-2.2, 2.2)), {
+        tex: 'puff', color: R.chance(0.65) ? FX.smoke : FX.smoke2, size: [3, R.range(9, 14)], max: R.range(2.4, 3.8),
+        vel: [R.range(-3, 3), R.range(2, 6), R.range(-3, 3)], drag: 0.7, opacity: 0.9, fadeIn: 0.12,
+      });
+    }
+    // shockwave across the deck
+    const ring = new THREE.Mesh(this.blobGeo, new THREE.MeshBasicMaterial({ map: this.tex.shock, color: FX.flash, transparent: true, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(pos.x, floorY + 0.1, pos.z);
+    this.addFx({ obj: ring, size: [1, 7], max: 0.55, mesh: true });
+    // wreckage flung across the road
+    for (let i = 0; i < 20; i++) {
+      const m = new THREE.Mesh(this.debrisGeo, R.pick(this.debrisMats));
+      m.scale.set(R.range(0.15, 0.7), R.range(0.08, 0.3), R.range(0.15, 0.8));
+      m.position.copy(at(R.range(-0.6, 0.6), 1, R.range(-0.6, 0.6)));
+      m.castShadow = true;
+      const a = R.range(0, Math.PI * 2), sp = R.range(5, 14);
+      this.addFx({ obj: m, vel: new THREE.Vector3(Math.cos(a) * sp, R.range(5, 14), Math.sin(a) * sp), gravity: 26, floor: floorY + 0.08, spin: R.range(4, 12), max: R.range(5, 7), shrink: true });
+    }
+  }
+
+  sprite(p, o) {
+    const mat = new THREE.SpriteMaterial({ map: this.tex[o.tex], color: o.color, transparent: true, depthWrite: false, opacity: o.opacity ?? 1 });
+    const s = new THREE.Sprite(mat);
+    s.position.copy(p);
+    mat.rotation = this.rng.range(0, Math.PI * 2);
+    s.renderOrder = 4;
+    this.addFx({ obj: s, vel: o.vel ? new THREE.Vector3(...o.vel) : null, drag: o.drag || 0, size: o.size, max: o.max, opacity: o.opacity ?? 1, fadeIn: o.fadeIn || 0 });
+  }
+
+  addFx(p) {
+    if (this.fx.length >= MAX_FX) this.dropFx(this.fx.shift());
+    p.life = 0;
+    this.scene.add(p.obj);
+    this.fx.push(p);
+  }
+
+  dropFx(p) {
+    this.scene.remove(p.obj);
+    if (p.obj.isSprite || (p.mesh && p.obj.material)) p.obj.material.dispose();
+  }
+
+  updateFx(dt) {
+    this.fx = this.fx.filter((p) => {
+      p.life += dt;
+      const k = p.life / p.max;
+      if (k >= 1) { this.dropFx(p); return false; }
+      const o = p.obj;
+      if (p.vel) {
+        p.vel.y -= (p.gravity || 0) * dt;
+        if (p.drag) p.vel.multiplyScalar(Math.max(0, 1 - p.drag * dt));
+        o.position.addScaledVector(p.vel, dt);
+        if (p.floor !== undefined && o.position.y < p.floor) {
+          o.position.y = p.floor;
+          p.vel.set(p.vel.x * 0.45, Math.abs(p.vel.y) * 0.25, p.vel.z * 0.45);
+          p.spin *= 0.5;
+        }
+      }
+      if (p.spin) { o.rotation.x += p.spin * dt; o.rotation.z += p.spin * 0.6 * dt; }
+      if (p.size) {
+        const sz = p.size[0] + (p.size[1] - p.size[0]) * (1 - (1 - k) * (1 - k));
+        if (o.isSprite) o.scale.set(sz, sz, 1); else o.scale.setScalar(sz);
+      }
+      if (p.shrink && k > 0.8) o.scale.multiplyScalar(1 - (k - 0.8) * 0.5);
+      if (o.isSprite || p.mesh) {
+        const fin = p.fadeIn ? Math.min(1, k / p.fadeIn) : 1;
+        o.material.opacity = (p.opacity ?? 1) * fin * (1 - k * k);
+      }
+      return true;
+    });
   }
 }

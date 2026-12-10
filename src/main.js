@@ -8,6 +8,7 @@ import { Drones } from './drones.js';
 import { CameraRig } from './camera.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
+import { toonUniforms } from './materials.js';
 
 const $ = (id) => document.getElementById(id);
 const SCREENS = ['loading', 'title', 'how', 'settings', 'intro', 'pause', 'death', 'done'];
@@ -41,6 +42,9 @@ let t = 0;
 let endTimer = 0;
 let pendingEnd = null;
 let fpvK = 0;
+const shadowFocus = new THREE.Vector3();
+const cutV = new THREE.Vector3();
+const bufSize = new THREE.Vector2();
 
 function resize() {
   const pr = settings.hq ? Math.min(devicePixelRatio, 2) : Math.min(devicePixelRatio, 1.25);
@@ -59,6 +63,7 @@ resize();
   world = new World(scene, assets, settings);
   player = new Player(scene, assets.gltf.courier_bike);
   drones = new Drones(scene, assets.gltf.drone);
+  drones.cam = rig.cam;
   hud = new Hud(assets);
   // the handlebar phone shows the live 0-MEGA HUD
   player.model.traverse((o) => {
@@ -115,7 +120,6 @@ function startRide() {
   $('hud').classList.remove('hidden');
   $('touch').classList.toggle('hidden', !input.isTouch);
   state = 'play';
-  hud.toast('Go', 1);
 }
 
 function endRun(kind) {
@@ -179,12 +183,29 @@ function loop(now) {
 
   if (state === 'play') step(dt);
   world.update(player.s, player.root.position);
-  lighting.follow(player.root.position);
   const e = rig.update(state === 'play' ? dt : 0.0001, L, player);
+  // center the shadow map between the courier and the stretch of road the camera looks down
+  lighting.follow(shadowFocus.lerpVectors(player.root.position, rig.look, 0.6));
+  updateCutout(e);
   fpvK = e;
   hud.setFpv(e);
   hud.update(state === 'play' ? dt : 0, { L, P: player, time: t, rivalS: drones.rival ? drones.rival.s : 0, chase: drones.chase, drones, fpv: e });
   renderer.render(scene, rig.cam);
+}
+
+/** Open a see-through hole in buildings and overpasses that stand between the camera and the courier. */
+function updateCutout(e) {
+  const U = toonUniforms;
+  U.uCutOn.value = e < 0.5 ? 1 : 0;
+  if (!U.uCutOn.value) return;
+  rig.cam.updateMatrixWorld();
+  cutV.copy(player.root.position).y += 1;
+  cutV.applyMatrix4(rig.cam.matrixWorldInverse);
+  U.uCutDepth.value = -cutV.z - 2.5;
+  cutV.applyMatrix4(rig.cam.projectionMatrix);
+  renderer.getDrawingBufferSize(bufSize);
+  U.uCutPx.value.set((cutV.x * 0.5 + 0.5) * bufSize.x, (cutV.y * 0.5 + 0.5) * bufSize.y);
+  U.uCutR.value = Math.min(bufSize.x, bufSize.y) * 0.17;
 }
 
 function step(dt) {
@@ -196,16 +217,12 @@ function step(dt) {
 
   for (const ev of [...player.events, ...events]) {
     switch (ev.type) {
-      case 'crash': rig.shake = 1; hud.toast('Crash — speed lost', 1.1, true); break;
-      case 'jump': hud.toast('Air!', 0.9); break;
-      case 'thief': hud.toast('Thief drone inbound', 1.8, true); break;
-      case 'thief-hover': hud.toast('Claw down — swerve!', 1.6, true); break;
-      case 'shook': hud.toast('Shook it off', 1.2); break;
-      case 'stolen': hud.toast('Package stolen — chase it!', 2.4, true); rig.shake = 0.4; break;
-      case 'recovered': hud.toast('Package recovered', 1.6); break;
+      // the world tells the story: no pop-up text during the ride
+      case 'crash': rig.shake = 1; break;
+      case 'fall': rig.shake = 0.5; break;
+      case 'stolen': rig.shake = 0.4; break;
       case 'lost': endRun('lost'); break;
-      case 'crasher': hud.toast('Incoming drone', 1.4, true); break;
-      case 'impact': rig.shake = Math.max(rig.shake, 0.6); break;
+      case 'impact': rig.shake = Math.max(rig.shake, 0.9); break;
       case 'hit-by-drone': if (player.invuln <= 0) player.crash({ type: 'debris' }, 0); break;
       default: break;
     }
@@ -227,8 +244,8 @@ function step(dt) {
   lighting.setTunnel(tunnelK);
 
   if (!pendingEnd) {
-    if (t >= L.timeLimit) { hud.toast('Window closed', 2, true); endRun('time'); }
-    if (player.s >= L.exitS) { hud.toast('Delivered', 2); endRun('done'); }
+    if (t >= L.timeLimit) endRun('time');
+    if (player.s >= L.exitS) endRun('done');
   } else {
     endTimer -= dt;
     if (endTimer <= 0) finishEnd();
@@ -298,4 +315,4 @@ function makeGrain() {
 }
 
 // debug handle
-window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, scene, rig, settings, lighting };
+window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, get world() { return world; }, toonUniforms, scene, rig, settings, lighting };
