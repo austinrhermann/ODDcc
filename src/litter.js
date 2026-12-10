@@ -13,6 +13,12 @@ import { mulberry32 } from './rng.js';
 export const LITTER_LAYER = 3; // the headlight's shadow pass draws only this layer
 
 const COLS = 8, ROWS = 4, CELL = 128;
+// A direct hit throws a piece on ahead at this many times the bike's speed (plus up to 0.3)...
+const KICK_AHEAD = 1.3;
+// ...and up at this many m/s (plus up to 3, scaled by how hard it was hit), high enough to cross the
+// handlebar view
+const KICK_LIFT = 3;
+const HIT_W = 0.75; // m either side of the bike's line (plus the piece's radius) that counts as a direct hit
 
 const C = {
   bone: '#8d9a92', boneLt: '#b9c3bb', boneDk: '#55625c', socket: '#161b1a',
@@ -798,17 +804,27 @@ export class Litter {
     if (k < 0.04) return;
     const sgn = Math.sign(dx) || (Math.random() < 0.5 ? -1 : 1);
     const R = Math.random;
-    // struck by the front wheel: flicked on ahead at close to the bike's own speed
-    p.vs = v * (0.55 + R() * 0.4) * c.carry * strength;
-    p.vx = sgn * (1.2 + R() * 3.4) * k + (P.xdot || 0) * 0.3;
-    p.vh = (1.6 + R() * 3.4) * k * c.lift;
+    if (strength > 0.9) {
+      // struck by the front wheel: punted on ahead, faster than the bike and up into the light, so
+      // it tumbles in front of the rider (and fills the handlebar view) before the bike catches up
+      // and punts it on again. Heavy junk barely outruns the bike; paper and cans fly.
+      p.vs = v * (KICK_AHEAD + R() * 0.3) * (0.5 + 0.5 * c.carry);
+      p.vx = sgn * (0.4 + R() * 1.6) * k + (P.xdot || 0) * 0.6;
+      p.vh = (KICK_LIFT + R() * 3) * k * c.lift;
+    } else {
+      // brushed by the wake: shoved aside and dragged along, falling back slowly
+      p.vs = v * (0.75 + R() * 0.3) * c.carry;
+      p.vx = sgn * (1.2 + R() * 3.4) * k + (P.xdot || 0) * 0.3;
+      p.vh = (1.6 + R() * 3.4) * k * c.lift;
+    }
     p.wy = (R() - 0.5) * 14 * k;
     p.wt = (R() - 0.5) * 20 * k * c.spin;
     p.wr = (R() - 0.5) * 20 * k * c.spin;
     p.cool = 0.5;
     this.active.add(p);
     this.release(p);
-    if (strength > 0.9) this.hits.push(p);
+    // only the first punt jolts the camera: dribbling it on down the road shouldn't keep shaking
+    if (strength > 0.9 && !p.punted) { p.punted = true; this.hits.push(p); }
   }
 
   /** Whatever rested on p loses its footing: it slides off and drops, and so on up the stack. */
@@ -819,7 +835,8 @@ export class Litter {
     const R = Math.random;
     for (const q of list) {
       if (this.active.has(q)) continue;
-      q.vs = p.vs * 0.35 + (R() - 0.5) * 0.8;
+      // dragged along after what it rested on
+      q.vs = p.vs * 0.7 + (R() - 0.5) * 0.8;
       q.vx = p.vx * 0.35 + (R() - 0.5) * 1.4;
       q.vh = 0.3 + R() * 0.8;
       q.wt = (R() - 0.5) * 5;
@@ -847,7 +864,8 @@ export class Litter {
         const ds = p.s - P.s;
         if (ds < -1.1 || ds > 1.3 || p.cool > 0 || p.h > 1.7) continue;
         const dx = p.x - P.x, ax = Math.abs(dx);
-        if (ax < 0.42 + p.r) this.kick(p, P, dx, 1);
+        // the front wheel, the forks and the footpegs all punt it on
+        if (ax < HIT_W + p.r) this.kick(p, P, dx, 1);
         else if (ax < 1.5 + p.r && P.v > 10 && p.cls.wake) this.kick(p, P, dx, p.cls.wake);
       }
     }
