@@ -117,7 +117,8 @@ These are already in place; keep them working.
   - Shadows use `PCFShadowMap`. three r187 removed `PCFSoftShadowMap` and swaps it at the first
     shadow render, which recompiles every shader.
 - **Typical cost.** Level 6, seed 1234, desktop at 2560×1440: ~310 draw calls, ~350k triangles
-  (shadow pass included), ~5 ms GPU. Litter is one draw call.
+  (shadow pass included), ~5 ms GPU. Litter is one draw call, and only pieces from 30 m behind to
+  170 m ahead of the bike are drawn (`DRAW_AHEAD` in litter.js).
 - **Measuring.** Wrap `oddcc.lighting.renderer.render` with an `EXT_disjoint_timer_query_webgl2`
   query for GPU time, and read `renderer.info.render` for calls and triangles. Use a fixed `?seed`
   to compare before and after. The built-in browser pane caps at 30 fps, so look at GPU and CPU

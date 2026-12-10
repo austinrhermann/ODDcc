@@ -13,11 +13,20 @@ import { mulberry32 } from './rng.js';
 export const LITTER_LAYER = 3; // the headlight's shadow pass draws only this layer
 
 const COLS = 8, ROWS = 4, CELL = 128;
-// A direct hit throws a piece on ahead at this many times the bike's speed (plus up to 0.3)...
-const KICK_AHEAD = 1.3;
-// ...and up at this many m/s (plus up to 3, scaled by how hard it was hit), high enough to cross the
+// m of route per big heap (one of the dead and one of trash), and per small bundle of each kind
+const LITTER_HEAP = 520;
+const LITTER_BONES = 45;
+const LITTER_TRASH = 32;
+const LITTER_RUBBLE = 55;
+const MAX_PIECES = 12000; // instances the one BatchedMesh holds
+// Only pieces this close are drawn (m ahead of and behind the bike): past that they're specks in
+// the haze, and on a phone every triangle counts (each piece draws in the sun and headlight shadows too)
+const DRAW_AHEAD = 170, DRAW_BEHIND = 30;
+// A direct hit throws a piece on ahead at this many times the bike's speed (plus up to 0.25)...
+const KICK_AHEAD = 1.2;
+// ...and up at this many m/s (plus up to 2.4, scaled by how hard it was hit), high enough to cross the
 // handlebar view
-const KICK_LIFT = 3;
+const KICK_LIFT = 2.4;
 const HIT_W = 0.75; // m either side of the bike's line (plus the piece's radius) that counts as a direct hit
 
 const C = {
@@ -34,12 +43,13 @@ const C = {
 // physics classes: gravity, air drag, bounce, ground friction, how hard a hit throws it, how far
 // it's carried on, lift, spin, and how much the bike's wake moves it when it passes close by
 const CLS = {
-  bone: { grav: 9.8, drag: 0.5, bounce: 0.35, fric: 5, kick: 1, carry: 1, lift: 1, spin: 1, wake: 0.35 },
-  paper: { grav: 3, drag: 1.5, bounce: 0.1, fric: 4, kick: 1.15, carry: 1, lift: 1.7, spin: 0.7, wake: 0.6, flutter: true },
-  light: { grav: 9.8, drag: 0.4, bounce: 0.45, fric: 1.8, kick: 1.1, carry: 1.05, lift: 1, spin: 1.2, wake: 0.25 },
-  soft: { grav: 9.8, drag: 0.8, bounce: 0.15, fric: 6, kick: 0.9, carry: 0.85, lift: 0.8, spin: 0.5, wake: 0.15 },
-  rubber: { grav: 9.8, drag: 0.3, bounce: 0.55, fric: 3, kick: 0.8, carry: 0.8, lift: 0.8, spin: 0.9, wake: 0 },
-  heavy: { grav: 9.8, drag: 0.3, bounce: 0.22, fric: 7, kick: 0.55, carry: 0.6, lift: 0.45, spin: 0.6, wake: 0 },
+// Everything falls a bit faster than real gravity and barely bounces, so the junk reads as heavy.
+  bone: { grav: 14, drag: 0.5, bounce: 0.15, fric: 6.5, kick: 1, carry: 1, lift: 0.85, spin: 0.75, wake: 0.3 },
+  paper: { grav: 4.5, drag: 1.5, bounce: 0.05, fric: 5, kick: 1.1, carry: 1, lift: 1.4, spin: 0.6, wake: 0.5, flutter: true },
+  light: { grav: 14, drag: 0.45, bounce: 0.2, fric: 3, kick: 1, carry: 1, lift: 0.85, spin: 0.85, wake: 0.2 },
+  soft: { grav: 14, drag: 0.8, bounce: 0.05, fric: 8, kick: 0.85, carry: 0.8, lift: 0.65, spin: 0.4, wake: 0.12 },
+  rubber: { grav: 14, drag: 0.35, bounce: 0.28, fric: 4, kick: 0.75, carry: 0.8, lift: 0.7, spin: 0.7, wake: 0 },
+  heavy: { grav: 14, drag: 0.35, bounce: 0.08, fric: 9, kick: 0.5, carry: 0.6, lift: 0.4, spin: 0.45, wake: 0 },
 };
 
 // ---------------- brush painting ----------------
@@ -613,7 +623,7 @@ export class Litter {
     this.geos = {};
     const built = Object.entries(PIECES).map(([name, [make]]) => [name, make()]);
     const verts = built.reduce((n, [, g]) => n + g.attributes.position.count, 0);
-    this.mesh = new THREE.BatchedMesh(2600, verts, 0, mat);
+    this.mesh = new THREE.BatchedMesh(MAX_PIECES, verts, 0, mat);
     for (const [name, g] of built) {
       g.computeBoundingBox();
       const bb = g.boundingBox;
@@ -662,7 +672,8 @@ export class Litter {
       }
       if ([...L.gaps, ...L.edges].some((g) => s + rad > g.s0 - 6 && s - rad < g.s1 + 6)) return false;
       if (L.hazards.some((h) => Math.abs(h.s - s) < rad + h.hl + 1 && Math.abs(h.x - x) < rad + h.hw + 0.8)) return false;
-      if (spots.some((c) => Math.abs(c.s - s) < rad + c.rad + 4)) return false;
+      // heaps keep a little apart, but may lie side by side across the lanes
+      if (spots.some((c) => Math.abs(c.s - s) < rad + c.rad + 2 && Math.abs(c.x - x) < rad + c.rad + 1.5)) return false;
       return true;
     };
     const find = (a, b, rad) => {
@@ -733,7 +744,8 @@ export class Litter {
         placed.push({ s: got.ps, x: got.px, r: g.r, top: got.h + g.ht * 0.8, layer: got.layer, e });
       }
     };
-    const N = int(5, 6), span = (S1 - S0) / N;
+    // a big heap of the dead and one of trash every LITTER_HEAP metres or so
+    const N = Math.max(5, Math.round((S1 - S0) / LITTER_HEAP)), span = (S1 - S0) / N;
     for (let i = 0; i < N; i++) {
       // the dead
       const b = find(S0 + span * (i + 0.1), S0 + span * (i + 0.5), 4);
@@ -753,22 +765,25 @@ export class Litter {
         heap(t.s, t.x, 4, names(int(5, 9), ['news', 'paper', 'can', 'bottle', 'cone', 'bucket']));
       }
     }
-    for (let i = int(8, 11); i > 0; i--) {
+    // and small bundles all along the route between them
+    const per = (m) => Math.round(((S1 - S0) / m) * rand(0.85, 1.15));
+    for (let i = per(LITTER_BONES); i > 0; i--) {
       const p = find(S0, S1, 1.6);
       if (!p) continue;
       if (R() < 0.65) skeleton(p.s, p.x, R() * 6.28, rand(0, 0.5));
-      else heap(p.s, p.x, 1, names(int(3, 7), LOOSE_BONES), 2);
+      else heap(p.s, p.x, 1.1, names(int(5, 9), LOOSE_BONES), 2);
     }
-    for (let i = int(10, 14); i > 0; i--) {
+    for (let i = per(LITTER_TRASH); i > 0; i--) {
       const p = find(S0, S1, 1.3);
-      if (p) heap(p.s, p.x, 1.2, names(int(3, 8), SMALL_TRASH), 2);
+      if (p) heap(p.s, p.x, 1.3, names(int(5, 10), SMALL_TRASH), 2);
     }
-    for (let i = int(8, 12); i > 0; i--) {
+    for (let i = per(LITTER_RUBBLE); i > 0; i--) {
       const p = find(S0, S1, 1.5);
-      if (p) heap(p.s, p.x, 1.5, names(int(3, 7), RUBBLE), 2);
+      if (p) heap(p.s, p.x, 1.5, names(int(4, 8), RUBBLE), 2);
     }
     out.sort((a, b) => a.s - b.s);
     for (const o of out) {
+      if (this.pieces.length >= MAX_PIECES) break;
       const half = frameAt(L, o.s, F).half;
       if (Math.abs(o.x) > half - 0.35 || o.s < S0 - 5 || o.s > S1 + 5) continue;
       const G = this.geos[o.name];
@@ -808,9 +823,9 @@ export class Litter {
       // struck by the front wheel: punted on ahead, faster than the bike and up into the light, so
       // it tumbles in front of the rider (and fills the handlebar view) before the bike catches up
       // and punts it on again. Heavy junk barely outruns the bike; paper and cans fly.
-      p.vs = v * (KICK_AHEAD + R() * 0.3) * (0.5 + 0.5 * c.carry);
+      p.vs = v * (KICK_AHEAD + R() * 0.25) * (0.5 + 0.5 * c.carry);
       p.vx = sgn * (0.4 + R() * 1.6) * k + (P.xdot || 0) * 0.6;
-      p.vh = (KICK_LIFT + R() * 3) * k * c.lift;
+      p.vh = (KICK_LIFT + R() * 2.4) * k * c.lift;
     } else {
       // brushed by the wake: shoved aside and dragged along, falling back slowly
       p.vs = v * (0.75 + R() * 0.3) * c.carry;
@@ -848,11 +863,23 @@ export class Litter {
     }
   }
 
+  /** Draw only the pieces near the bike. */
+  cull(s) {
+    if (Math.abs(s - (this.cullS ?? -1e9)) < 4) return;
+    this.cullS = s;
+    const a = s - DRAW_BEHIND, b = s + DRAW_AHEAD;
+    for (const p of this.pieces) {
+      const on = p.s > a && p.s < b;
+      if (on !== p.shown) { p.shown = on; this.mesh.setVisibleAt(p.id, on); }
+    }
+  }
+
   /** Hit-test against the bike and fly whatever was hit. Returns pieces hit hard this frame. */
   update(dt, P) {
     this.t += dt;
     this.hits.length = 0;
     if (!this.L) return this.hits;
+    this.cull(P.s);
     const onRoad = !P.falling && (P.yAir || 0) < 0.5;
     if (onRoad && P.v >= 2) {
       // pieces are sorted by s: jump to the ones around the bike
@@ -892,7 +919,7 @@ export class Litter {
       p.yaw += p.wy * dt;
       if (p.h <= 0) {
         p.h = 0;
-        if (p.vh < -1.2) {
+        if (p.vh < -2) {
           p.vh = -p.vh * c.bounce;
           p.wt *= 0.6;
           p.wr *= 0.6;
@@ -928,6 +955,7 @@ export class Litter {
     for (const p of this.pieces) this.mesh.deleteInstance(p.id);
     this.pieces = [];
     this.active.clear();
+    this.cullS = null;
     this.L = null;
   }
 }
