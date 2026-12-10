@@ -54,5 +54,5 @@ export async function loadAssets(onProgress) {
 export function screenUrls() {
   // Absolute URLs: a relative url() in a CSS variable resolves against the built stylesheet in /assets/.
   const r = document.documentElement.style;
-  for (const k of ['loading', 'title', 'highway', 'death']) r.setProperty(`--img-${k}`, `url(${new URL(A(`screens/${k}.jpg`), document.baseURI).href})`);
+  for (const k of ['loading', 'start', 'highway', 'death']) r.setProperty(`--img-${k}`, `url(${new URL(A(`screens/${k}.jpg`), document.baseURI).href})`);
 }

@@ -32,24 +32,30 @@
   </div>
 
   <!-- Screens -->
-  <section id="screen-loading" class="screen bg-loading">
-    <div class="center">
-      <h1 class="logo">ODDCC</h1>
-      <div class="bar"><div id="load-fill"></div></div>
-      <p id="load-text">Syncing route with 0-MEGA…</p>
+  <section id="screen-loading" class="screen black">
+    <!-- REF/loadingscreen_v2.png: the courier under his stack of boxes -->
+    <div class="art bg-loading">
+      <div class="art-bar"><div id="load-fill"></div></div>
     </div>
   </section>
 
-  <section id="screen-title" class="screen bg-title hidden">
-    <div class="title-wrap">
-      <h1 class="logo big">ODDCC</h1>
-      <p class="tag">2045. 0-MEGA ships anywhere.<br />The drones do the rest. You take what's left.</p>
-      <div class="menu">
-        <button id="btn-start" class="primary">Accept route</button>
-        <button id="btn-settings">Lighting &amp; settings</button>
-        <button id="btn-how">How to ride</button>
+  <section id="screen-title" class="screen black">
+    <!-- REF/startscreen.png: RIDE and SETTINGS are painted on; the buttons sit over them -->
+    <div class="art bg-start">
+      <button id="btn-start" class="hot" style="left:36.3%;top:88.2%;width:11.8%;height:7.4%" aria-label="Ride"></button>
+      <button id="btn-settings" class="hot" style="left:49.5%;top:88.2%;width:15%;height:7%" aria-label="Settings"></button>
+    </div>
+  </section>
+
+  <!-- route pick, drawn like the 0-MEGA phone's GPS screen (REF/routescreen_sketch.png) -->
+  <section id="screen-route" class="screen black">
+    <div class="gps">
+      <h2 class="gps-title" data-mega="ROUTE"></h2>
+      <div class="gps-routes" id="routes"></div>
+      <div class="gps-foot">
+        <button class="gps-btn back" data-mega="BACK"></button>
+        <button class="gps-btn go" id="btn-route-go" data-mega="RIDE"></button>
       </div>
-      <p id="best" class="small"></p>
     </div>
   </section>
 
@@ -81,6 +87,7 @@
       <label>Fog: clear to white-out <span id="v-fog"></span><input type="range" id="s-fog" min="0" max="1" step="0.01" /></label>
       <label class="row"><input type="checkbox" id="s-shadows" /> Real-time shadows</label>
       <label class="row"><input type="checkbox" id="s-hq" /> High resolution</label>
+      <button id="btn-how">How to ride</button>
       <button class="back">Done</button>
     </div>
   </section>
@@ -103,14 +110,6 @@
     </div>
   </section>
 
-  <section id="screen-intro" class="screen bg-highway hidden">
-    <div class="card">
-      <p class="small">0-MEGA ROUTE</p>
-      <h2 id="intro-title">Route 1</h2>
-      <p id="intro-body"></p>
-      <button id="btn-go" class="primary">Ride</button>
-    </div>
-  </section>
 
   <section id="screen-pause" class="screen bg-dim hidden">
     <div class="panel narrow">

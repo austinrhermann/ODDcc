@@ -141,8 +141,8 @@ def screen(name, out, w=1920, q=82):
     save_jpg(im, out, q=q, out=OUT_S)
 
 
-screen("loadingscreen.png", "loading.jpg")
+screen("loadingscreen_v2.png", "loading.jpg")
 screen("deathscreen.png", "death.jpg")
 screen("highway_ref.jpg", "highway.jpg")
-screen("FinalGameLook.png", "title.jpg", w=2880)
+screen("startscreen.png", "start.jpg")
 screen("2Dbackground.png", "backdrop.jpg", w=1600)

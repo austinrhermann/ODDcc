@@ -35,7 +35,7 @@ npm run dev
 Open http://localhost:5173. `npm run build` puts the static site in `dist/`, with a relative base.
 
 URL parameters:
-- `?level=N` picks the route number.
+- `?level=N` picks the route number (route A on the route screen; B and C are 2 and 4 harder).
 - `?seed=N` makes the route reproducible.
 - `?fpv` forces the handlebar view.
 
@@ -43,7 +43,7 @@ URL parameters:
 
 | File | What it owns |
 |---|---|
-| `main.js` | Renderer, screen flow, the frame loop, the settings and camera panels, shader warm-up, and the `window.oddcc` debug handle |
+| `main.js` | Renderer, screen flow (start > route pick A/B/C > ride), the frame loop, the settings and camera panels, shader warm-up, and the `window.oddcc` debug handle |
 | `track.js` | `generateLevel(level, seed)` builds the route `L`; `frameAt(L, s)` gives the road's position, heading and width at distance `s` |
 | `world.js` | Streams the route in 80 m chunks: deck, barriers, holes, tunnels, pillars, twin decks, crossings, city, water, vegetation, wrecks and set pieces |
 | `player.js` | The bike: speed, boost tank, lean, wheelies, jumps and falls, crashes, headlight, skids and exhaust |
@@ -54,6 +54,7 @@ URL parameters:
 | `vehicles.js` | Abandoned wrecks built in code after REF/cars_Highway: extruded profiles, one painted atlas, overgrowth |
 | `litter.js` | Bones, trash and rubble heaps: one BatchedMesh, stacked up to 4 high, scatter when hit, never slow the bike |
 | `fires.js` | Burning wrecks (pixel flame sprites, light pool, halo) and the boost flame |
+| `megafont.js` | The 0-MEGA lettering as a stroke font after the REF logo, rendered as inline SVG (`megaSvg`, `data-mega`) |
 | `hud.js` | The 0-MEGA phone, drawn on a canvas used both as the 2D HUD and on the 3D handlebar phone |
 | `input.js` | Keyboard, the floating thumb joystick and the boost button |
 | `assets.js` | Loads `public/assets` and toonifies the models |
@@ -131,7 +132,8 @@ These are already in place; keep them working.
 
 - `window.oddcc` gives `{ L, player, drones, world, scene, rig, settings, lighting, hud, toonUniforms }`.
   The renderer is `oddcc.lighting.renderer`.
-- **Start a ride** by clicking the buttons labelled "accept route", then "ride".
+- **Start a ride** by clicking `#btn-start` (RIDE painted on the start screen), then `#btn-route-go`
+  on the route screen.
 - **Teleport.** Set `oddcc.player.s` and `oddcc.player.x`; `player.invuln = 99` rides through
   anything.
 - **Quiet the drones** with `oddcc.drones.nextSpawn = 999; oddcc.drones.randomThief = 999`.

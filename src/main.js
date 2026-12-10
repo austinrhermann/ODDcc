@@ -1,4 +1,4 @@
-// Entry point: renderer and scene setup, the screen flow (loading > title > route intro > ride >
+// Entry point: renderer and scene setup, the screen flow (loading > title > route pick > ride >
 // death/delivered), the per-frame loop and the settings/camera panels. Owns no game rules itself:
 // it steps Player, Drones and World, routes their events to the camera and HUD, and renders.
 // window.oddcc exposes the live objects for debugging from the console.
@@ -13,10 +13,11 @@ import { BoostFlame, Fires } from './fires.js';
 import { CameraRig, CAM_DEFAULTS } from './camera.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
+import { megaSvg, megaFill } from './megafont.js';
 import { toonUniforms, MATERIALS } from './materials.js';
 
 const $ = (id) => document.getElementById(id);
-const SCREENS = ['loading', 'title', 'how', 'settings', 'camera', 'intro', 'pause', 'death', 'done'];
+const SCREENS = ['loading', 'title', 'route', 'how', 'settings', 'camera', 'pause', 'death', 'done'];
 function show(name) {
   for (const s of SCREENS) $(`screen-${s}`).classList.toggle('hidden', s !== name);
 }
@@ -71,7 +72,6 @@ resize();
 (async function boot() {
   show('loading');
   assets = await loadAssets((p) => { $('load-fill').style.width = `${Math.round(p * 100)}%`; });
-  $('load-text').textContent = 'Route ready';
   world = new World(scene, assets, settings);
   player = new Player(scene, assets.gltf.courier_bike);
   drones = new Drones(scene, assets.gltf.drone);
@@ -89,25 +89,79 @@ resize();
   buildSettingsUI();
   wireButtons();
   input.onPause = () => { if (state === 'play') pause(); else if (state === 'paused') resume(); };
-  updateBest();
+  megaFill();
   if (params.has('level')) { level = Math.max(1, parseInt(params.get('level'), 10) || 1); }
   show('title');
   state = 'title';
   requestAnimationFrame(loop);
 })();
 
-function updateBest() {
-  $('best').textContent = save.best ? `Best route ${save.best} · ${save.credits} credits banked` : '';
+// ---------------- levels ----------------
+// The route pick offers three drops, A to C, each this many routes harder than where you are
+const ROUTE_STEP = [0, 2, 4];
+let picks = [];
+let pick = 0;
+
+/** The route pick screen: three routes generated for real, drawn like the phone's GPS map. */
+function openRoutes(n) {
+  level = n;
+  const seed0 = params.has('seed') ? parseInt(params.get('seed'), 10) : (Math.random() * 2 ** 31) | 0;
+  picks = ROUTE_STEP.map((k, i) => generateLevel(level + k, (seed0 + i * 7919) >>> 0));
+  $('routes').innerHTML = picks.map((Lp, i) => `
+    <button class="route-card" data-i="${i}" aria-label="Route ${'ABC'[i]}">
+      <div class="letter">${megaSvg('ABC'[i])}</div>
+      <div class="map">${routeSvg(Lp)}</div>
+      <div class="tough"><i style="width:${Math.round(((i + 1) / 3) * 100)}%"></i></div>
+      <div class="stat">${megaSvg(`${(Lp.exitS / 1000).toFixed(1)} KM`)}</div>
+      <div class="stat">${megaSvg(fmtTime(Lp.timeLimit))}</div>
+    </button>`).join('');
+  $('routes').querySelectorAll('.route-card').forEach((b) => (b.onclick = () => choose(+b.dataset.i)));
+  $('btn-route-go').disabled = false;
+  choose(Math.min(pick, 2));
+  show('route');
+  state = 'route';
 }
 
-// ---------------- levels ----------------
-function prepareLevel(n) {
-  level = n;
-  const seed = params.has('seed') ? parseInt(params.get('seed'), 10) : (Math.random() * 2 ** 31) | 0;
-  L = generateLevel(level, seed);
+function choose(i) {
+  pick = i;
+  $('routes').querySelectorAll('.route-card').forEach((b) => b.classList.toggle('on', +b.dataset.i === i));
+}
+
+function rideRoute() {
+  if (state !== 'route') return;
+  state = 'loadingRoute';
+  $('btn-route-go').disabled = true;
+  // let the button grey out before the world builds (a few hundred ms on a phone)
+  setTimeout(() => { prepareLevel(picks[pick]); startRide(); }, 40);
+}
+
+/** A route seen from above (the grid and frame behind it are CSS, so they fill the column), start at the top and the drop at the bottom, as in the REF sketch. */
+function routeSvg(Lp) {
+  const end = Math.min(Lp.n - 1, Math.round(Lp.exitS));
+  const a = Math.atan2(Lp.px[end] - Lp.px[0], Lp.pz[end] - Lp.pz[0]);
+  const ca = Math.cos(a), sa = Math.sin(a);
+  const pts = [];
+  for (let s = 0; s <= end; s += 12) {
+    const x = Lp.px[s] - Lp.px[0], z = Lp.pz[s] - Lp.pz[0];
+    pts.push([x * ca - z * sa, x * sa + z * ca]); // across, along
+  }
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  // the view is the route's own bounds, so a long thin route fills a tall column
+  const ext = Math.max(x1 - x0, y1 - y0), pad = ext * 0.05, m = ext * 0.022;
+  const d = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(0)} ${y.toFixed(0)}`).join('');
+  const box = ([x, y]) => `<rect x="${(x - m).toFixed(0)}" y="${(y - m).toFixed(0)}" width="${(m * 2).toFixed(0)}" height="${(m * 2).toFixed(0)}" vector-effect="non-scaling-stroke"/>`;
+  return `<svg viewBox="${(x0 - pad).toFixed(0)} ${(y0 - pad).toFixed(0)} ${(x1 - x0 + pad * 2).toFixed(0)} ${(y1 - y0 + pad * 2).toFixed(0)}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+    <path d="${d}" fill="none" stroke="#d4e21c" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    <g fill="#000" stroke="#d4e21c" stroke-width="2.5">${box(pts[0])}${box(pts[pts.length - 1])}</g>
+  </svg>`;
+}
+
+function prepareLevel(Lp) {
+  L = Lp;
   world.setLevel(L);
   player.setLevel(L);
-  drones.setLevel(L, seed);
+  drones.setLevel(L, L.seed);
   t = 0;
   endTimer = 0;
   pendingEnd = null;
@@ -119,16 +173,6 @@ function prepareLevel(n) {
   rig.snap(L, player);
   lighting.follow(player.root.position);
   renderer.compile(scene, rig.cam);
-
-  const tunnels = L.sections.filter((s) => s.type === SEC.TUNNEL).length;
-  const narrows = L.sections.filter((s) => s.type === SEC.NARROW).length;
-  $('intro-title').textContent = `Route ${level}`;
-  $('intro-body').innerHTML =
-    `Package for <b>Exit 26 — Grand Blvd</b>. ${(L.exitS / 1000).toFixed(1)} km of dead freeway, ` +
-    `${L.turnCount} turns${tunnels ? `, ${tunnels} tunnel${tunnels > 1 ? 's' : ''}` : ''}${narrows ? `, ${narrows} narrow chute${narrows > 1 ? 's' : ''}` : ''}.<br>` +
-    `Delivery window <b>${fmtTime(L.timeLimit)}</b>. A 0-MEGA drone is flying the same drop.`;
-  show('intro');
-  state = 'intro';
 }
 
 /**
@@ -198,9 +242,9 @@ function finishEnd() {
   if (pendingEnd === 'done') {
     const remaining = Math.max(0, L.timeLimit - t);
     const rivalDone = !!drones.rival?.won;
-    const base = 100 + level * 40;
+    const base = 100 + L.level * 40;
     const timeBonus = Math.round(remaining * 4);
-    const tip = rivalDone ? 0 : 150 + level * 25;
+    const tip = rivalDone ? 0 : 150 + L.level * 25;
     const total = base + timeBonus + tip;
     save.credits += total;
     save.best = Math.max(save.best, level);
@@ -224,7 +268,6 @@ function finishEnd() {
     show('death');
     state = 'dead';
   }
-  updateBest();
 }
 
 function pause() {
@@ -242,7 +285,7 @@ function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (!L || !['play', 'paused', 'intro', 'dead', 'done'].includes(state)) return;
+  if (!L || !['play', 'paused', 'dead', 'done'].includes(state)) return;
 
   if (state === 'play') step(dt);
   world.update(player.s, player.root.position);
@@ -361,8 +404,14 @@ function step(dt) {
 
 // ---------------- UI wiring ----------------
 function wireButtons() {
-  $('btn-start').onclick = () => prepareLevel(params.has('level') ? level : 1);
-  $('btn-go').onclick = startRide;
+  $('btn-start').onclick = () => openRoutes(params.has('level') ? level : 1);
+  $('btn-route-go').onclick = rideRoute;
+  addEventListener('keydown', (e) => {
+    if (state !== 'route') return;
+    if (e.key === 'ArrowLeft' || e.key === 'a') choose(Math.max(0, pick - 1));
+    else if (e.key === 'ArrowRight' || e.key === 'd') choose(Math.min(2, pick + 1));
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); rideRoute(); }
+  });
   $('btn-how').onclick = () => show('how');
   $('btn-settings').onclick = () => { settingsBack = 'title'; show('settings'); };
   document.querySelectorAll('.screen .back').forEach((b) => (b.onclick = () => {
@@ -375,9 +424,9 @@ function wireButtons() {
   $('btn-pause-camera').onclick = () => show('camera');
   $('cam-done').onclick = () => show('pause');
   $('btn-quit').onclick = () => { $('hud').classList.add('hidden'); $('touch').classList.add('hidden'); $('boost').classList.add('hidden'); state = 'title'; show('title'); };
-  $('btn-retry').onclick = () => prepareLevel(level);
+  $('btn-retry').onclick = () => openRoutes(level);
   $('btn-death-title').onclick = () => { state = 'title'; show('title'); };
-  $('btn-next').onclick = () => prepareLevel(level + 1);
+  $('btn-next').onclick = () => openRoutes(level + 1);
 }
 let settingsBack = 'title';
 
