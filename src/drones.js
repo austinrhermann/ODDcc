@@ -910,20 +910,22 @@ export class Drones {
     }
     const sc = near ? 0.35 : 1;
     const ride = F.fwd.clone().multiplyScalar(bike.v * 0.9);
-    const n = Math.round(5 + 12 * k);
+    const n = Math.round(10 + 24 * k);
     for (let i = 0; i < n; i++) {
       const v = new THREE.Vector3(this.rng.range(-1, 1) + side * this.rng.range(1, 3), this.rng.range(1, 4), this.rng.range(-1.5, 1.5))
         .multiplyScalar(sc * (2 + 3 * k)).add(ride);
       this.sprite(p, { tex: 'pixel', color: this.rng.pick(['#fff6c8', '#ffd21a', '#ff9a2a']), size: [0.12 * sc, 0.05 * sc], max: this.rng.range(0.2, 0.45), vel: v.toArray(), gravity: 14 * sc });
     }
-    if (k > 0.15) this.dashes(p, Math.round(4 + 6 * k), (0.35 + 0.35 * k) * sc, bike, '#ffffff', sc);
+    // thin dashes fanning out in a half ring on the side that was hit (straight up for a hit from ahead or behind)
+    const arc = side > 0.1 ? 0 : side < -0.1 ? Math.PI : Math.PI / 2;
+    if (k > 0.15) this.dashes(p, Math.round(4 + 4 * k), (0.35 + 0.35 * k) * sc, bike, '#ffffff', sc, arc, 0.25);
   }
 
   /**
    * Cartoon speed dashes bursting out round a point, in the plane of the screen and carried along
    * with the courier so they stay round the bike.
    */
-  dashes(p, n, r, P, color, sc = 1) {
+  dashes(p, n, r, P, color, sc = 1, arc = null, thin = 1) {
     const cam = this.cam;
     if (!cam) return;
     const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
@@ -931,11 +933,13 @@ export class Drones {
     const F0 = frameAt(this.L, P.s, {}), F1 = frameAt(this.L, P.s + 1, {});
     const ride = F1.pos.clone().sub(F0.pos).normalize().multiplyScalar(P.v);
     for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2 + this.rng.range(-0.3, 0.3);
+      // a whole ring, or with `arc` (screen angle, 0 = right, PI/2 = up) a half ring facing that way
+      const a = arc === null ? (i / n) * Math.PI * 2 + this.rng.range(-0.3, 0.3)
+        : arc + ((i + 0.5) / n - 0.5) * Math.PI + this.rng.range(-0.15, 0.15);
       const dir = right.clone().multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a));
       const q = p.clone().addScaledVector(dir, r);
       const v = dir.multiplyScalar(this.rng.range(5, 8) * sc).add(ride);
-      this.sprite(q, { tex: 'dash', color, size: [0.55 * sc, 0.3 * sc], aspect: 4, rot: a, max: 0.28, vel: v.toArray(), opacity: 1 });
+      this.sprite(q, { tex: 'dash', color, size: [0.55 * sc * thin, 0.3 * sc * thin], aspect: 4, rot: a, max: 0.28, vel: v.toArray(), opacity: 1 });
     }
   }
 
