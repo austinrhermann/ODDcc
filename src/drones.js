@@ -59,7 +59,8 @@ const BOT_THIEF_EVERY = [70, 120]; // s between thieves after a bot's
 const ATTACK_GAP = 0.75; // the route's droneEvery is scaled by this: attacks come more often
 const MAX_FX = 320;
 const SPARK_MAX = 1200; // sparks in the air at once (one draw call for all of them)
-const SPARK_SIZE = 0.035; // m across, a hit's spark (a scrape's is the same; seen first-person, a third)
+const SPARK_SIZE = 0.035; // m across, a hit's spark (a scrape's is the same)
+const SPARK_FPV = 0.55; // seen first-person they burst 1.7 m from the eye: this share of SPARK_SIZE
 // the claw and package ride this far (model units) up from where the model hangs them, tucked
 // in under the body; the claw's reel-in animation starts from here
 const CLAW_UP = 1.9;
@@ -1018,7 +1019,7 @@ export class Drones {
       v.y += this.rng.range(1, 4) * m;
       v.add(ride);
       q.copy(p).addScaledVector(v.clone().sub(ride), this.rng.range(0, 0.03));
-      this.sparks.add(q, v, SPARK_SIZE * sc * this.rng.range(0.7, 1.3), this.rng.range(0.2, 0.45) * HIT_LIFE, 10 * sc);
+      this.sparks.add(q, v, SPARK_SIZE * (near ? SPARK_FPV : 1) * this.rng.range(0.7, 1.3), this.rng.range(0.2, 0.45) * HIT_LIFE, 10 * sc);
     }
     // thin dashes fanning out in a half ring on the side that was hit (straight up for a hit from ahead or behind)
     const arc = side > 0.1 ? 0 : side < -0.1 ? Math.PI : Math.PI / 2;
