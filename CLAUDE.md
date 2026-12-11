@@ -60,7 +60,7 @@ URL parameters:
 | `litter.js` | Bones, trash and rubble heaps: one BatchedMesh, stacked up to 4 high, scatter when hit, never slow the bike |
 | `fires.js` | Burning wrecks (pixel flame sprites, light pool, halo) and the boost flame |
 | `megafont.js` | The 0-MEGA lettering as a stroke font after the REF logo: inline SVG for HTML (`megaize`, `setMega`, `megaSvg`, `data-mega`) and `megaCanvas` for the HUD |
-| `hud.js` | The 0-MEGA phone, drawn on a canvas used both as the 2D HUD and on the 3D handlebar phone |
+| `hud.js` | The 0-MEGA phone, drawn on a canvas used both as the 2D HUD and on the 3D handlebar phone. Its turn arrow is painted in code after REF ui_arrow (`paintArrow`: graded bends, tight elbows, S-bends, a stem that shortens as the bend nears) and refreshes like a slow CRT, every `CRT_STEP` m ridden, one frame per refresh |
 | `input.js` | Keyboard, the floating thumb joystick and the boost button |
 | `assets.js` | Loads `public/assets` and toonifies the models |
 | `net.js` | RACE lobbies over WebRTC (PeerJS): the host's browser is the hub and relays every guest's messages; invite links are `?race=CODE` |

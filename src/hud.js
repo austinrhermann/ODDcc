@@ -12,6 +12,14 @@ const RED = '#ff5a36';
 const ALARM_T = 2.6;
 const BOIL = 8; // times a second the chalk lines are redrawn, wobbling like hand-drawn animation
 const CHALK = '#f2efe6';
+// the turn arrow: [least total turn (rad) for this level, the angle its arrow bends through]
+const TURN_LEVELS = [[0, 0], [0.12, 0.35], [0.45, 0.75], [0.95, Math.PI / 2], [1.85, 2.2], [2.6, Math.PI * 0.94]];
+const TURN_MIN = 0.12; // rad the road must swing from where you're heading to count as a bend
+const TURN_TIGHT = 0.028; // rad per m: a bend sharper than this (radius under ~35 m) gets a tight elbow
+const CRT_STEP = 9; // m ridden between arrow refreshes (at 30 m/s about 3 a second)
+const CRT_IDLE = 1.2; // s: it refreshes at least this often, even stopped
+const CRT_FADE = 0.35; // s the last frame glows on after a refresh
+const CRT_ROLL = 0.12; // s the refresh's bright band takes to wipe down
 const GREY = ['#4f4f4f', '#5c5c5c', '#b9b9b9'];
 
 /** The 0-MEGA courier phone: drawn to a canvas used both as the 2D HUD and on the 3D handlebar phone. */
@@ -56,6 +64,7 @@ export class Hud {
     if (this.alarmT > 0) this.alarmT -= dt;
     this.wrap.classList.toggle('alarm', this.chased);
     this.acc += dt;
+    if (st.L && st.P) this.tickCrt(st.L, st.P, dt);
     if (this.acc > 1 / 15 || (this.alarmT > 0 && this.acc > 1 / 30)) {
       this.acc = 0;
       this.draw(st);
@@ -65,27 +74,150 @@ export class Hud {
   }
 
   /**
-   * +1 if the road ahead bends left, -1 right, 0 if it runs straight. Looks a few seconds up the
-   * road for the first place it has swung more than ~11° from where the bike is heading now; the
-   * exit ramp at the end of the route counts as a right. Holds a reading for a few frames so the
-   * arrow doesn't flicker at the threshold.
+   * The next bend up the road: which way (+1 left, -1 right, 0 none), how far it turns in all (rad),
+   * whether it's tight (a small radius) or an S (swings back the other way after), and how far off
+   * it starts (m). Looks a few seconds ahead; the exit ramp at the end of the route counts as a right.
    */
-  roadAhead(L, P) {
-    let dir = 0;
-    if (P.s > L.rampDownS - 260) dir = -1;
-    else {
-      const i0 = Math.min(L.n - 1, Math.max(0, Math.floor(P.s)));
-      const look = Math.min(L.n - 1, i0 + Math.round(THREE.MathUtils.clamp(P.v * 4, 90, 260)));
-      for (let i = i0 + 4; i <= look; i += 2) {
-        const dh = L.hd[i] - L.hd[i0];
-        if (Math.abs(dh) > 0.2) { dir = Math.sign(dh); break; }
-      }
+  readTurn(L, P) {
+    if (P.s > L.rampDownS - 260) return { dir: -1, ang: Math.PI / 2, tight: true, s: false, dist: L.rampDownS - P.s };
+    const hd = L.hd, last = L.n - 1;
+    const i0 = Math.min(last, Math.max(0, Math.floor(P.s)));
+    const look = Math.min(last, i0 + Math.round(THREE.MathUtils.clamp(P.v * 4, 90, 260)));
+    const h0 = hd[i0];
+    let i1 = -1;
+    for (let i = i0 + 4; i <= look; i += 2) if (Math.abs(hd[i] - h0) > TURN_MIN) { i1 = i; break; }
+    if (i1 < 0) return { dir: 0, ang: 0, tight: false, s: false, dist: Infinity };
+    const sgn = Math.sign(hd[i1] - h0);
+    // follow the bend to where it stops turning
+    let peak = 0, iPeak = i1;
+    for (let i = i1; i <= Math.min(last, i1 + 240); i += 2) {
+      const d = (hd[i] - h0) * sgn;
+      if (d > peak) { peak = d; iPeak = i; } else if (i - iPeak > 24) break;
     }
-    if (dir !== this.arrowDir) {
-      this.arrowWait = (this.arrowWait || 0) + 1;
-      if (this.arrowDir === undefined || this.arrowWait >= 3) { this.arrowDir = dir; this.arrowWait = 0; }
-    } else this.arrowWait = 0;
-    return this.arrowDir;
+    // where it began bending (just under the threshold), for its length and so its tightness
+    let ib = i1;
+    while (ib > i0 && Math.abs(hd[ib] - h0) > 0.03) ib--;
+    const tight = peak / Math.max(8, iPeak - ib) > TURN_TIGHT;
+    // an S: straight after, it swings back past where we're heading now, the other way
+    let sb = false;
+    for (let i = iPeak; i <= Math.min(last, iPeak + 90); i += 2) if ((hd[i] - h0) * sgn < -0.2) { sb = true; break; }
+    return { dir: sgn, ang: peak, tight, s: sb, dist: ib - P.s };
+  }
+
+  /** The arrow frame the GPS should be showing for the road ahead (see TURN_LEVELS). */
+  turnFrame(L, P) {
+    const t = this.readTurn(L, P);
+    let level = 0;
+    if (t.dir) { level = 1; while (level < TURN_LEVELS.length - 1 && t.ang >= TURN_LEVELS[level + 1][0]) level++; }
+    const far = !t.dir ? 3 : t.dist > 150 ? 3 : t.dist > 90 ? 2 : t.dist > 40 ? 1 : 0;
+    return { dir: level ? t.dir : 0, level, tight: !!level && t.tight, s: level > 0 && level < 4 && t.s, far };
+  }
+
+  /**
+   * The arrow panel works like an old low-refresh CRT: it only redraws every CRT_STEP metres ridden
+   * (so it ticks over faster the faster you go), and each refresh moves the arrow one frame toward
+   * the road ahead, so a sharpening bend plays through its frames instead of jumping to the end.
+   */
+  tickCrt(L, P, dt) {
+    const moved = this.crtS === undefined ? CRT_STEP : Math.abs(P.s - this.crtS);
+    this.crtIdle = (this.crtIdle || 0) + dt;
+    this.crtT = (this.crtT || 0) + dt;
+    if (moved < CRT_STEP && this.crtIdle < CRT_IDLE && this.shown) return;
+    this.crtS = P.s;
+    this.crtIdle = 0;
+    const want = this.turnFrame(L, P);
+    const cur = this.shown || { dir: 0, level: 0, tight: false, s: false, far: 3 };
+    let next;
+    if (cur.level && cur.dir !== want.dir) next = { ...cur, level: cur.level - 1, s: false }; // unwind through straight
+    else next = { ...want, level: cur.level + Math.sign(want.level - cur.level), dir: want.dir || (cur.level > 1 ? cur.dir : 0) };
+    next.far = cur.far + Math.sign(want.far - cur.far); // the stem shortens a step at a time too
+    if (!next.level) next.dir = 0;
+    const key = `${next.dir}${next.level}${next.tight}${next.s}${next.far}`;
+    if (key === this.shownKey) return;
+    this.ghost = this.crt && this.crt.key;
+    [this.crtPrev, this.crt] = [this.crt, this.crtPrev];
+    this.crt = this.paintArrow(this.crt, next, key);
+    this.shown = next;
+    this.shownKey = key;
+    this.crtT = 0;
+  }
+
+  /** One arrow frame, drawn once into its own little canvas: the REF ui_arrow's yellow brush stroke. */
+  paintArrow(c, f, key) {
+    c = c || document.createElement('canvas');
+    c.width = 120; c.height = 96;
+    c.key = key;
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, c.width, c.height);
+    // the path in arrow space: up the stem, round the bend (right; mirrored for a left), out the tail
+    const pts = [[0, 0]];
+    let x = 0, y = 0, a = -Math.PI / 2; // heading up the canvas
+    const go = (len) => { const n = Math.max(1, Math.round(len / 3)); for (let i = 0; i < n; i++) { x += Math.cos(a) * len / n; y += Math.sin(a) * len / n; pts.push([x, y]); } };
+    const arc = (turn, r) => { const n = Math.max(2, Math.round(Math.abs(turn) * r / 3)); for (let i = 0; i < n; i++) { a += turn / n; x += Math.cos(a) * Math.abs(turn) * r / n; y += Math.sin(a) * Math.abs(turn) * r / n; pts.push([x, y]); } };
+    const ang = TURN_LEVELS[f.level][1];
+    const r = f.tight ? 7 : 18 + 6 * f.level;
+    go(14 + f.far * 9);
+    if (f.s) { arc(ang, r); go(8); arc(-ang, r); go(14); }
+    else if (ang) { arc(ang, r); go(f.tight ? 20 : Math.max(14, 24 - f.level * 3)); }
+    else go(22);
+    // fit it into the panel: square scale, centred
+    const head = 15;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [px, py] of pts) { x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); }
+    x0 -= head * 0.7; x1 += head * 0.7; y0 -= head * 0.7; y1 += head * 0.7;
+    const k = Math.min(1.6, 100 / (x1 - x0), 70 / (y1 - y0)); // the REF arrow's box on the phone: y 12-86
+    const ox = c.width / 2 - ((x0 + x1) / 2) * k * (f.dir > 0 ? -1 : 1), oy = c.height / 2 - ((y0 + y1) / 2) * k;
+    // a painted stroke wobbles a little (the same wobble for the same frame)
+    let seed = 0;
+    for (const ch of key) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+    const ph = (seed % 1000) / 159;
+    const wob = (px, py, o) => Math.sin((px + py) * 0.11 + ph + o) * 0.9; // a slow waver, not jitter
+    const P = (px, py) => [ox + px * k * (f.dir > 0 ? -1 : 1) + wob(px, py, 0), oy + py * k + wob(px, py, 2)];
+    g.strokeStyle = YELLOW;
+    g.lineCap = g.lineJoin = 'round';
+    g.shadowColor = YELLOW;
+    g.shadowBlur = 8; // phosphor glow
+    g.lineWidth = 6.5;
+    g.beginPath();
+    pts.forEach(([px, py], i) => { const [qx, qy] = P(px, py); if (i) g.lineTo(qx, qy); else g.moveTo(qx, qy); });
+    // the head: two strokes back from the tip, like the REF arrow's
+    const [tx, ty] = pts[pts.length - 1];
+    for (const sd of [-1, 1]) {
+      const hb = a + Math.PI + sd * 0.72;
+      const [hx, hy] = P(tx + Math.cos(hb) * head, ty + Math.sin(hb) * head);
+      const [qx, qy] = P(tx, ty);
+      g.moveTo(qx, qy); g.lineTo(hx, hy);
+    }
+    g.stroke();
+    // scanlines across the lit stroke
+    g.shadowBlur = 0;
+    g.globalCompositeOperation = 'destination-out';
+    g.fillStyle = 'rgba(0,0,0,0.32)';
+    for (let sy = 0; sy < c.height; sy += 3) g.fillRect(0, sy, c.width, 1);
+    g.globalCompositeOperation = 'source-over';
+    return c;
+  }
+
+  /** The arrow panel: this frame, the last one dying away on the phosphor, and the refresh's roll. */
+  drawCrt(g, W) {
+    const t = this.crtT || 0;
+    const x = W / 2 - 60, y = 1;
+    if (this.crtPrev && t < CRT_FADE) { g.globalAlpha = 0.5 * (1 - t / CRT_FADE); g.drawImage(this.crtPrev, x, y); }
+    if (this.crt) {
+      // a fresh frame comes up bright and settles; a faint flicker the rest of the time
+      g.globalAlpha = t < 0.06 ? 1 : 0.86 + 0.1 * Math.sin(performance.now() / 23);
+      g.drawImage(this.crt, x + (t < 0.06 ? 1.5 : 0), y);
+    }
+    g.globalAlpha = 1;
+    // the roll bar: a bright band wiping down the panel as it redraws
+    if (t < CRT_ROLL) {
+      const by = y + (t / CRT_ROLL) * 96;
+      const gr = g.createLinearGradient(0, by - 14, 0, by + 2);
+      gr.addColorStop(0, 'rgba(212,226,28,0)');
+      gr.addColorStop(1, 'rgba(212,226,28,0.22)');
+      g.fillStyle = gr;
+      g.fillRect(22, by - 14, W - 44, 16);
+    }
   }
 
   draw(st) {
@@ -98,17 +230,7 @@ export class Hud {
     g.lineJoin = 'round';
 
     // ---- arrow: which way the road goes next, read from the map ahead (turns and tunnel bends) ----
-    const dir = this.roadAhead(L, P);
-    g.save();
-    g.translate(W / 2, 46);
-    if (this.arrow && dir !== 0) {
-      if (dir > 0) g.scale(-1, 1); // the REF arrow points right
-      g.drawImage(this.arrow, -32, -34, 64, 74);
-    } else {
-      g.strokeStyle = YELLOW; g.lineWidth = 6;
-      g.beginPath(); g.moveTo(0, 30); g.lineTo(0, -26); g.moveTo(-16, -10); g.lineTo(0, -28); g.lineTo(16, -10); g.stroke();
-    }
-    g.restore();
+    this.drawCrt(g, W);
     // ---- route progress bar ----
     const prog = Math.min(1, P.s / L.exitS);
     g.fillStyle = BLUE;
