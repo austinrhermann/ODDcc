@@ -11,8 +11,15 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const CRASHER_TOP = 1.05; // a crashing drone keeps pace with the bike only up to this share of its top speed
 const FPS = 24;
-const SCALE = 0.72;
-const GRAB_T = 1.23;
+const DRONE_SIZE = 0.7; // every drone is drawn this much of its old size (0.72 model scale), lights, shadow and wreck too
+const SCALE = 0.72 * DRONE_SIZE;
+// a share of crashing drones overshoot and come down well up the road, a wreck to steer round
+const CRASH_AHEAD = 0.4; // chance
+const CRASH_AHEAD_REL = [38, 62]; // m ahead of the courier where they land
+const GRAB_T = 0.85; // s under the claw to take the package (was 1.23)
+const THIEF_TOP = 0.9; // its top speed as a share of the bike's (was 0.78): only riding near flat out shakes it
+const THIEF_SWOOP = 1.3; // it dives in this much faster than its top speed, then has to hold on at that speed
+const THIEF_REACH = 2.7; // m: how close the claw has to be (was 2.1)
 // after a grab the thief hangs just out of reach this long, so the courier can ride it down and
 // snatch the box back; then it makes a run for it that only a boost can catch
 const THIEF_TEASE = 11;
@@ -158,7 +165,7 @@ export class Drones {
       if (top > CLAW_UP) for (let i = 1; i < v.length; i += 3) v[i] = CLAW_UP + (v[i] * (top - CLAW_UP)) / top;
     }
     this.blobMat = new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false, fog: false });
-    this.blobGeo = new THREE.PlaneGeometry(2.6, 2.6);
+    this.blobGeo = new THREE.PlaneGeometry(2.6 * DRONE_SIZE, 2.6 * DRONE_SIZE);
     // drone lights: nav lights blink together on every drone; a belly lamp lights the road below
     this.lightMats = { red: glowMaterial('#ff3826'), green: glowMaterial('#62ff7e'), belly: glowMaterial('#fff1cf', 0.9) };
     this.poolMat = new THREE.MeshBasicMaterial({ map: glowTexture(), color: '#ffe9c0', transparent: true, opacity: 0.32, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false });
@@ -197,10 +204,10 @@ export class Drones {
     const blob = new THREE.Mesh(this.blobGeo, this.blobMat);
     blob.rotation.x = -Math.PI / 2;
     blob.renderOrder = 2;
-    const navR = glowSprite(this.lightMats.red, 1.0), navG = glowSprite(this.lightMats.green, 1.0), belly = glowSprite(this.lightMats.belly, 1.4);
-    navR.position.set(1.35, 0.2, 0);
-    navG.position.set(-1.35, 0.2, 0);
-    belly.position.set(0, -0.2, 0);
+    const navR = glowSprite(this.lightMats.red, DRONE_SIZE), navG = glowSprite(this.lightMats.green, DRONE_SIZE), belly = glowSprite(this.lightMats.belly, 1.4 * DRONE_SIZE);
+    navR.position.set(1.35 * DRONE_SIZE, 0.2 * DRONE_SIZE, 0);
+    navG.position.set(-1.35 * DRONE_SIZE, 0.2 * DRONE_SIZE, 0);
+    belly.position.set(0, -0.2 * DRONE_SIZE, 0);
     g.add(navR, navG, belly);
     const pool = new THREE.Mesh(this.blobGeo, this.poolMat);
     pool.rotation.x = -Math.PI / 2;
@@ -252,7 +259,7 @@ export class Drones {
     this.thiefCooldown -= dt;
     const canThief = !haveThief && !this.stolen && P.hasPackage && onRoute && !sheltered && this.thiefCooldown <= 0;
     if (canThief && P.trouble >= 2 && P.v < this.thiefTop * 0.9) {
-      this.thiefCooldown = 25;
+      this.thiefCooldown = 15;
       this.spawnThief(P, events);
     }
 
@@ -262,7 +269,7 @@ export class Drones {
     const active = this.list.filter((d) => d.kind === 'crasher' && d.state !== 'gone').length;
     if (this.nextSpawn <= 0 && onRoute && !sheltered && active < 1 && P.v > 8) {
       this.nextSpawn = L.D.droneEvery * this.rng.range(0.7, 1.3);
-      const reach = P.v * 4.4 + 50;
+      const reach = P.v * 4.4 + CRASH_AHEAD_REL[1] + 10;
       let clear = P.s + reach < L.rampDownS - 60;
       for (let a = 20; a < reach; a += 15) { const sc = sectionAt(L, P.s + a); if (sc && sc.type !== SEC.ROAD) clear = false; }
       // never under an overpass: the fall would pass through its deck
@@ -305,7 +312,7 @@ export class Drones {
     this.updateFx(dt);
   }
 
-  get thiefTop() { return this.L.D.vmax * 0.78; }
+  get thiefTop() { return this.L.D.vmax * THIEF_TOP; }
 
   /**
    * The rival's speed along the route. It lifts off on the courier's tail and sits there a few
@@ -470,7 +477,7 @@ export class Drones {
   }
 
   spawnThief(P, events) {
-    const d = { ...this.makeDrone(false), kind: 'thief', state: 'approach', s: P.s - 35, x: P.x + this.rng.range(-5, 5), alt: 12, grab: 0, t: 0 };
+    const d = { ...this.makeDrone(false), kind: 'thief', state: 'approach', s: P.s - 25, x: P.x + this.rng.range(-5, 5), alt: 12, grab: 0, t: 0 };
     this.list.push(d);
     events.push({ type: 'thief' });
   }
@@ -484,18 +491,22 @@ export class Drones {
     const ALT0 = 5.5;
     const start = this.screenToRoad(P, 1.12, R.range(0.35, 0.55), ALT0) || { rel: 4, x: half + 11 };
     const hit = this.screenToRoad(P, R.range(-0.85, -0.45), R.range(0.15, 0.35), 0) || { rel: 16, x: -half / 2 };
+    const edge = Math.max(0.5, half - 1.1);
+    // the overshooters land anywhere across the road, often right in the courier's lane
+    const ahead = R.chance(CRASH_AHEAD);
     const d = {
       ...this.makeDrone(false), kind: 'crasher', state: 'fall', t: 0, dur: 4.4,
       rel0: start.rel, x0: start.x, alt0: ALT0,
-      rel1: THREE.MathUtils.clamp(hit.rel, 10, 24),
-      impactX: THREE.MathUtils.clamp(hit.x, -Math.max(0.5, half - 1.1), -0.4),
+      rel1: ahead ? R.range(CRASH_AHEAD_REL[0], CRASH_AHEAD_REL[1]) : THREE.MathUtils.clamp(hit.rel, 10, 24),
+      impactX: ahead ? THREE.MathUtils.clamp(R.chance(0.5) ? P.x + R.range(-1, 1) : R.range(-edge, edge), -edge, edge)
+        : THREE.MathUtils.clamp(hit.x, -edge, -0.4),
     };
     d.base = P.s; d.s = P.s + d.rel0; d.x = d.x0; d.alt = d.alt0;
     d.spin.timeScale = 0.9;
     // a warning strobe, red and white by turns, quickening as it comes down
     d.strobeMat = glowMaterial('#ff3020', 1);
-    d.strobe = glowSprite(d.strobeMat, 3.2);
-    d.strobe.position.set(0, 0.3, 0);
+    d.strobe = glowSprite(d.strobeMat, 3.2 * DRONE_SIZE);
+    d.strobe.position.set(0, 0.3 * DRONE_SIZE, 0);
     d.strobe.renderOrder = 7;
     d.g.add(d.strobe);
     d.tumble = [R.range(2.2, 3.4) * (R.chance(0.5) ? 1 : -1), R.range(3.2, 4.6) * (R.chance(0.5) ? 1 : -1), R.range(1.2, 2.4)];
@@ -525,24 +536,24 @@ export class Drones {
     d.t += dt;
     const top = this.thiefTop;
     if (d.state === 'approach') {
-      // slow and hesitant: it only catches a courier who has slowed below its top speed
+      // swoops in fast: it catches any courier below its top speed
       const dz = P.s + 0.4 - d.s;
-      d.s += Math.min(P.v + THREE.MathUtils.clamp(dz * 0.7, -4, 7), top) * dt;
-      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 5.2 * dt;
-      d.alt += (4.2 - d.alt) * Math.min(1, dt * 0.8);
+      d.s += Math.min(P.v + THREE.MathUtils.clamp(dz * 1.2, -4, 14), top * THIEF_SWOOP) * dt;
+      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 7.5 * dt;
+      d.alt += (4.2 - d.alt) * Math.min(1, dt * 1.6);
       d.pitch = 0.14;
       if (Math.abs(dz) < 3 && d.alt < 6) { d.state = 'hover'; d.t = 0; d.claw.reset().play(); events.push({ type: 'thief-hover' }); }
       else if (dz > 60) { this.leave(d); events.push({ type: 'shook' }); }
-      else if (sheltered || d.t > 23) this.leave(d);
+      else if (sheltered || d.t > 30) this.leave(d);
     } else if (d.state === 'hover') {
-      // hold over the courier; it is slow sideways, so a swerve or getting back up to speed shakes it off
-      d.s += Math.min(P.v + THREE.MathUtils.clamp((P.s + 0.3 - d.s) * 2, -4, 4), top) * dt;
-      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 4.2 * dt;
+      // hold over the courier and match its swerves; only real speed or a sharp weave shakes it off
+      d.s += Math.min(P.v + THREE.MathUtils.clamp((P.s + 0.3 - d.s) * 3, -6, 8), top) * dt;
+      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 6.5 * dt;
       d.alt += (3.6 - d.alt) * Math.min(1, dt * 2);
       d.pitch = 0;
       const dist = Math.hypot(P.s - d.s, P.x - d.x);
-      // about 30% better at it than it used to be: wider reach, quicker claw, more patience
-      d.grab = THREE.MathUtils.clamp(d.grab + (dist < 2.1 && P.yAir < 0.5 && P.v < top ? dt : -dt * 1.5), 0, 1.7);
+      // wide reach, quick claw, and slow to let go of progress
+      d.grab = THREE.MathUtils.clamp(d.grab + (dist < THIEF_REACH && P.yAir < 0.5 && P.v < top ? dt : -dt * 0.8), 0, GRAB_T + 0.5);
       d.grabK = d.grab / GRAB_T;
       if (d.grab >= GRAB_T && P.hasPackage) {
         P.detachPackage();
@@ -552,7 +563,7 @@ export class Drones {
         this.stolen = true;
         this.chase = { d, timer: THIEF_TEASE + THIEF_RUN };
         events.push({ type: 'stolen' });
-      } else if (d.t > 9 || sheltered || P.s - d.s > 6) {
+      } else if (d.t > 13 || sheltered || P.s - d.s > 10) {
         this.leave(d);
         events.push({ type: 'shook' });
       }
@@ -616,7 +627,7 @@ export class Drones {
     const ph = (d.t * hz) % 1;
     d.strobe.visible = ph < 0.45;
     d.strobeMat.color.set(Math.floor(d.t * hz) % 2 ? '#fff2d6' : '#ff3020');
-    d.strobe.scale.setScalar(2.4 + 1.6 * k);
+    d.strobe.scale.setScalar((2.4 + 1.6 * k) * DRONE_SIZE);
     // smoke trail and sputtering flame
     d.emit = (d.emit || 0) - dt;
     if (d.emit <= 0) {
@@ -633,7 +644,7 @@ export class Drones {
       const wreck = this.src.clone(true);
       wreck.scale.setScalar(SCALE);
       wreck.rotation.set(0.45, this.rng.range(0, 6.28), -0.3);
-      wreck.position.y = 0.35;
+      wreck.position.y = 0.35 * DRONE_SIZE;
       const pkg = wreck.getObjectByName('drone_package');
       if (pkg) pkg.visible = false;
       obj.add(wreck);
@@ -642,7 +653,7 @@ export class Drones {
       obj.rotation.y = F.heading;
       obj.traverse((o) => { if (o.isMesh) o.castShadow = true; });
       this.scene.add(obj);
-      const h = { type: 'debris', s: impactS, x: d.impactX, hl: 1.5, hw: 1.5, obj, burn: 9 };
+      const h = { type: 'debris', s: impactS, x: d.impactX, hl: 1.5 * DRONE_SIZE, hw: 1.5 * DRONE_SIZE, obj, burn: 9 };
       this.debris.push(h);
       this.explode(obj.position, F.pos.y);
       events.push({ type: 'impact', s: impactS, x: d.impactX, pos: obj.position.clone() });
