@@ -129,6 +129,11 @@ URL parameters:
   hard it was shoved (`bash` message), since that browser sees the contact late. The host keeps the
   finish order; the podium ranks by points (`PLACE_PTS` in race.js, less `NO_PACKAGE` for finishing
   without the package), then by time.
+  - **Bots.** BOTS in the lobby (host only) fills the empty slots with bot riders (`net.toggleBots`); a
+    guest who joins takes a bot's place. The host rides them with the real `Player` physics and an
+    AI input (`Race.botInput`: clearest line past wrecks, holes and broken edges, slows for bends,
+    boosts on straights) and sends their reports with `net.sendAs`, so guests see them as riders.
+    They keep riding during the host's podium (`tickBots`). Solo testing still needs the PeerJS server.
   - Test with two Browser pane tabs: one clicks RACE, the other opens `?race=CODE`. A background tab
     is throttled, so feed a ghost's `net` state by hand to check how it looks.
 

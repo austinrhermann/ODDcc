@@ -17,7 +17,7 @@ import { megaSvg, megaize, megaWords, setMega } from './megafont.js';
 import { toonUniforms, MATERIALS } from './materials.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { Net, COLORS, cleanName } from './net.js';
-import { Race, paintRider, startSpot, RIDER_HEX, COUNTDOWN } from './race.js';
+import { Race, paintRider, startSpot, RIDER_HEX, COUNTDOWN, BOT_NAMES } from './race.js';
 
 const $ = (id) => document.getElementById(id);
 const SCREENS = ['loading', 'title', 'route', 'race', 'podium', 'how', 'settings', 'camera', 'pause', 'death', 'done'];
@@ -336,6 +336,8 @@ function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  // the host's bots ride on to the line after the host has finished
+  if (state === 'podium' && raceMode && net?.isHost) race.tickBots(dt);
   if (!L || !['play', 'paused', 'dead', 'done'].includes(state)) return;
 
   if (state === 'play') step(dt);
@@ -422,7 +424,7 @@ function step(dt) {
   if (!pendingEnd && !opening && !held) t += dt; // the clock starts on the freeway and stops at the delivery
   const events = netEvents.splice(0);
   drones.update(dt, t, player, events);
-  if (raceMode) race.update(dt, player, events);
+  if (raceMode) race.update(dt, player, events, held, t);
 
   for (const ev of [...player.events, ...events]) {
     switch (ev.type) {
@@ -506,6 +508,7 @@ function wireRace() {
     renderLobby();
   }));
   $('btn-race-share').onclick = shareInvite;
+  $('btn-race-bots').onclick = () => { if (net?.isHost && state === 'lobby') net.toggleBots(BOT_NAMES); };
   $('btn-race-back').onclick = leaveRace;
   $('btn-race-new').onclick = () => { if (net?.isHost) net.setRoute({ level: RACE_LEVEL, seed: newSeed(), pick: net.route?.pick ?? 0 }); };
   $('btn-race-go').onclick = () => {
@@ -580,6 +583,8 @@ function renderLobby() {
   const host = !!net?.isHost;
   $('btn-race-go').classList.toggle('hidden', !host);
   $('btn-race-new').classList.toggle('hidden', !host);
+  $('btn-race-bots').classList.toggle('hidden', !host);
+  $('btn-race-bots').classList.toggle('on', players.some((p) => p.bot));
   $('btn-race-go').disabled = !r;
   $('btn-race-share').disabled = !net?.peer;
   setMega($('race-status'), lobbyNote || (net?.peer ? `LOBBY ${net.code}${host ? '' : ' - WAITING FOR HOST'}` : ''));

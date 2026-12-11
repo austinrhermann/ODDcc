@@ -5,8 +5,8 @@
 // rider throws them off the line, into a wall, or through a gap in the barrier.
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { frameAt } from './track.js';
-import { Player } from './player.js';
+import { frameAt, gapSpan, edgeBite } from './track.js';
+import { Player, CORNER_GRIP } from './player.js';
 import { toonify } from './materials.js';
 
 export const RIDER_HEX = { yellow: '#e2cf1e', blue: '#2f6fe4', red: '#e0342a' };
@@ -30,6 +30,12 @@ export const COUNTDOWN = 3; // s of 3-2-1 at the line
 // got away with it), so a rider who kept theirs can rank above a faster one who didn't
 const PLACE_PTS = [100, 70, 50];
 const NO_PACKAGE = 60;
+// bots: riders the host's browser drives, so one person can race two others. Each has a skill
+// (how sharp its line and how well it times its boosts) and rides the real bike physics
+export const BOT_NAMES = ['VEX', 'ZIG', 'NOVA', 'RUST', 'KITE', 'JUNO'];
+const BOT_SKILL = [0.82, 0.97]; // lowest and highest
+const BOT_LOOK = 42; // m ahead it plans its line over
+const BOT_GRIP = 0.92; // share of the corner grip it dares to use (past CORNER_GRIP the bike slides)
 
 const paintCache = new Map();
 
@@ -108,6 +114,7 @@ export class Race {
     this.net = net;
     this.order = [];
     this.players = net.players.map((p) => ({ ...p }));
+    this.clock = 0;
     this.players.forEach((p, i) => {
       if (p.id === net.id) return;
       const bike = new Player(this.scene, { scene: cloneSkinned(this.template), animations: this.animations }, { remote: true });
@@ -115,7 +122,13 @@ export class Race {
       paintRider(bike.model, p.color);
       const st = startSpot(L, i);
       bike.s = st.s; bike.x = st.x;
-      this.ghosts.set(p.id, { bike, net: { ...st, y: 0, v: 0, xd: 0, sv: 0, wh: 0, cr: 0, fl: 0, rx: 0, bo: 0, at: performance.now() }, xd: 0, cool: 0 });
+      const g = { bike, net: { ...st, y: 0, v: 0, xd: 0, sv: 0, wh: 0, cr: 0, fl: 0, rx: 0, bo: 0, at: performance.now() }, xd: 0, cool: 0 };
+      // a bot is ridden here on the host; everyone else sees it through the host's reports
+      if (p.bot && net.isHost) {
+        const k = (i * 0.37 + ((L.seed || 0) % 97) / 97) % 1;
+        g.bot = { skill: BOT_SKILL[0] + (BOT_SKILL[1] - BOT_SKILL[0]) * k, phase: i * 2.1, boostOn: false, sendT: 0, done: false };
+      }
+      this.ghosts.set(p.id, g);
     });
   }
 
@@ -131,9 +144,13 @@ export class Race {
   colorOf(id) { return this.players?.find((p) => p.id === id)?.color || 'yellow'; }
 
   /** Step the remote bikes, bash against them, and report where this bike is. */
-  update(dt, P, events) {
+  update(dt, P, events, held = false, t = 0) {
     const now = performance.now();
-    for (const g of this.ghosts.values()) this.follow(g, dt, now);
+    if (!held) this.clock = t;
+    for (const [id, g] of this.ghosts) {
+      if (g.bot) this.driveBot(id, g, dt, held);
+      else this.follow(g, dt, now);
+    }
     this.bash(dt, P, events);
     if (this.pending) { events.push(this.pending); this.pending = null; }
     this.sendT -= dt;
@@ -141,12 +158,7 @@ export class Race {
       this.sendT = SEND_EVERY;
       const xd = this.lastX === undefined ? 0 : (P.x - this.lastX) / SEND_EVERY;
       this.lastX = P.x;
-      const r2 = (v) => Math.round(v * 100) / 100;
-      this.net.send({
-        t: 'st', s: r2(P.s), x: r2(P.x), y: r2(P.yAir + (P.deckY || 0)), v: r2(P.v), xd: r2(xd), sv: r2(P.steerVis),
-        wh: r2(P.wheelie), cr: r2(P.crashT), fl: P.falling ? 1 : 0, rx: r2(P.root.rotation.x), bo: P.boosting ? 1 : 0,
-        pk: P.hasPackage ? 1 : 0,
-      });
+      this.net.send(this.report(P, xd));
     }
   }
 
@@ -181,6 +193,111 @@ export class Race {
     g.cool = Math.max(0, g.cool - dt);
   }
 
+  /** Host, on the podium: the bots still out there keep riding to the line. */
+  tickBots(dt) {
+    this.clock += dt;
+    for (const [id, g] of this.ghosts) if (g.bot && !g.bot.done) this.driveBot(id, g, dt, false);
+  }
+
+  /** A bike's state, as sent 20 times a second. */
+  report(P, xd) {
+    const r2 = (v) => Math.round(v * 100) / 100;
+    return {
+      t: 'st', s: r2(P.s), x: r2(P.x), y: r2(P.yAir + (P.deckY || 0)), v: r2(P.v), xd: r2(xd), sv: r2(P.steerVis),
+      wh: r2(P.wheelie), cr: r2(P.crashT), fl: P.falling ? 1 : 0, rx: r2(P.root.rotation.x), bo: P.boosting ? 1 : 0,
+      pk: P.hasPackage ? 1 : 0,
+    };
+  }
+
+  /** Host: ride a bot for a frame, with the same bike physics as a player, and report it. */
+  driveBot(id, g, dt, held) {
+    const b = g.bike, A = g.bot, L = this.L;
+    let inp;
+    if (held) inp = { steer: 0, gas: false, brake: true };
+    else if (A.done) inp = { steer: THREE.MathUtils.clamp(-b.x * 0.6 - b.xdot * 0.12, -1, 1), gas: b.v < 20, brake: b.v > 26, auto: true };
+    else inp = this.botInput(g, b, A, L);
+    b.update(dt, inp, this.drones.debrisHazards);
+    b.events.length = 0;
+    b.root.visible = Math.abs(b.s - (this.localS ?? b.s)) < 220;
+    if (b.boosting && b.root.visible && dt > 0) this.drones.exhaust(b.exhaustPos, b.F.fwd, b.v, dt, `ex${b.root.id}`);
+    g.cool = Math.max(0, g.cool - dt);
+    g.xd = b.xdot;
+    this.botContacts(id, g);
+    if (!A.done && b.s >= L.exitS) {
+      A.done = true;
+      this.record(id, this.clock, true);
+    }
+    A.sendT -= dt;
+    if (A.sendT <= 0) {
+      A.sendT = SEND_EVERY;
+      this.net.sendAs(id, this.report(b, b.xdot));
+    }
+  }
+
+  /** The bot's hands: pick the clearest line through what's ahead, ease off for bends, boost on the straights. */
+  botInput(g, b, A, L) {
+    const F = frameAt(L, b.s, {});
+    const lim = Math.max(0.5, F.half - 0.9);
+    const wobble = (1 - A.skill) * 6;
+    A.line = Math.sin(this.clock * 0.3 + A.phase) * Math.min(2.5, lim);
+    const cars = L.hazards.filter((h) => h.type === 'car' && h.s > b.s - h.hl - 1 && h.s < b.s + BOT_LOOK)
+      .concat(this.drones.debrisHazards.filter((h) => h.s > b.s - 2 && h.s < b.s + BOT_LOOK));
+    const holes = L.gaps.filter((q) => q.s1 > b.s && q.s0 < b.s + BOT_LOOK);
+    const edges = L.edges.filter((e) => e.s1 > b.s && e.s0 < b.s + BOT_LOOK);
+    let best = b.x, bestCost = Infinity;
+    for (let x = -lim; x <= lim + 0.01; x += 0.5) {
+      let cost = 0.015 * (x - A.line) ** 2 + 0.05 * Math.abs(x - b.x);
+      for (const h of cars) {
+        const ds = h.s - b.s, w = 1 - Math.max(0, ds) / BOT_LOOK * 0.6;
+        if (Math.abs(x - h.x) < (h.hw || 1) + 1.1) cost += 30 * w;
+      }
+      for (const q of holes) {
+        const sp = gapSpan(q, THREE.MathUtils.clamp(b.s + 6, q.s0 + 0.5, q.s1 - 0.5)) || [q.xc - q.hw, q.xc + q.hw];
+        if (x > sp[0] - 1 && x < sp[1] + 1) cost += 40;
+      }
+      for (const e of edges) {
+        const bite = edgeBite(e, THREE.MathUtils.clamp(b.s + 6, e.s0, e.s1));
+        if (e.side * x > F.half - bite - 1.2) cost += 40;
+      }
+      if (cost < bestCost) { bestCost = cost; best = x; }
+    }
+    const steer = THREE.MathUtils.clamp((best - b.x) * 0.55 - b.xdot * 0.12 + Math.sin(this.clock * 2.3 + A.phase) * wobble * 0.05, -1, 1);
+    // the sharpest bend coming up decides how fast it can go
+    let vSafe = Infinity;
+    for (let a = 6; a < 50; a += 4) {
+      const i = Math.min(L.n - 2, Math.floor(b.s + a));
+      const c = Math.abs(L.hd[i + 1] - L.hd[i]) || 0;
+      if (c > 1e-4) vSafe = Math.min(vSafe, Math.sqrt((CORNER_GRIP * BOT_GRIP * A.skill) / c) + a * 0.25);
+    }
+    const brake = b.v > vSafe + 1;
+    // boosts: when the tank is full and the road ahead lets it use the speed; a less skilled bot
+    // waits longer for its moment
+    if (!A.boostOn && b.nitro >= 0.999 && vSafe > b.vmax * 1.4 && Math.random() < A.skill * 0.03) A.boostOn = true;
+    if (A.boostOn && (b.nitro <= 0 || brake)) A.boostOn = false;
+    return { steer, gas: !brake, brake, boost: A.boostOn };
+  }
+
+  /** Bots are solid too: against the other riders seen here, the bot gives way by half and shoves back. */
+  botContacts(id, g) {
+    const b = g.bike;
+    if (b.falling || b.hop) return;
+    const others = [...this.ghosts].filter(([oid]) => oid !== id).map(([oid, o]) => [oid, o.bike, o]);
+    if (this.P) others.push([this.net.id, this.P, null]);
+    for (const [oid, o, og] of others) {
+      if (o.falling || oid === this.net.id) continue; // the local rider's own bash() already handles this pair
+      const ds = b.s - o.s, dx = b.x - o.x;
+      if (Math.abs(ds) > BASH_LEN || Math.abs(dx) > BASH_W) continue;
+      const side = Math.sign(dx) || 1;
+      b.x += (o.x + side * BASH_W - b.x) * 0.5;
+      if (g.cool > 0) continue;
+      g.cool = BASH_COOL;
+      b.kick = side * BASH_BASE;
+      const hit = Math.max(0, -side * b.xdot);
+      if (og?.bot) o.kick = -side * (BASH_BASE + hit * BASH_HIT);
+      else this.net.sendAs(id, { t: 'bash', to: oid, k: Math.round(-side * (BASH_BASE + hit * BASH_HIT) * 100) / 100 });
+    }
+  }
+
   /** Bikes are solid to each other: this bike can't ride through a remote one, and gets shoved off it. */
   bash(dt, P, events) {
     this.localS = P.s;
@@ -195,13 +312,15 @@ export class Race {
       if (!touching) { g.side = Math.sign(dx) || g.side || 1; continue; }
       const side = g.side || Math.sign(dx) || 1;
       const mine = Math.max(0, -side * (P.xdot + P.kick)); // how fast this bike swerved into it
+      if (g.bot) b.x += (P.x - side * BASH_W - b.x) * 0.5; // a bot is moved here
       P.x += (b.x + side * BASH_W - P.x) * 0.5; // the other browser moves its own bike the other half
       if (P.xdot * side < 0) P.xdot = 0; // steering into it gets nowhere
       if (g.cool > 0) continue;
       // the rider who swerved in measures the hit and tells the other browser how hard it was
       // shoved: by the time that browser sees the contact, the swerve has already stopped
       P.kick = side * BASH_BASE;
-      if (mine > 0.5) this.net.send({ t: 'bash', to: id, k: Math.round(-side * (BASH_BASE + mine * BASH_HIT) * 100) / 100 });
+      const k = Math.round(-side * (BASH_BASE + mine * BASH_HIT) * 100) / 100;
+      if (g.bot) { b.kick = mine > 0.5 ? k : -side * BASH_BASE; b.xdot = 0; } else if (mine > 0.5) this.net.send({ t: 'bash', to: id, k });
       // nose to tail: the one behind is checked, the one in front gets a nudge
       if (ds < -0.8 && P.v > b.v) P.v = Math.max(b.v - 1, P.v * 0.85);
       else if (ds > 0.8 && b.v > P.v) P.v = Math.min(P.v + (b.v - P.v) * 0.5, P.vmax + 4);
@@ -214,6 +333,10 @@ export class Race {
     if (m.t === 'st') {
       const g = this.ghosts.get(m.from);
       if (g) g.net = { ...m, at: performance.now() };
+    } else if (m.t === 'bash' && this.ghosts.get(m.to)?.bot) {
+      const b = this.ghosts.get(m.to).bike;
+      b.kick = m.k;
+      b.xdot = 0;
     } else if (m.t === 'bash') {
       // another rider swerved into this bike
       if (m.to !== this.net.id || !this.P || this.P.falling) return;

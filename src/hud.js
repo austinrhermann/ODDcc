@@ -6,7 +6,13 @@ import { frameAt } from './track.js';
 const BLUE = '#1a5fd0';
 const YELLOW = '#d4e21c';
 const RED = '#ff5a36';
-const ALARM_T = 2.6; // s the whole phone flashes red with a big ! when the package is stolen
+// stolen: for ALARM_T the whole phone turns into a sketchy chalk target screen (after the REF phone
+// sketches: grey painted blocks, a hand-drawn grid, corner brackets, a ruler and a target reticle)
+// that locks on with a big !; after that a small bracketed reticle and ! sit over the arrow
+const ALARM_T = 2.6;
+const BOIL = 8; // times a second the chalk lines are redrawn, wobbling like hand-drawn animation
+const CHALK = '#f2efe6';
+const GREY = ['#4f4f4f', '#5c5c5c', '#b9b9b9'];
 
 /** The 0-MEGA courier phone: drawn to a canvas used both as the 2D HUD and on the 3D handlebar phone. */
 export class Hud {
@@ -147,8 +153,16 @@ export class Hud {
     // saboteur drones
     for (const d of drones.list) {
       if (d.kind === 'rival' || !d.g.visible) continue;
-      g.fillStyle = RED;
       const [mx, my] = toMap(d.g.position.x, d.g.position.z);
+      if (chase && chase.d === d) {
+        // the thief with your package: a chalk target
+        this.boil(time);
+        this.chalkCircle(g, mx, my, 11, 2);
+        this.chalk(g, mx - 16, my, mx + 16, my, 1.4);
+        this.chalk(g, mx, my - 16, mx, my + 16, 1.4);
+        continue;
+      }
+      g.fillStyle = RED;
       g.beginPath(); g.arc(mx, my, 5, 0, Math.PI * 2); g.fill();
     }
     // RACE: the other riders, in their colours
@@ -217,19 +231,121 @@ export class Hud {
     if (this.logo) g.drawImage(this.logo, W / 2 - 64, 436, 128, 36);
     g.textAlign = 'left';
 
-    // ---- stolen: a red screen with a big ! (flashing at first), then a red ! over the arrow ----
+    // ---- stolen ----
     if (chase) {
-      const loud = this.alarmT > 0;
-      const on = !loud || Math.floor(this.alarmT * 6) % 2 === 0;
-      if (loud) {
-        g.fillStyle = on ? '#d8160c' : '#3a0400';
-        g.fillRect(0, 0, W, H);
-        this.bang(g, W / 2, H * 0.44, H * 0.5, on ? '#fff3d0' : RED);
-      } else {
-        g.fillStyle = Math.floor(time * 4) % 2 ? RED : '#000';
-        g.fillRect(W / 2 - 34, 10, 68, 76);
-        this.bang(g, W / 2, 48, 64, Math.floor(time * 4) % 2 ? '#000' : RED);
+      if (this.alarmT > 0) this.drawAlarm(g, W, H, ALARM_T - this.alarmT);
+      else {
+        // a small chalk reticle with a ! in brackets, over the arrow
+        this.boil(time);
+        g.fillStyle = '#000';
+        g.fillRect(W / 2 - 44, 4, 88, 88);
+        this.brackets(g, W / 2 - 40, 8, 80, 80, 12);
+        this.chalkCircle(g, W / 2, 48, 32 + Math.sin(time * 6) * 2, 1.5);
+        this.bang(g, W / 2, 48, 46, Math.floor(time * 4) % 2 ? CHALK : '#8a8a8a');
       }
+    }
+  }
+
+  /** The full-phone stolen screen; t = seconds since the theft. */
+  drawAlarm(g, W, H, t) {
+    this.boil(t);
+    const j = (n) => (this.rnd() - 0.5) * n; // a hand's wobble
+    g.fillStyle = '#0b0b0b';
+    g.fillRect(0, 0, W, H);
+    // the painted grey blocks: a sweeping band, a tall slab and a couple of patches
+    g.lineCap = 'butt';
+    g.strokeStyle = GREY[1];
+    for (let i = 0; i < 3; i++) {
+      g.lineWidth = 46 - i * 9;
+      g.beginPath();
+      g.moveTo(W * 0.42 + j(4) + i * 6, H + 10);
+      g.bezierCurveTo(W * 0.55 + j(4), H * 0.45, W * 0.75 + j(4), H * 0.2, W + 30, H * 0.08 + i * 10);
+      g.stroke();
+    }
+    g.strokeStyle = GREY[0];
+    g.lineWidth = 22;
+    g.beginPath(); g.moveTo(W * 0.12 + j(3), H * 0.05); g.quadraticCurveTo(W * 0.02, H * 0.4, W * 0.14 + j(3), H * 0.62); g.stroke();
+    g.fillStyle = GREY[2];
+    g.fillRect(W * 0.62 + j(3), H * 0.6 + j(3), W * 0.24, H * 0.27);
+    g.fillRect(W * 0.66 + j(3), H * 0.1 + j(3), W * 0.14, H * 0.08);
+    g.fillRect(W * 0.9 + j(2), H * 0.45 + j(3), W * 0.1, H * 0.2);
+    // dry-brush grain over everything painted
+    g.fillStyle = '#0b0b0b';
+    for (let i = 0; i < 520; i++) {
+      g.globalAlpha = 0.25 + this.rnd() * 0.5;
+      g.fillRect(this.rnd() * W, this.rnd() * H, 1 + this.rnd() * 3, 1 + this.rnd() * 1.5);
+    }
+    g.globalAlpha = 1;
+    // the grid: lines run past the screen's edges, a little crooked
+    const cols = 5, rows = 8;
+    for (let i = 1; i < cols; i++) { const x = (W * i) / cols; this.chalk(g, x + j(3), -6, x + j(3), H + 6, 1.6); }
+    for (let i = 1; i < rows; i++) { const y = (H * i) / rows; this.chalk(g, -6, y + j(3), W + 6, y + j(3), 1.4); }
+    // corner brackets and a little ruler, bottom left
+    this.brackets(g, 18, 16, W - 36, H - 32, 16);
+    this.chalk(g, 14, H - 44, 90, H - 44, 1.4);
+    for (let i = 0; i < 4; i++) {
+      this.chalk(g, 14 + i * 25, H - 44, 14 + i * 25, H - 52, 1.4);
+      g.fillStyle = CHALK;
+      g.font = '11px monospace';
+      g.fillText(String(i), 11 + i * 25, H - 56);
+    }
+    // the reticle: swings in large and off-centre, then locks on and holds
+    const k = Math.min(1, t / 0.55);
+    const e = 1 - Math.pow(1 - k, 3);
+    const cx = W / 2 + (1 - e) * W * 0.35 + j(2), cy = H * 0.5 - (1 - e) * H * 0.2 + j(2);
+    const R = W * 0.46 * (1.7 - 0.7 * e);
+    this.chalkCircle(g, cx, cy, R, 2.2);
+    this.chalkCircle(g, cx, cy, R * 0.47, 1.4);
+    g.fillStyle = CHALK;
+    g.beginPath(); g.arc(cx, cy, 3, 0, Math.PI * 2); g.fill();
+    // locked: the ! punches in over the centre and blinks
+    if (k >= 1 && Math.floor(t * 5) % 3 !== 2) this.bang(g, cx, cy, R * 0.82, CHALK);
+  }
+
+  /** Reseed the hand-drawn wobble a few times a second, so the chalk boils instead of fizzing. */
+  boil(t) {
+    let seed = (Math.floor(t * BOIL) * 2654435761) >>> 0;
+    this.rnd = () => {
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let q = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      q = (q + Math.imul(q ^ (q >>> 7), 61 | q)) ^ q;
+      return ((q ^ (q >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /** A chalk line: two thin, slightly different strokes with broken grain. */
+  chalk(g, x1, y1, x2, y2, w) {
+    g.strokeStyle = CHALK;
+    g.lineCap = 'round';
+    for (let pass = 0; pass < 2; pass++) {
+      g.globalAlpha = pass ? 0.45 : 0.9;
+      g.lineWidth = pass ? w * 0.6 : w;
+      g.setLineDash([18 + this.rnd() * 40, 1 + this.rnd() * 2.5]);
+      const o = pass ? (this.rnd() - 0.5) * 1.6 : 0;
+      g.beginPath(); g.moveTo(x1 + o, y1 + o); g.lineTo(x2 + o, y2 - o); g.stroke();
+    }
+    g.setLineDash([]);
+    g.globalAlpha = 1;
+  }
+
+  chalkCircle(g, cx, cy, r, w) {
+    g.strokeStyle = CHALK;
+    for (let pass = 0; pass < 2; pass++) {
+      g.globalAlpha = pass ? 0.45 : 0.9;
+      g.lineWidth = pass ? w * 0.6 : w;
+      g.setLineDash([24 + this.rnd() * 50, 1 + this.rnd() * 3]);
+      const a0 = this.rnd() * 6.28, o = (this.rnd() - 0.5) * 1.6;
+      g.beginPath(); g.ellipse(cx + o, cy - o, r, r * (0.99 + this.rnd() * 0.02), 0, a0, a0 + Math.PI * 2.03); g.stroke();
+    }
+    g.setLineDash([]);
+    g.globalAlpha = 1;
+  }
+
+  /** The four corner brackets of a viewfinder. */
+  brackets(g, x, y, w, h, n) {
+    for (const [ax, ay, sx, sy] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + h, 1, -1], [x + w, y + h, -1, -1]]) {
+      this.chalk(g, ax, ay, ax + sx * n, ay, 2);
+      this.chalk(g, ax, ay, ax, ay + sy * n, 2);
     }
   }
 

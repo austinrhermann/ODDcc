@@ -34,8 +34,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
   transform: rotate(2deg); transition: opacity .5s, transform .5s;
 }
 #phone-wrap.fpv { opacity: 0; transform: translateY(-20px) rotate(2deg); }
-#phone-wrap.alarm { box-shadow: 0 0 0 3px #ff2a14, 0 0 26px 6px rgba(255,40,20,.7); animation: alarm .5s steps(2) infinite; }
-@keyframes alarm { 50% { box-shadow: 0 0 0 3px #ff2a14, 0 0 6px 1px rgba(255,40,20,.3); } }
+#phone-wrap.alarm { animation: alarm .25s steps(2) infinite; }
+@keyframes alarm { 50% { transform: rotate(-1deg) translate(1px, -1px); } }
 #phone { width: 100%; display: block; border-radius: 8px; image-rendering: auto; }
 #toast {
   position: absolute; left: 50%; top: 18%; transform: translateX(-50%);
@@ -240,3 +240,4 @@ button:hover { filter: brightness(1.1); }
   #pause-btn { left: max(26px, calc(env(safe-area-inset-left) + 16px)); top: max(18px, env(safe-area-inset-top)); }
   #phone-wrap { width: 120px; padding: 6px; right: max(26px, calc(env(safe-area-inset-right) + 16px)); top: max(18px, env(safe-area-inset-top)); }
 }
+#btn-race-bots.on { box-shadow: inset 0 0 0 3px var(--acid); color: var(--acid); }

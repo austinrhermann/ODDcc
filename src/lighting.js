@@ -7,37 +7,46 @@ import { toonUniforms } from './materials.js';
 export const PRESETS = {
   dusk: {
     label: 'Dusk (highway_ref)',
-    az: 230, el: 20, int: 1.0, warm: 0.55, shadow: 0.62, fog: 0.45,
+    az: 230, el: 20, int: 1.0, warm: 0.55, shadow: 0.78, fog: 0.45,
     warmTint: [1.0, 0.86, 0.66], coolTint: [0.86, 0.88, 0.92],
     shadowTint: [0.3, 0.28, 0.32], sky: '#b3a68a', fogColor: '#857a66',
   },
   sunset: {
     label: 'Sunset (FinalGameLook)',
-    az: 265, el: 9, int: 1.25, warm: 0.95, shadow: 0.55, fog: 0.42,
+    az: 265, el: 9, int: 1.25, warm: 0.95, shadow: 0.74, fog: 0.42,
     warmTint: [1.0, 0.72, 0.42], coolTint: [0.95, 0.85, 0.7],
     shadowTint: [0.26, 0.2, 0.28], sky: '#d7a659', fogColor: '#8c6c45',
   },
   overcast: {
     label: 'Overcast (worldREF)',
-    az: 160, el: 62, int: 0.75, warm: 0.1, shadow: 0.35, fog: 0.55,
+    az: 160, el: 62, int: 0.75, warm: 0.1, shadow: 0.55, fog: 0.55,
     warmTint: [0.96, 0.95, 0.92], coolTint: [0.9, 0.91, 0.94],
     shadowTint: [0.34, 0.34, 0.37], sky: '#d9d8dc', fogColor: '#a9a8aa',
   },
   night: {
     label: 'Night (loading screen)',
-    az: 120, el: 38, int: 0.6, warm: 0.0, shadow: 0.7, fog: 0.5,
+    az: 120, el: 38, int: 0.6, warm: 0.0, shadow: 1, fog: 0.5,
     warmTint: [0.72, 0.8, 0.86], coolTint: [0.45, 0.6, 0.8],
     shadowTint: [0.06, 0.08, 0.13], sky: '#1d3049', fogColor: '#16263a',
   },
 };
 
-const KEY = 'oddcc.settings.v1';
+const KEY = 'oddcc.settings.v2';
+const OLD_KEY = 'oddcc.settings.v1'; // its shadow depth meant something softer: dropped on the way in
+// shadow depth: 0 = soft (the lit colour, dimmed), SHADOW_KNEE = the preset's painted shadow tint,
+// 1 = pure black, so at night nothing reads in the shadows
+const SHADOW_KNEE = 0.6;
 
 export function loadSettings() {
   const base = { preset: 'dusk', ...PRESETS.dusk, shadows: true, hq: !matchMedia('(pointer: coarse)').matches };
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (s) return { ...base, ...s };
+    const old = JSON.parse(localStorage.getItem(OLD_KEY) || 'null');
+    if (old) {
+      delete old.shadow;
+      return { ...base, ...old, shadow: (PRESETS[old.preset] || PRESETS.dusk).shadow };
+    }
   } catch (e) { /* ignore */ }
   return base;
 }
@@ -76,9 +85,9 @@ export class Lighting {
     const cool = new THREE.Color().setRGB(...p.coolTint);
     const light = cool.clone().lerp(warm, s.warm).multiplyScalar(0.8 + 0.25 * s.int);
     const shadow = new THREE.Color().setRGB(...p.shadowTint);
-    // shadow depth: 0 = soft/light shadows, 1 = very dark
     const soft = light.clone().multiplyScalar(0.62);
-    shadow.lerp(soft, 1 - s.shadow);
+    if (s.shadow <= SHADOW_KNEE) shadow.lerp(soft, 1 - s.shadow / SHADOW_KNEE);
+    else shadow.lerp(new THREE.Color(0, 0, 0), (s.shadow - SHADOW_KNEE) / (1 - SHADOW_KNEE));
     this.baseLight = light;
     this.baseShadow = shadow;
     toonUniforms.uLightTint.value.copy(light);

@@ -37,7 +37,7 @@ const G = 24;
 const HOP_TIME = 1.0; // s in the air on a hop between the route and a side deck, either way
 // Sharp turns: the road only holds the bike round a bend up to this much sideways pull (m/s², v²/R).
 // Past it the bike slides wide by CORNER_SLIDE m/s per m/s² over, so a tight bend has to be taken slower.
-const CORNER_GRIP = 15;
+export const CORNER_GRIP = 15;
 const CORNER_SLIDE = 0.35;
 // A kicker throws the bike all the way across to a higher deck only at this share of top speed or more
 const KICK_FULL = 0.75;
@@ -762,6 +762,7 @@ export class Player {
     this.root.localToWorld(this.rearPos).y = F.pos.y + this.deckY + 0.03;
     this.frontPos.copy(FRONT_CONTACT);
     this.root.localToWorld(this.frontPos).y = F.pos.y + this.deckY + 0.03;
+    if (!this.skids) return; // a bot or remote bike leaves no marks
     if (sk.rear > 0.15) this.skids.add(0, this.rearPos, sk.rear); else this.skids.lift(0);
     if (sk.front > 0.15) this.skids.add(1, this.frontPos, sk.front); else this.skids.lift(1);
   }

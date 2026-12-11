@@ -62,6 +62,10 @@ export class Net {
 
   accept(c) {
     c.on('open', () => {
+      if (this.players.length >= MAX_RIDERS && !this.started) {
+        const bot = this.players.findLastIndex((p) => p.bot); // a person bumps a bot
+        if (bot >= 0) { this.players.splice(bot, 1); this.lobbyChanged(); }
+      }
       if (this.players.length >= MAX_RIDERS || this.started) { c.send({ t: 'full' }); setTimeout(() => c.close(), 300); return; }
       this.conns.set(c.peer, c);
     });
@@ -167,6 +171,27 @@ export class Net {
 
   setStarted(on) {
     this.started = on;
+    this.lobbyChanged();
+  }
+
+  /** Host: a message from one of its bots, as if that rider had sent it. */
+  sendAs(id, m) {
+    const out = { ...m, from: id };
+    this.broadcast(out);
+  }
+
+  /** Host: fill the empty slots with bots, or take them all out again. */
+  toggleBots(names) {
+    if (this.players.some((p) => p.bot)) this.players = this.players.filter((p) => !p.bot);
+    else {
+      let n = 0;
+      while (this.players.length < MAX_RIDERS) {
+        const used = new Set(this.players.map((p) => p.name));
+        const name = names.find((q) => !used.has(q)) || `BOT ${++n}`;
+        const id = `bot-${name}`;
+        this.players.push({ id, name, color: this.freeColor(null, id), bot: true });
+      }
+    }
     this.lobbyChanged();
   }
 
