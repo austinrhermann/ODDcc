@@ -103,9 +103,11 @@ let picks = [];
 let pick = 0;
 
 /** The route pick screen: three routes generated for real, drawn like the phone's GPS map. */
-function openRoutes(n) {
+let rerolls = 0; // NEW on the route screen: a fresh set of three (moves on from a fixed ?seed too)
+function openRoutes(n, fresh = false) {
   level = n;
-  const seed0 = params.has('seed') ? parseInt(params.get('seed'), 10) : (Math.random() * 2 ** 31) | 0;
+  rerolls = fresh ? rerolls + 1 : 0;
+  const seed0 = params.has('seed') && !fresh ? parseInt(params.get('seed'), 10) : ((params.has('seed') ? parseInt(params.get('seed'), 10) + rerolls * 104729 : Math.random() * 2 ** 31) >>> 0);
   picks = ROUTE_STEP.map((k, i) => generateLevel(level + k, (seed0 + i * 7919) >>> 0, i));
   $('routes').innerHTML = picks.map((Lp, i) => `
     <button class="route-card" data-i="${i}" aria-label="Route ${'ABC'[i]}">
@@ -363,7 +365,7 @@ function updateBoostButton() {
 /** Autopilot for the opening ride up the on-ramp and the closing ride down the off-ramp: hold the lane centre at a steady pace. */
 function outroDrive() {
   const steer = THREE.MathUtils.clamp(-player.x * 0.6 - player.xdot * 0.12, -1, 1);
-  return { steer, gas: player.v < OUTRO_SPEED, brake: player.v > OUTRO_SPEED + 4, boost: false };
+  return { steer, gas: player.v < OUTRO_SPEED, brake: player.v > OUTRO_SPEED + 4, boost: false, auto: true };
 }
 
 function step(dt) {
@@ -433,6 +435,7 @@ function step(dt) {
 function wireButtons() {
   $('btn-start').onclick = () => openRoutes(params.has('level') ? level : 1);
   $('btn-route-go').onclick = rideRoute;
+  $('btn-route-new').onclick = () => { if (state === 'route') openRoutes(level, true); };
   addEventListener('pointerdown', skipOpening);
   addEventListener('keydown', (e) => { if (e.key !== 'Escape') skipOpening(); });
   addEventListener('keydown', (e) => {

@@ -34,6 +34,14 @@ const AXLE = new THREE.Vector3(1, 0, 0);
 const _spin = new THREE.Quaternion();
 const G = 24;
 const HOP_TIME = 1.0; // s in the air on a hop between the route and a side deck, either way
+// Sharp turns: the road only holds the bike round a bend up to this much sideways pull (m/s², v²/R).
+// Past it the bike slides wide by CORNER_SLIDE m/s per m/s² over, so a tight bend has to be taken slower.
+const CORNER_GRIP = 15;
+const CORNER_SLIDE = 0.35;
+// A kicker throws the bike all the way across to a higher deck only at this share of top speed or more
+const KICK_FULL = 0.75;
+const LEAP_POP = 1.0; // m/s of extra sideways push as the bike leaves an open edge
+const LAND_MARGIN = 0.2; // m past a deck's edge that still counts as landing on it
 
 /** Freeze one frame of a clip into a single-key pose clip (robust to float32 key times). */
 function poseClip(clip, name, frame) {
@@ -272,7 +280,10 @@ export class Player {
     this.xdot += (target - this.xdot) * Math.min(1, dt * 10.8);
     // centrifugal drift through curves (heading increases to the left)
     const curv = (L.hd[Math.min(L.n - 1, Math.floor(this.s) + 1)] - L.hd[Math.floor(this.s)]) || 0;
-    this.x += (this.xdot + curv * this.v * this.v * 0.035) * dt;
+    // too fast for the bend: the tyres let go and the bike runs wide (the ramp autopilot is exempt)
+    const over = Math.abs(curv) * this.v * this.v - CORNER_GRIP;
+    this.slide = !input.auto && !air && over > 0 ? Math.sign(curv) * over * CORNER_SLIDE : 0;
+    this.x += (this.xdot + curv * this.v * this.v * 0.035 + this.slide) * dt;
     this.x += this.kick * dt;
     this.kick *= Math.exp(-dt * 4.5);
 
@@ -282,11 +293,17 @@ export class Player {
       // carried across the gap, onto a side deck or back to the route; steering only nudges
       const hp = this.hop;
       hp.t += dt;
-      const k = THREE.MathUtils.smoothstep(hp.t / (hp.T || HOP_TIME), 0, 1);
-      hp.x0 += this.xdot * dt * 0.5;
-      const to = hp.back ? hp.tx : sh.off;
-      this.x = hp.x0 + (to - hp.x0) * k;
-      if (hp.t >= (hp.T || HOP_TIME)) this.hop = null;
+      if (hp.vx !== undefined) {
+        // a real leap: carried by the sideways speed it left with, steering only nudges; short of the far side, it falls
+        this.x = hp.xp + (hp.vx + this.xdot * 0.25) * dt;
+        hp.xp = this.x;
+      } else {
+        const k = THREE.MathUtils.smoothstep(hp.t / (hp.T || HOP_TIME), 0, 1);
+        hp.x0 += this.xdot * dt * 0.5;
+        const to = hp.back ? hp.tx : sh.off;
+        this.x = hp.x0 + (to - hp.x0) * k;
+        if (hp.t >= (hp.T || HOP_TIME)) this.hop = null;
+      }
       if (!hp.back) this.deckOff = sh.off;
     } else if (sh) {
       // on a side deck: its own barriers, until it opens into the freeway at the merge
@@ -297,7 +314,7 @@ export class Player {
       const edge = side * (sh.off * side - sh.half - SHOULDER + sh.bite); // a broken inner edge
       const gap = this.linkAt(par, 'off', 'gap');
       const ramp = this.offRamp(par);
-      if ((sh.broken || gap) && side * (this.x - edge) < 0.15) this.hopBack(F, false);
+      if ((sh.broken || gap) && side * (this.x - edge) < 0.15) this.hopBack(F, false, null, (this.x - x0) / Math.max(dt, 1e-3) - side * LEAP_POP);
       // a kicker on a lower deck: back up and over onto the freeway
       else if (ramp) this.hopBack(F, true, ramp);
       // the deck runs out at its crumbled tip, or rubble from a fallen building throws you back
@@ -321,7 +338,7 @@ export class Player {
       const open = this.brokenSide(this.x);
       // no barrier beside a lower side deck: ride off the edge and drop onto the deck
       const below = Math.abs(this.x) > lim ? this.dropTo(Math.sign(this.x)) : null;
-      if (below) this.hopOn(below);
+      if (below) this.hopOn(below, (this.x - x0) / Math.max(dt, 1e-3) + Math.sign(this.x) * LEAP_POP);
       else if (Math.abs(this.x) > lim && !open) this.wall(Math.sign(this.x) * lim, dt);
     }
     this.steerVis += (steer * Math.min(1, this.v / 8) - this.steerVis) * Math.min(1, dt * 6);
@@ -331,6 +348,7 @@ export class Player {
       this.vy -= G * dt;
       this.yAir += this.vy * dt;
       if (this.yAir <= 0 && this.vy <= 0) {
+        if (this.hop && this.hop.vx !== undefined && !this.hopLands(F)) { this.gapFall(); return; }
         this.hop = null;
         this.yAir = 0;
         this.vy = 0;
@@ -366,7 +384,7 @@ export class Player {
    * Back to the route from a side deck: off its broken edge or crumbled end (a drop, or a small
    * hop down), or thrown up and over by the rubble of a building fallen across it.
    */
-  hopBack(F, rubble, ramp = null) {
+  hopBack(F, rubble, ramp = null, vx) {
     const side = this.deck.side;
     if (ramp) this.yAir += ramp.rise * 0.6;
     this.yAir += this.deckY;
@@ -374,6 +392,8 @@ export class Player {
     this.deckY = 0;
     this.deckOff = undefined;
     this.hop = { t: 0, x0: this.x, back: true, tx: side * (F.half - LANE_W * 0.55), T: HOP_TIME };
+    // off a higher deck's open edge: a free leap that has to clear the gap back to the freeway
+    if (vx !== undefined && this.yAir > 0.5) Object.assign(this.hop, { vx, xp: this.x, side });
     if (!rubble && this.yAir > 1.5) {
       // off a higher deck's edge: a little pop over the lip, then the drop, however long it takes
       this.vy = 1.5;
@@ -395,15 +415,36 @@ export class Player {
   }
 
   /** Off the freeway's open edge, down onto a lower side deck. */
-  hopOn(par) {
+  hopOn(par, vx) {
     const sh = deckShape(this.L, par, this.s, this.sh || (this.sh = {}));
     this.deck = par;
     this.deckY = sh.dy;
     this.deckOff = undefined;
     this.yAir = Math.max(0, this.yAir) - sh.dy;
     this.vy = 1.2;
-    this.hop = { t: 0, x0: this.x, T: (this.vy + Math.sqrt(this.vy * this.vy + 2 * G * Math.max(0.1, this.yAir))) / G };
+    // a free leap: ride off the edge with enough sideways speed to clear the gap, or fall into it
+    this.hop = { t: 0, x0: this.x, vx, xp: this.x, side: par.side };
     this.emit('jump');
+  }
+
+  /** At the end of a leap: is the bike over the deck it was jumping for (the freeway, on the way back)? */
+  hopLands(F) {
+    const hp = this.hop;
+    if (hp.back) return Math.abs(this.x) < F.half + SHOULDER + LAND_MARGIN;
+    const sh = deckShape(this.L, this.deck, this.s, this.sh || (this.sh = {}));
+    const inner = Math.abs(sh.off) - sh.half - SHOULDER + sh.bite;
+    return hp.side * this.x > inner - LAND_MARGIN;
+  }
+
+  /** Came up short on a leap: drop into the gap between the decks. */
+  gapFall() {
+    const hp = this.hop;
+    this.yAir += this.deckY;
+    this.deck = this.hop = null;
+    this.deckY = 0;
+    this.deckOff = undefined;
+    this.fall({ s0: this.s, side: hp.side }, hp.side);
+    this.falling.vx = hp.vx * 0.4;
   }
 
   /**
@@ -468,7 +509,7 @@ export class Player {
     f.t += dt;
     this.v *= Math.pow(0.35, dt);
     this.s += this.v * dt;
-    this.x += f.side * 2.5 * dt;
+    this.x += (f.vx ?? f.side * 2.5) * dt;
     this.vy -= G * dt;
     this.yAir += this.vy * dt;
     const fr = frameAt(this.L, this.s, this.F);
@@ -537,7 +578,10 @@ export class Player {
             // kicker: across and onto the shortcut deck, landing on it after HOP_TIME
             this.deck = h.alt;
             this.deckY = deckShape(this.L, h.alt, this.s, this.sh || (this.sh = {})).dy;
-            this.hop = { t: 0, x0: this.x };
+            // how far across it carries depends on the speed it was hit at: too slow and it falls short into the gap
+            const sh = deckShape(this.L, h.alt, this.s, this.sh || (this.sh = {}));
+            const reach = Math.min(1.1, this.v / (this.vmax * KICK_FULL));
+            this.hop = { t: 0, x0: this.x, xp: this.x, side: h.alt.side, vx: ((sh.off - this.x) * reach) / HOP_TIME };
             this.yAir = Math.max(this.yAir, y0) - this.deckY;
             this.vy = (G * HOP_TIME * HOP_TIME / 2 - this.yAir) / HOP_TIME;
           } else {

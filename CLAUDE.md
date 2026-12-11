@@ -18,6 +18,8 @@ abandoned freeway before the timer and before the 0-MEGA rival drone.
 - **All text is drawn in the 0-MEGA hand** (`megafont.js`). Text in a `.screen` is converted at boot
   (`megaize`); text set later goes through `setMega(el, text)`, never `textContent`; on a canvas use
   `megaCanvas`. Mark an element `data-raw` to leave it alone.
+- **Sharp bends:** past `CORNER_GRIP` (v²/R) the bike slides wide (`player.slide`), so tight turns
+  have to be taken slower. The ramp autopilot (`input.auto`) is exempt.
 - **Crashes only cost speed;** they never end a run. Falling through a hole respawns you behind it.
   A run ends on a timeout, when a thief gets away with the package, or at the delivery.
 - **No test suite.** Check changes in the running game (see Debugging). Game-feel tuning such as
@@ -84,7 +86,9 @@ URL parameters:
     has an `exit`: `merge` (joins the freeway), `drop` (a broken inner edge and crumbled end you
     fall off, higher decks only) or `block` (a building fallen across it; its rubble throws you
     back). `deckShape(L, par, s)` in track.js is the one source for the deck's offset, height,
-    width and broken edge; the world mesh and the player both use it. On a deck,
+    width and broken edge; the world mesh and the player both use it. Every hop between the route and a deck is a real leap
+    (`hop.vx`): off an open edge it carries the sideways speed you left with, off a kicker it reaches
+    the deck only near top speed (`KICK_FULL`); land short and you fall into the gap. On a deck,
     `player.deck` is set, and `s` advances by the deck's true path length.
 - **On- and off-ramps.** The route starts with an on-ramp that mirrors the off-ramp: a low road
   passes under the freeway, loops ~270° as it climbs and joins at `rampUpS`. The ride up it is the
