@@ -16,6 +16,28 @@ const CHUNK = 80;
 const ROW = 2;
 const DECK_T = 1.9; // deck thickness (fascia height)
 const BW = BARRIER_W;
+// Where a barrier has fallen away to let you drop off the deck, the lip is broken concrete: it
+// wanders from ROUGH_IN m short of the deck's edge to out over the barrier's old footing, and
+// stumps of the barrier's base stand along it (ROUGH_STUB_* m tall, at this chance per row).
+const ROUGH_IN = 0.35;
+const ROUGH_ROW = 0.5;
+const ROUGH_STUB = 0.28;
+const ROUGH_STUB_H = [0.15, 0.6];
+const ROUGH_CRUMBLE = [0.15, 0.6]; // m the broken lip slumps down over its outer 0.3–0.6 m
+const hash1 = (n) => { const v = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return v - Math.floor(v); };
+/** How far the broken lip reaches past the deck edge at s (negative: bitten back into the deck). */
+function roughLip(s, side) {
+  const k = side * 17.3;
+  const c = s / 0.9, i = Math.floor(c), f = c - i, u = f * f * (3 - 2 * f);
+  const big = hash1(i + k) + (hash1(i + 1 + k) - hash1(i + k)) * u; // slow wander
+  const chip = hash1(Math.floor(s / 0.35) * 1.7 + k); // sharp little bites
+  return -ROUGH_IN + (BW + ROUGH_IN) * Math.min(1, 0.6 * big + 0.55 * chip * chip);
+}
+/** How far the lip has slumped at s: [drop, width] of the crumbled band along its outer edge. */
+function crumble(s, side) {
+  const h = hash1(Math.floor(s / 0.5) * 2.3 + side * 5.1);
+  return [ROUGH_CRUMBLE[0] + (ROUGH_CRUMBLE[1] - ROUGH_CRUMBLE[0]) * h, 0.3 + 0.3 * hash1(Math.floor(s / 0.5) * 4.1 - side)];
+}
 const EDGE = SHOULDER + BW; // deck beyond the outer lane edge
 const TUNNEL_H = 6.2;
 const NARROW_H = 2.5;
@@ -329,9 +351,10 @@ export class World {
     for (const p of L.parallels) for (const l of p.links || []) if (l.dir === 'on' && l.kind === 'gap' && l.s + l.len > s0 && l.s < s1) drops.push({ l, side: p.side });
     const sh = {};
     // finer rows where the deck is broken, so the jagged outline reads
-    const fine = (s) => gaps.some((g) => s > g.s0 - 1.5 && s < g.s1 + 1.5) || edges.some((e) => s > e.s0 - 1.5 && s < e.s1 + 1.5);
+    const fine = (s) => gaps.some((g) => s > g.s0 - 1.5 && s < g.s1 + 1.5) || edges.some((e) => s > e.s0 - 1.5 && s < e.s1 + 1.5)
+      || drops.some(({ l }) => s > l.s - 1 && s < l.s + l.len + 1);
     const S = [];
-    for (let s = s0; s < s1; s += fine(s) ? 0.5 : ROW) S.push(s);
+    for (let s = s0; s < s1; s += fine(s) ? ROUGH_ROW : ROW) S.push(s);
     for (const g of [...gaps, ...edges]) for (const k of [g.s0, g.s1]) if (k > s0 && k < s1) S.push(k);
     for (const { l } of drops) for (const k of [l.s, l.s + l.len]) if (k > s0 && k < s1) S.push(k);
     S.push(s1);
@@ -344,7 +367,7 @@ export class World {
         row.split = gapSpan(g, s) || [g.xc, g.xc];
         row.holeRow = s >= g.s0 && s <= g.s1;
       }
-      for (const { l, side } of drops) if (s >= l.s && s <= l.s + l.len) row[side > 0 ? 'barR' : 'barL'] = false;
+      for (const { l, side } of drops) if (s >= l.s && s <= l.s + l.len) { row[side > 0 ? 'barR' : 'barL'] = false; row[side > 0 ? 'roughR' : 'roughL'] = true; }
       for (const par of alts) {
         if (s < par.s1 - par.merge || s > par.s1 + 0.5) continue;
         if (deckShape(L, par, s, sh).open || s > par.s1 - 0.5) row[par.side > 0 ? 'barR' : 'barL'] = false;
@@ -370,9 +393,12 @@ export class World {
     const UP = [0, 1, 0], DOWN = [0, -1, 0];
     const lay = rows.map((R) => {
       const w = R.half + SHOULDER;
-      const xl = -w + (R.biteL || 0), xr = w - (R.biteR || 0);
+      // a rough lip: the deck top stops short and a slumped band of broken concrete runs out to the edge
+      const cL = R.roughL && R.barL === false ? crumble(R.s, -1) : null, cR = R.roughR && R.barR === false ? crumble(R.s, 1) : null;
+      const xl = -w + (R.biteL || 0) - (R.roughL ? roughLip(R.s, -1) : 0) + (cL ? cL[1] : 0);
+      const xr = w - (R.biteR || 0) + (R.roughR ? roughLip(R.s, 1) : 0) - (cR ? cR[1] : 0);
       const sp = R.split || [(xl + xr) / 2, (xl + xr) / 2];
-      return { xl, xr, h0: sp[0], h1: sp[1], barL: R.barL !== false, barR: R.barR !== false, hole: !!R.holeRow };
+      return { xl, xr, h0: sp[0], h1: sp[1], barL: R.barL !== false, barR: R.barR !== false, hole: !!R.holeRow, cL, cR };
     });
     for (let r = 1; r < rows.length; r++) {
       const A = rows[r - 1], B = rows[r], a = lay[r - 1], b = lay[r];
@@ -386,7 +412,7 @@ export class World {
       strip(top, 0, a.h1, a.xr, b.h1, b.xr, UP, true);
       if (!midOpen && midW > 1e-3) strip(top, 0, a.h0, a.h1, b.h0, b.h1, UP, true);
       // underside
-      const ul = (l) => l.xl - (l.barL ? BW : 0), ur = (l) => l.xr + (l.barR ? BW : 0);
+      const ul = (l) => l.xl - (l.barL ? BW : l.cL ? l.cL[1] : 0), ur = (l) => l.xr + (l.barR ? BW : l.cR ? l.cR[1] : 0);
       strip(und, -DECK_T, ul(a), a.h0, ul(b), b.h0, DOWN);
       strip(und, -DECK_T, a.h1, ur(a), b.h1, ur(b), DOWN);
       if (!midOpen && midW > 1e-3) strip(und, -DECK_T, a.h0, a.h1, b.h0, b.h1, DOWN);
@@ -413,9 +439,34 @@ export class World {
           const n = [R.right.z * f, 0, -R.right.x * f];
           bar.quad(V(R, xi(l), 0), V(R, xo(l), 0), V(R, xi(l), R.H), V(R, xo(l), R.H), n, null, null, [[0, 0], [0.2, 0], [0, 0.3], [0.2, 0.3]]);
         }
+        // stumps of the fallen barrier's base, standing along a broken lip where it reaches out far enough
+        const rough = (R) => (side < 0 ? R.roughL : R.roughR);
+        if (rough(A) && rough(B) && !has(a) && !has(b) && hash1(A.s * 3.1 + side) < ROUGH_STUB) {
+          // on the deck top just inside the broken lip
+          const w0 = xi(a) - side * BW, w1 = xi(b) - side * BW, ext = BW;
+          {
+            const h = ROUGH_STUB_H[0] + (ROUGH_STUB_H[1] - ROUGH_STUB_H[0]) * hash1(A.s * 7.7 - side);
+            const ha = h * (0.6 + 0.4 * hash1(A.s * 5.3)), hb = h * (0.6 + 0.4 * hash1(B.s * 5.3 + 1));
+            const ia = w0, ib = w1, oa = w0 + side * ext, ob = w1 + side * ext;
+            const UVS = [[0, va], [0.3, va], [0, vb], [0.3, vb]];
+            bar.quad(V(A, ia, 0), V(A, ia, ha), V(B, ib, 0), V(B, ib, hb), nIn, null, null, UVS);
+            bar.quad(V(A, ia, ha), V(A, oa, ha * 0.8), V(B, ib, hb), V(B, ob, hb * 0.8), UP, null, null, UVS);
+            bar.quad(V(A, oa, ha * 0.8), V(A, oa, 0), V(B, ob, hb * 0.8), V(B, ob, 0), nOut, null, null, UVS);
+            const fw = [A.right.z, 0, -A.right.x];
+            bar.quad(V(A, ia, 0), V(A, oa, 0), V(A, ia, ha), V(A, oa, ha * 0.8), fw.map((v) => -v), null, null, UVS);
+            bar.quad(V(B, ib, 0), V(B, ob, 0), V(B, ib, hb), V(B, ob, hb * 0.8), fw, null, null, UVS);
+          }
+        }
+        // a rough lip slumps: a broken band falls away from the deck top to the fascia
+        const cr = (l) => (side < 0 ? l.cL : l.cR);
+        const ca = cr(a), cb = cr(b);
+        if (ca && cb) {
+          bar.quad(V(A, xi(a), 0), V(A, xi(a) + side * ca[1], -ca[0]), V(B, xi(b), 0), V(B, xi(b) + side * cb[1], -cb[0]),
+            [side * A.right.x * 0.6, 0.8, side * A.right.z * 0.6], null, null, [[0, va], [0.2, va], [0, vb], [0.2, vb]]);
+        }
         // outer fascia from the barrier top (or the broken lip) down to the soffit
-        const fx = (l) => (has(l) ? xo(l) : xi(l));
-        const fy = (R, l) => (has(l) ? R.H : 0);
+        const fx = (l) => (has(l) ? xo(l) : cr(l) ? xi(l) + side * cr(l)[1] : xi(l));
+        const fy = (R, l) => (has(l) ? R.H : cr(l) ? -cr(l)[0] : 0);
         fas.quad(V(A, fx(a), fy(A, a)), V(A, fx(a), -DECK_T), V(B, fx(b), fy(B, b)), V(B, fx(b), -DECK_T), nOut, null, null, WALL_UV);
       }
     }
@@ -445,10 +496,11 @@ export class World {
       const S = [];
       // finer rows where a side deck's edge has broken away, so the jagged outline reads
       const brokeFrom = par.alt && par.exit !== 'merge' ? par.s1 - par.merge * 0.7 : Infinity;
-      for (let s = a; s < b; s += s > brokeFrom ? 0.7 : ROW) S.push(s);
-      S.push(b);
       // where a higher deck's inner barrier has fallen away, to drop down to the freeway
       const offGaps = (par.links || []).filter((l) => l.dir === 'off' && l.kind === 'gap');
+      const inGap = (s) => offGaps.some((l) => s >= l.s && s <= l.s + l.len);
+      for (let s = a; s < b; s += s > brokeFrom ? 0.7 : inGap(s) || inGap(s + ROW) ? ROUGH_ROW : ROW) S.push(s);
+      S.push(b);
       for (const l of offGaps) for (const k of [l.s, l.s + l.len]) if (k > a && k < b) S.push(k);
       S.sort((p, q) => p - q);
       const t0 = new THREE.Vector3(), t1 = new THREE.Vector3();
@@ -466,7 +518,9 @@ export class World {
         const row = { pos: f.pos, right: f.right, half: sh.half, lanes: par.lanes, s: s + 1000, H: BARRIER_H };
         // where a side deck meets the freeway, or its edge has broken away, its inner barrier is gone
         const inner = par.side > 0 ? 'L' : 'R', outer = par.side > 0 ? 'R' : 'L';
-        if (sh.open || offGaps.some((l) => s >= l.s && s <= l.s + l.len)) row['bar' + inner] = false;
+        if (sh.open) row['bar' + inner] = false;
+        else if (inGap(s) && !sh.bite && !sh.tip) { row['bar' + inner] = false; row['rough' + inner] = true; }
+        else if (inGap(s)) row['bar' + inner] = false;
         if (sh.bite || sh.tip) {
           // the broken inner edge, and at the very end both edges crumbling in to a point
           const w = sh.half + SHOULDER;
@@ -477,8 +531,9 @@ export class World {
         }
         return row;
       });
-      const X = this.mats.cross;
-      group.add(this.deckMeshes(rows, { road: this.crossRoad, barrier: X.barrier, side: X.side, under: X.under }));
+      // side decks are ridden on, so unlike the overpasses they never open see-through around the courier
+      const X = this.mats;
+      group.add(this.deckMeshes(rows, { road: this.roadMat, barrier: X.barrier, side: X.side, under: X.under }));
       if (par.exit === 'block' && par.s1 - 6 >= a && par.s1 - 6 < b) group.add(this.collapse(par));
       for (const l of par.links || []) if (l.dir === 'off' && l.kind === 'ramp' && l.s >= a && l.s < b) group.add(this.deckRamp(par, l));
 
@@ -603,7 +658,7 @@ export class World {
       box.deleteAttribute('uv');
       parts.push(box);
     }
-    const rub = new THREE.Mesh(mergeGeometries(parts.map((p) => p.toNonIndexed()), false), this.mats.cross.side);
+    const rub = new THREE.Mesh(mergeGeometries(parts.map((p) => p.toNonIndexed()), false), this.mats.side);
     rub.castShadow = rub.receiveShadow = true;
     rub.userData.ownGeo = true;
     g.add(rub);
