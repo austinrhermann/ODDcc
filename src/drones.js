@@ -224,7 +224,7 @@ export class Drones {
     const clap = mixer.clipAction(this.clapClip);
     clap.setLoop(THREE.LoopPingPong);
     clap.timeScale = CLAP_SPEED;
-    return { g, m, mixer, claw, clap, pkg, blob, pool, spin };
+    return { g, m, mixer, claw, clap, pkg, blob, pool, spin, lamps: [navR, navG, belly] };
   }
 
   /** race: a RACE (multiplayer) ride: no rival drone and no thieves, only crashing drones. */
@@ -485,7 +485,7 @@ export class Drones {
     const near = Math.abs(d.s - P.s) < 160;
     d.g.visible = near;
     d.blob.visible = near && d.alt < 16;
-    d.pool.visible = near && d.alt < 18;
+    d.pool.visible = near && d.alt < 18 && !d.dark; // the belly lamp's pool on the road
     d.blob.material.opacity = 1;
     d.blob.scale.setScalar(0.6 + d.alt * 0.05);
     d.mixer.update(dt);
@@ -505,6 +505,9 @@ export class Drones {
       v: P.v, yaw: front ? Math.PI : 0,
     };
     d.clap.play();
+    // its only lights are the yellow strobe
+    for (const l of d.lamps) l.visible = false;
+    d.dark = true;
     d.strobeMat = glowMaterial('#ffd21a', 1);
     d.strobe = glowSprite(d.strobeMat, 3.8 * DRONE_SIZE);
     d.strobe.position.set(0, 0.3 * DRONE_SIZE, 0);
@@ -534,8 +537,11 @@ export class Drones {
         : THREE.MathUtils.clamp(hit.x, -edge, -0.4),
     };
     d.base = P.s; d.s = P.s + d.rel0; d.x = d.x0; d.alt = d.alt0;
+    // its only lights are the red strobe
+    for (const l of d.lamps) l.visible = false;
+    d.dark = true;
     d.spin.timeScale = 0.9;
-    // a warning strobe, red and white by turns, quickening as it comes down
+    // a red warning strobe, quickening as it comes down
     d.strobeMat = glowMaterial('#ff3020', 1);
     d.strobe = glowSprite(d.strobeMat, 3.2 * DRONE_SIZE);
     d.strobe.position.set(0, 0.3 * DRONE_SIZE, 0);
@@ -671,7 +677,6 @@ export class Drones {
     const hz = 3 + 9 * k; // flashes per second
     const ph = (d.t * hz) % 1;
     d.strobe.visible = ph < 0.45;
-    d.strobeMat.color.set(Math.floor(d.t * hz) % 2 ? '#fff2d6' : '#ff3020');
     d.strobe.scale.setScalar((2.4 + 1.6 * k) * DRONE_SIZE);
     // smoke trail and sputtering flame
     d.emit = (d.emit || 0) - dt;
