@@ -15,9 +15,12 @@ import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { megaSvg, megaize, megaWords, setMega } from './megafont.js';
 import { toonUniforms, MATERIALS } from './materials.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { Net, COLORS, cleanName } from './net.js';
+import { Race, paintRider, startSpot, RIDER_HEX, COUNTDOWN } from './race.js';
 
 const $ = (id) => document.getElementById(id);
-const SCREENS = ['loading', 'title', 'route', 'how', 'settings', 'camera', 'pause', 'death', 'done'];
+const SCREENS = ['loading', 'title', 'route', 'race', 'podium', 'how', 'settings', 'camera', 'pause', 'death', 'done'];
 function show(name) {
   for (const s of SCREENS) $(`screen-${s}`).classList.toggle('hidden', s !== name);
 }
@@ -43,7 +46,7 @@ const input = new Input();
 const save = JSON.parse(localStorage.getItem('oddcc.save.v1') || '{"credits":0,"best":0}');
 const persist = () => localStorage.setItem('oddcc.save.v1', JSON.stringify(save));
 
-let assets, world, player, drones, hud, boostFlame;
+let assets, world, player, drones, hud, boostFlame, race;
 let state = 'loading';
 let L = null;
 let level = 1;
@@ -73,10 +76,14 @@ resize();
   show('loading');
   assets = await loadAssets((p) => { $('load-fill').style.width = `${Math.round(p * 100)}%`; });
   world = new World(scene, assets, settings);
+  // a clean copy of the courier for the other RACE riders, taken before the player's own bike is dressed
+  const riderTemplate = cloneSkinned(assets.gltf.courier_bike.scene);
   player = new Player(scene, assets.gltf.courier_bike);
   drones = new Drones(scene, assets.gltf.drone);
   drones.cam = rig.cam;
   boostFlame = new BoostFlame(scene);
+  race = new Race(scene, riderTemplate, assets.gltf.courier_bike.animations, drones);
+  race.onResults = () => { if (state === 'podium') showPodium(); };
   hud = new Hud(assets);
   // the handlebar phone shows the live 0-MEGA HUD
   player.model.traverse((o) => {
@@ -94,6 +101,8 @@ resize();
   show('title');
   state = 'title';
   requestAnimationFrame(loop);
+  // an invite link drops straight into that lobby
+  if (params.has('race')) openLobby(params.get('race'));
 })();
 
 // ---------------- levels ----------------
@@ -108,8 +117,19 @@ function openRoutes(n, fresh = false) {
   level = n;
   rerolls = fresh ? rerolls + 1 : 0;
   const seed0 = params.has('seed') && !fresh ? parseInt(params.get('seed'), 10) : ((params.has('seed') ? parseInt(params.get('seed'), 10) + rerolls * 104729 : Math.random() * 2 ** 31) >>> 0);
-  picks = ROUTE_STEP.map((k, i) => generateLevel(level + k, (seed0 + i * 7919) >>> 0, i));
-  $('routes').innerHTML = picks.map((Lp, i) => `
+  picks = makePicks(level, seed0);
+  $('routes').innerHTML = routeCards(picks);
+  $('routes').querySelectorAll('.route-card').forEach((b) => (b.onclick = () => choose(+b.dataset.i)));
+  $('btn-route-go').disabled = false;
+  choose(Math.min(pick, 2));
+  show('route');
+  state = 'route';
+}
+
+const makePicks = (lv, seed0) => ROUTE_STEP.map((k, i) => generateLevel(lv + k, (seed0 + i * 7919) >>> 0, i));
+
+function routeCards(list) {
+  return list.map((Lp, i) => `
     <button class="route-card" data-i="${i}" aria-label="Route ${'ABC'[i]}">
       <div class="letter">${megaSvg('ABC'[i])}</div>
       <div class="map">${routeSvg(Lp)}</div>
@@ -117,11 +137,6 @@ function openRoutes(n, fresh = false) {
       <div class="stat">${megaSvg(`${(Lp.exitS / 1000).toFixed(1)} KM`)}</div>
       <div class="stat">${megaSvg(fmtTime(Lp.timeLimit))}</div>
     </button>`).join('');
-  $('routes').querySelectorAll('.route-card').forEach((b) => (b.onclick = () => choose(+b.dataset.i)));
-  $('btn-route-go').disabled = false;
-  choose(Math.min(pick, 2));
-  show('route');
-  state = 'route';
 }
 
 function choose(i) {
@@ -159,11 +174,18 @@ function routeSvg(Lp) {
   </svg>`;
 }
 
-function prepareLevel(Lp) {
+function prepareLevel(Lp, racing = false) {
   L = Lp;
+  raceMode = racing;
   world.setLevel(L);
   player.setLevel(L);
-  drones.setLevel(L, L.seed);
+  drones.setLevel(L, L.seed, racing);
+  paintRider(player.model, racing ? rider.color : 'yellow');
+  if (racing) {
+    const st = startSpot(L, Math.max(0, net.players.findIndex((p) => p.id === net.id)));
+    player.s = st.s;
+    player.x = st.x;
+  } else race.end();
   t = 0;
   endTimer = 0;
   pendingEnd = null;
@@ -263,6 +285,11 @@ function finishEnd() {
   $('touch').classList.add('hidden');
   $('boost').classList.add('hidden');
   hud.toastEl.classList.remove('show');
+  if (raceMode) {
+    countdownEl.classList.add('hidden');
+    showPodium();
+    return;
+  }
   if (pendingEnd === 'done') {
     const remaining = Math.max(0, L.timeLimit - t);
     const rivalDone = !!drones.rival?.won;
@@ -323,7 +350,11 @@ function loop(now) {
   updateCutout(e);
   fpvK = e;
   hud.setFpv(e);
-  hud.update(state === 'play' ? dt : 0, { L, P: player, time: t, rivalS: drones.rival ? drones.rival.s : 0, chase: drones.chase, drones, fpv: e });
+  hud.update(state === 'play' ? dt : 0, {
+    L, P: player, time: t, rivalS: drones.rival ? drones.rival.s : 0, chase: drones.chase, drones, fpv: e,
+    racers: raceMode ? [...race.ghosts.entries()].map(([id, g]) => ({ s: g.bike.s, x: g.bike.x, hex: RIDER_HEX[race.colorOf(id)] })) : null,
+    meHex: raceMode ? RIDER_HEX[rider.color] : null,
+  });
   renderer.render(scene, rig.cam);
 }
 
@@ -371,8 +402,11 @@ function outroDrive() {
 function step(dt) {
   // after the delivery the courier rides the off-ramp on their own for the closing shot
   const auto = pendingEnd === 'done' || opening;
+  // RACE: everyone waits on the line for the 3-2-1
+  const held = raceMode && countdown > 0;
+  if (raceMode) tickCountdown(dt);
   const inp = auto ? outroDrive()
-    : pendingEnd ? { steer: 0, gas: false, brake: true } : input.read();
+    : pendingEnd || held ? { steer: 0, gas: false, brake: true } : input.read();
   player.update(dt, inp, drones.debrisHazards);
   // the ramp shots run faster than the early routes' top speed, so the autopilot is allowed past it
   if (auto && player.v < OUTRO_SPEED) player.v = Math.min(OUTRO_SPEED, player.v + 12 * dt);
@@ -385,9 +419,10 @@ function step(dt) {
     if (p.cls.wake === 0 || p.name === 'ribs') rig.shake = Math.max(rig.shake, 0.16);
   }
   if (opening && player.s > L.rampUpS - OPENING_END) endOpening();
-  if (!pendingEnd && !opening) t += dt; // the clock starts on the freeway and stops at the delivery
-  const events = [];
+  if (!pendingEnd && !opening && !held) t += dt; // the clock starts on the freeway and stops at the delivery
+  const events = netEvents.splice(0);
   drones.update(dt, t, player, events);
+  if (raceMode) race.update(dt, player, events);
 
   for (const ev of [...player.events, ...events]) {
     switch (ev.type) {
@@ -397,7 +432,12 @@ function step(dt) {
       case 'fall': rig.shake = 0.5; break;
       case 'stolen': rig.shake = 0.4; break;
       case 'lost': endRun('lost'); break;
-      case 'impact': rig.shake = Math.max(rig.shake, 0.9); break;
+      case 'impact':
+        rig.shake = Math.max(rig.shake, ev.remote ? 0.4 : 0.9);
+        // the other riders get this wreck on their road too
+        if (raceMode && !ev.remote) net?.send({ t: 'wreck', s: Math.round(ev.s * 10) / 10, x: Math.round(ev.x * 100) / 100 });
+        break;
+      case 'bash': rig.shake = Math.max(rig.shake, ev.hard ? 0.6 : 0.3); break;
       case 'hit-by-drone': if (player.invuln <= 0) player.crash({ type: 'debris' }, 0); break;
       default: break;
     }
@@ -423,17 +463,241 @@ function step(dt) {
   player.setLights(Math.max(lighting.dark ?? 0.3, dark));
 
   if (!pendingEnd) {
-    if (t >= L.timeLimit) endRun('time');
-    if (player.s >= L.exitS) endRun('done');
+    if (t >= L.timeLimit && !raceMode) endRun('time');
+    if (player.s >= L.exitS) { if (raceMode) race.finish(t); endRun('done'); }
   } else {
     endTimer -= dt;
     if (endTimer <= 0 || (pendingEnd === 'done' && player.s >= L.endS)) finishEnd();
   }
 }
 
+
+// ---------------- RACE ----------------
+// Up to three couriers on one route (net.js holds the lobby, race.js the riding together).
+let net = null;
+let raceMode = false;
+let countdown = 0; // s left of the 3-2-1 on the line
+let goT = 0; // s the GO stays up after it
+const countdownEl = $('countdown');
+let shownCount = '';
+const netEvents = []; // other riders' wrecks landing on this road, handled on the next step
+const rider = { name: 'RIDER', color: 'yellow', ...JSON.parse(localStorage.getItem('oddcc.rider.v1') || '{}') };
+const saveRider = () => localStorage.setItem('oddcc.rider.v1', JSON.stringify(rider));
+const RACE_LEVEL = 2; // route A in the lobby is this route number; B and C are harder (ROUTE_STEP)
+const newSeed = () => (Math.random() * 2 ** 31) >>> 0;
+let lobbyKey = '';
+let lobbyNote = ''; // an error or notice under the rider list; otherwise it shows the lobby code
+let previewsDone = false;
+
+function wireRace() {
+  $('btn-race').onclick = () => openLobby();
+  const name = $('race-name');
+  name.value = rider.name;
+  name.oninput = () => { rider.name = cleanName(name.value); saveRider(); net?.setMe(rider.name, rider.color); };
+  name.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') name.blur(); }; // typing is not riding
+  $('race-colors').querySelectorAll('.rider').forEach((b) => (b.onclick = () => {
+    rider.color = b.dataset.c;
+    saveRider();
+    net?.setMe(rider.name, rider.color);
+    renderLobby();
+  }));
+  $('btn-race-share').onclick = shareInvite;
+  $('btn-race-back').onclick = leaveRace;
+  $('btn-race-new').onclick = () => { if (net?.isHost) net.setRoute({ level: RACE_LEVEL, seed: newSeed(), pick: net.route?.pick ?? 0 }); };
+  $('btn-race-go').onclick = () => {
+    if (!net?.isHost || !net.route || state !== 'lobby') return;
+    net.setStarted(true);
+    net.send({ t: 'go' });
+    startRace();
+  };
+  $('btn-podium-again').onclick = () => { if (!net) { leaveRace(); return; } if (net.isHost) net.setStarted(false); showLobby(); };
+  $('btn-podium-title').onclick = leaveRace;
+}
+
+/** Open a new lobby, or join the one with this code (from an invite link). */
+async function openLobby(code) {
+  if (net) { showLobby(); return; }
+  net = new Net();
+  const me = net;
+  net.onLobby = () => { if (state === 'lobby') renderLobby(); };
+  net.onMessage = onNet;
+  net.onClose = () => {
+    if (net !== me) return;
+    // the host left: back out of the lobby, or finish the ride alone
+    if (state === 'lobby' || state === 'podium') { leaveRace(); return; }
+    net.close();
+  };
+  lobbyNote = code ? 'JOINING' : 'OPENING LOBBY';
+  showLobby();
+  try {
+    if (code) await net.join(code, rider.name, rider.color);
+    else {
+      await net.host(rider.name, rider.color);
+      net.setRoute({ level: RACE_LEVEL, seed: newSeed(), pick: 0 });
+    }
+    lobbyNote = '';
+  } catch (e) {
+    if (net !== me) return;
+    lobbyNote = e.message === 'full' ? 'LOBBY FULL' : code && (e.type === 'peer-unavailable' || e.message === 'timeout') ? 'LOBBY NOT FOUND' : 'NO CONNECTION';
+    net.close();
+    net = null;
+  }
+  if (state === 'lobby') renderLobby();
+}
+
+function showLobby() {
+  state = 'lobby';
+  show('race');
+  if (!previewsDone) { previewsDone = true; drawRiderPreviews(); }
+  renderLobby();
+}
+
+function renderLobby() {
+  if (net?.me?.color) rider.color = net.me.color; // the host may have handed us a free colour
+  const players = net?.players || [];
+  const taken = new Set(players.filter((p) => p.id !== net.id).map((p) => p.color));
+  $('race-colors').querySelectorAll('.rider').forEach((b) => {
+    b.classList.toggle('on', b.dataset.c === rider.color);
+    b.disabled = taken.has(b.dataset.c);
+  });
+  $('race-players').innerHTML = players.map((p) =>
+    `<span class="who"><i class="dot" style="background:${RIDER_HEX[p.color]}"></i><span class="mega-run">${megaWords(p.name)}</span></span>`).join('');
+  const r = net?.route;
+  const box = $('race-routes');
+  if (r) {
+    const key = `${r.level}:${r.seed}`;
+    if (key !== lobbyKey) {
+      lobbyKey = key;
+      box.innerHTML = routeCards(makePicks(r.level, r.seed));
+      box.querySelectorAll('.route-card').forEach((b) => (b.onclick = () => { if (net?.isHost) net.setRoute({ ...net.route, pick: +b.dataset.i }); }));
+    }
+    box.querySelectorAll('.route-card').forEach((b) => { b.classList.toggle('on', +b.dataset.i === r.pick); b.disabled = !net.isHost; });
+  } else { box.innerHTML = ''; lobbyKey = ''; }
+  const host = !!net?.isHost;
+  $('btn-race-go').classList.toggle('hidden', !host);
+  $('btn-race-new').classList.toggle('hidden', !host);
+  $('btn-race-go').disabled = !r;
+  $('btn-race-share').disabled = !net?.peer;
+  setMega($('race-status'), lobbyNote || (net?.peer ? `LOBBY ${net.code}${host ? '' : ' - WAITING FOR HOST'}` : ''));
+}
+
+/** The invite: the phone's share sheet, or the link on the clipboard. */
+async function shareInvite() {
+  if (!net?.peer) return;
+  const url = net.link;
+  if (navigator.share) {
+    try { await navigator.share({ title: 'ODDCC race', url }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(url); lobbyNote = 'LINK COPIED'; } catch { lobbyNote = `CODE ${net.code}`; }
+  renderLobby();
+  setTimeout(() => { lobbyNote = ''; if (state === 'lobby') renderLobby(); }, 2500);
+}
+
+function onNet(m) {
+  if (m.t === 'go') { if (state === 'lobby' || state === 'podium') startRace(); }
+  else if (m.t === 'wreck') { if (raceMode && L) drones.addWreck(m.s, m.x, player, netEvents, true); }
+  else race.onMessage(m);
+}
+
+function startRace() {
+  const r = net.route;
+  const Lp = generateLevel(r.level + ROUTE_STEP[r.pick], (r.seed + r.pick * 7919) >>> 0, r.pick);
+  state = 'loadingRoute';
+  setTimeout(() => {
+    if (!net) return;
+    prepareLevel(Lp, true);
+    race.begin(L, net);
+    show(null);
+    state = 'play';
+    rig.outro = null;
+    rig.o = 0;
+    endOpening();
+    countdown = COUNTDOWN;
+    goT = 0.8;
+    shownCount = '';
+    countdownEl.classList.remove('hidden');
+    rig.snap(L, player);
+  }, 40);
+}
+
+function tickCountdown(dt) {
+  let txt = '';
+  if (countdown > 0) { countdown -= dt; txt = countdown > 0 ? String(Math.ceil(countdown)) : 'GO'; }
+  else if (goT > 0) { goT -= dt; txt = goT > 0 ? 'GO' : ''; }
+  if (txt === shownCount) return;
+  shownCount = txt;
+  countdownEl.classList.toggle('hidden', !txt);
+  if (txt) setMega(countdownEl, txt);
+}
+
+function leaveRace() {
+  net?.close();
+  net = null;
+  race.end();
+  raceMode = false;
+  countdownEl.classList.add('hidden');
+  for (const id of ['hud', 'touch', 'boost']) $(id).classList.add('hidden');
+  if (params.has('race')) {
+    params.delete('race');
+    history.replaceState(null, '', location.pathname + (params.toString() ? `?${params}` : ''));
+  }
+  state = 'title';
+  show('title');
+}
+
+function showPodium() {
+  state = 'podium';
+  show('podium');
+  const PLACE = ['1ST', '2ND', '3RD'];
+  const rows = race.order.map((o) => ({ id: o.id, time: o.time }));
+  for (const p of race.players || []) if (!rows.some((q) => q.id === p.id)) rows.push({ id: p.id, wait: true });
+  $('podium-list').innerHTML = rows.slice(0, 3).map((q, i) => `<div class="podium-row${q.wait ? ' wait' : ''}">
+    <span class="place mega-run">${megaWords(q.wait ? '-' : PLACE[i])}</span>
+    <i class="dot" style="background:${RIDER_HEX[race.colorOf(q.id)]}"></i>
+    <span class="name mega-run">${megaWords(race.nameOf(q.id))}</span>
+    <span class="time mega-run">${q.wait ? '' : megaWords(fmtTime(q.time))}</span>
+  </div>`).join('');
+}
+
+/** A little portrait of the courier in each colour for the lobby, rendered once into its button. */
+function drawRiderPreviews() {
+  const S = 200;
+  const pscene = new THREE.Scene();
+  pscene.add(new THREE.HemisphereLight(0xfff2dd, 0x3a3428, 1.3));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.6);
+  sun.position.set(3, 5, 4);
+  pscene.add(sun);
+  const bike = new Player(pscene, { scene: cloneSkinned(race.template), animations: race.animations }, { remote: true });
+  bike.beam.visible = false;
+  bike.headGlow.visible = bike.tailGlow.visible = false;
+  bike.root.rotation.y = -0.9;
+  const cam = new THREE.PerspectiveCamera(26, 1, 0.1, 50);
+  cam.position.set(0, 1.7, 5.4);
+  cam.lookAt(0, 0.85, 0);
+  const rt = new THREE.WebGLRenderTarget(S, S, { samples: 4 });
+  rt.texture.colorSpace = THREE.SRGBColorSpace;
+  const buf = new Uint8Array(S * S * 4);
+  for (const b of $('race-colors').querySelectorAll('.rider')) {
+    paintRider(bike.model, b.dataset.c);
+    renderer.setRenderTarget(rt);
+    renderer.setClearColor(0x000000, 1);
+    renderer.clear();
+    renderer.render(pscene, cam);
+    renderer.readRenderTargetPixels(rt, 0, 0, S, S, buf);
+    const c = b.querySelector('canvas');
+    const g = c.getContext('2d');
+    const img = g.createImageData(S, S);
+    for (let y = 0; y < S; y++) img.data.set(buf.subarray((S - 1 - y) * S * 4, (S - y) * S * 4), y * S * 4); // GL rows run bottom-up
+    g.putImageData(img, 0, 0);
+  }
+  renderer.setRenderTarget(null);
+  rt.dispose();
+}
+
 // ---------------- UI wiring ----------------
 function wireButtons() {
   $('btn-start').onclick = () => openRoutes(params.has('level') ? level : 1);
+  wireRace();
   $('btn-route-go').onclick = rideRoute;
   $('btn-route-new').onclick = () => { if (state === 'route') openRoutes(level, true); };
   addEventListener('pointerdown', skipOpening);
@@ -455,7 +719,11 @@ function wireButtons() {
   $('btn-pause-settings').onclick = () => { settingsBack = 'pause'; show('settings'); };
   $('btn-pause-camera').onclick = () => show('camera');
   $('cam-done').onclick = () => show('pause');
-  $('btn-quit').onclick = () => { $('hud').classList.add('hidden'); $('touch').classList.add('hidden'); $('boost').classList.add('hidden'); state = 'title'; show('title'); };
+  $('btn-quit').onclick = () => {
+    $('hud').classList.add('hidden'); $('touch').classList.add('hidden'); $('boost').classList.add('hidden');
+    if (raceMode) { leaveRace(); return; }
+    state = 'title'; show('title');
+  };
   $('btn-retry').onclick = () => openRoutes(level);
   $('btn-death-title').onclick = () => { state = 'title'; show('title'); };
   $('btn-next').onclick = () => openRoutes(level + 1);
@@ -529,4 +797,4 @@ function makeGrain() {
 }
 
 // debug handle
-window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, get world() { return world; }, toonUniforms, scene, rig, settings, lighting, get hud() { return hud; } };
+window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, get world() { return world; }, toonUniforms, scene, rig, settings, lighting, get hud() { return hud; }, get race() { return race; }, get net() { return net; } };

@@ -219,17 +219,19 @@ export class Drones {
     return { g, m, mixer, claw, pkg, blob, pool, spin };
   }
 
-  setLevel(L, seed) {
+  /** race: a RACE (multiplayer) ride: no rival drone and no thieves, only crashing drones. */
+  setLevel(L, seed, race = false) {
+    this.race = race;
     this.clear();
     this.L = L;
     this.rng = mulberry32(seed ^ 0x9e3779b9);
     this.nextSpawn = 8;
     this.thiefCooldown = 0;
-    this.rival = {
+    this.rival = race ? null : {
       ...this.makeDrone(true), kind: 'rival', s: L.rampUpS - 12, x: 0, vx: 0, alt: RIVAL_ALT,
       v: 0, mode: 'trail', modeT: 0, trailT: 0, trailFor: this.rng.range(4, 8), passTo: 20, nitro: 1, burst: false, nitroWait: 0, boosting: false, done: false, won: false,
     };
-    this.list.push(this.rival);
+    if (this.rival) this.list.push(this.rival);
     this.chase = null;
     this.stolen = false;
   }
@@ -250,8 +252,10 @@ export class Drones {
     if (!L) return;
     // ---- rival drone: races the courier ----
     const r = this.rival;
-    this.paceRival(r, dt, t, P);
-    this.steerRival(r, dt, t, P);
+    if (r) {
+      this.paceRival(r, dt, t, P);
+      this.steerRival(r, dt, t, P);
+    }
 
     const sec = sectionAt(L, P.s);
     const sheltered = sec && (sec.type === SEC.TUNNEL || sec.type === SEC.NARROW);
@@ -260,7 +264,7 @@ export class Drones {
 
     // ---- thieves also come for a courier who keeps crashing and slows down ----
     this.thiefCooldown -= dt;
-    const canThief = !haveThief && !this.stolen && P.hasPackage && onRoute && !sheltered && this.thiefCooldown <= 0;
+    const canThief = !this.race && !haveThief && !this.stolen && P.hasPackage && onRoute && !sheltered && this.thiefCooldown <= 0;
     if (canThief && P.trouble >= 2 && P.v < this.thiefTop * 0.9) {
       this.thiefCooldown = 15;
       this.spawnThief(P, events);
@@ -661,27 +665,30 @@ export class Drones {
     }
     if (k >= 1) {
       d.state = 'gone';
-      const impactS = d.s;
-      // leave the wreck on the road as a hazard
-      const obj = new THREE.Group();
-      const wreck = this.src.clone(true);
-      wreck.scale.setScalar(SCALE);
-      wreck.rotation.set(0.45, this.rng.range(0, 6.28), -0.3);
-      wreck.position.y = 0.35 * DRONE_SIZE;
-      const pkg = wreck.getObjectByName('drone_package');
-      if (pkg) pkg.visible = false;
-      obj.add(wreck);
-      const F = frameAt(this.L, impactS, this.F);
-      obj.position.copy(F.pos).addScaledVector(F.right, d.impactX);
-      obj.rotation.y = F.heading;
-      obj.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-      this.scene.add(obj);
-      const h = { type: 'debris', s: impactS, x: d.impactX, hl: 1.5 * DRONE_SIZE, hw: 1.5 * DRONE_SIZE, obj, burn: 9 };
-      this.debris.push(h);
-      this.explode(obj.position, F.pos.y);
-      events.push({ type: 'impact', s: impactS, x: d.impactX, pos: obj.position.clone() });
-      if (Math.abs(P.s - impactS) < 2.4 && Math.abs(P.x - d.impactX) < 2.2 && P.yAir < 1.5) events.push({ type: 'hit-by-drone' });
+      this.addWreck(d.s, d.impactX, P, events);
     }
+  }
+
+  /** A crashed drone's burning wreck on the road at (s, x), with its explosion (also for another RACE rider's crasher). */
+  addWreck(impactS, impactX, P, events, remote = false) {
+    // leave the wreck on the road as a hazard
+    const obj = new THREE.Group();
+    const wreck = this.src.clone(true);
+    wreck.scale.setScalar(SCALE);
+    wreck.rotation.set(0.45, this.rng.range(0, 6.28), -0.3);
+    wreck.position.y = 0.35 * DRONE_SIZE;
+    const pkg = wreck.getObjectByName('drone_package');
+    if (pkg) pkg.visible = false;
+    obj.add(wreck);
+    const F = frameAt(this.L, impactS, this.F);
+    obj.position.copy(F.pos).addScaledVector(F.right, impactX);
+    obj.rotation.y = F.heading;
+    obj.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    this.scene.add(obj);
+    this.debris.push({ type: 'debris', s: impactS, x: impactX, hl: 1.5 * DRONE_SIZE, hw: 1.5 * DRONE_SIZE, obj, burn: 9 });
+    this.explode(obj.position, F.pos.y);
+    events.push({ type: 'impact', s: impactS, x: impactX, pos: obj.position.clone(), remote });
+    if (Math.abs(P.s - impactS) < 2.4 && Math.abs(P.x - impactX) < 2.2 && P.yAir < 1.5) events.push({ type: 'hit-by-drone' });
   }
 
   // ---------------- explosion + particles ----------------

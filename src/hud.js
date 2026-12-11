@@ -77,7 +77,7 @@ export class Hud {
   }
 
   draw(st) {
-    const { L, P, time, rivalS, chase, drones } = st;
+    const { L, P, time, rivalS, chase, drones, racers } = st;
     const g = this.g;
     const W = this.canvas.width, H = this.canvas.height;
     g.fillStyle = '#000';
@@ -145,6 +145,13 @@ export class Hud {
       const [mx, my] = toMap(d.g.position.x, d.g.position.z);
       g.beginPath(); g.arc(mx, my, 5, 0, Math.PI * 2); g.fill();
     }
+    // RACE: the other riders, in their colours
+    for (const o of racers || []) {
+      const Fo = frameAt(L, o.s, F);
+      const [mx, my] = toMap(Fo.pos.x + Fo.right.x * o.x, Fo.pos.z + Fo.right.z * o.x);
+      g.fillStyle = o.hex; g.strokeStyle = '#000'; g.lineWidth = 3;
+      g.beginPath(); g.arc(mx, my, 8, 0, Math.PI * 2); g.fill(); g.stroke();
+    }
     g.restore();
     // the 0-MEGA rival: a blue dot, held on the map's edge while it's out of range
     if (drones.rival && L.rivalSpeed) {
@@ -160,7 +167,7 @@ export class Hud {
       g.lineWidth = 3;
       g.beginPath(); g.arc(mx, my, off ? 6 : 8, 0, Math.PI * 2); g.fill(); g.stroke();
     }
-    g.fillStyle = YELLOW;
+    g.fillStyle = st.meHex || YELLOW;
     g.beginPath(); g.arc(cx + P.x * sc, cy, 9, 0, Math.PI * 2); g.fill();
 
     // ---- rival scale (the ▼ marker) ----
@@ -171,17 +178,21 @@ export class Hud {
       const x = 22 + (W - 44) * t;
       g.beginPath(); g.moveTo(x, sy); g.lineTo(x, sy - (t === 0 || t === 1 ? 14 : 9)); g.stroke();
     }
-    const rx = 22 + (W - 44) * Math.min(1, rivalS / L.exitS);
-    g.fillStyle = BLUE;
-    g.beginPath(); g.moveTo(rx - 9, sy - 26); g.lineTo(rx + 9, sy - 26); g.lineTo(rx, sy - 12); g.closePath(); g.fill();
+    // the rival's ▼, or in a RACE one per other rider
+    for (const [ms, col] of racers ? racers.map((o) => [o.s, o.hex]) : [[rivalS, BLUE]]) {
+      const rx = 22 + (W - 44) * Math.min(1, ms / L.exitS);
+      g.fillStyle = col;
+      g.beginPath(); g.moveTo(rx - 9, sy - 26); g.lineTo(rx + 9, sy - 26); g.lineTo(rx, sy - 12); g.closePath(); g.fill();
+    }
     const px = 22 + (W - 44) * prog;
     g.fillStyle = YELLOW;
     g.fillRect(px - 2, sy - 22, 4, 18);
 
     // ---- delivery window + package ----
-    const tl = Math.max(0, L.timeLimit - time);
+    // a RACE has no delivery window: the clock counts up
+    const tl = racers ? time : Math.max(0, L.timeLimit - time);
     const mm = Math.floor(tl / 60), ss = Math.floor(tl % 60);
-    g.fillStyle = tl < 10 && Math.floor(time * 3) % 2 ? RED : YELLOW;
+    g.fillStyle = !racers && tl < 10 && Math.floor(time * 3) % 2 ? RED : YELLOW;
     g.strokeStyle = g.fillStyle;
     megaCanvas(g, `${mm}:${String(ss).padStart(2, '0')}`, 22, 378, 26, { weight: 0.75 });
     // speed as a bar instead of a number

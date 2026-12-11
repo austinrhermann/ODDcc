@@ -17,6 +17,7 @@
   <div id="hud" class="hidden">
     <div id="phone-wrap"><canvas id="phone" width="270" height="480"></canvas></div>
     <div id="toast"></div>
+    <div id="countdown" class="hidden"></div>
     <button id="pause-btn" aria-label="Pause">II</button>
   </div>
   <!-- boost sits above the touch zone so the right thumb can hold it while the left one steers -->
@@ -44,6 +45,7 @@
     <div class="art bg-start">
       <div class="start-menu">
         <button id="btn-start" class="gps-btn go" data-mega="RIDE"></button>
+        <button id="btn-race" class="gps-btn go" data-mega="RACE"></button>
         <button id="btn-settings" class="gps-btn" data-mega="SETTINGS"></button>
       </div>
     </div>
@@ -130,6 +132,44 @@
       <p id="death-body"></p>
       <button id="btn-retry" class="primary">Take another route</button>
       <button id="btn-death-title">Title</button>
+    </div>
+  </section>
+
+  <!-- RACE lobby: name, rider colour, who's in, the invite link and the route (src/net.js) -->
+  <section id="screen-race" class="screen black hidden">
+    <div class="gps lobby">
+      <h2 class="gps-title" data-mega="RACE"></h2>
+      <div class="lobby-me">
+        <input id="race-name" data-raw maxlength="10" placeholder="NAME" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Your name" />
+        <div class="riders" id="race-colors">
+          <button class="rider" data-c="yellow" aria-label="Yellow rider"><canvas width="200" height="200"></canvas></button>
+          <button class="rider" data-c="blue" aria-label="Blue rider"><canvas width="200" height="200"></canvas></button>
+          <button class="rider" data-c="red" aria-label="Red rider"><canvas width="200" height="200"></canvas></button>
+        </div>
+      </div>
+      <div class="lobby-row">
+        <div class="lobby-list" id="race-players"></div>
+        <button class="gps-btn" id="btn-race-share" data-mega="INVITE"></button>
+      </div>
+      <div class="lobby-status" id="race-status"></div>
+      <div class="gps-routes" id="race-routes"></div>
+      <div class="gps-foot">
+        <button class="gps-btn" id="btn-race-back" data-mega="BACK"></button>
+        <button class="gps-btn new" id="btn-race-new" data-mega="NEW" aria-label="New routes"></button>
+        <button class="gps-btn go" id="btn-race-go" data-mega="RACE"></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- RACE results -->
+  <section id="screen-podium" class="screen black hidden">
+    <div class="gps podium">
+      <h2 class="gps-title" data-mega="FINISH"></h2>
+      <div class="podium-list" id="podium-list"></div>
+      <div class="gps-foot">
+        <button class="gps-btn" id="btn-podium-title" data-mega="TITLE"></button>
+        <button class="gps-btn go" id="btn-podium-again" data-mega="LOBBY"></button>
+      </div>
     </div>
   </section>
 

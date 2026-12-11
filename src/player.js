@@ -54,7 +54,10 @@ function poseClip(clip, name, frame) {
 }
 
 export class Player {
-  constructor(scene, gltf) {
+  /** remote: another RACE rider, posed from the network (see race.js): no spot light (a new light
+   *  would recompile every shader mid-ride) and no skid marks. */
+  constructor(scene, gltf, { remote = false } = {}) {
+    this.remote = remote;
     this.root = new THREE.Group();
     this.root.rotation.order = 'YXZ';
     // root > wheelie pivot (at the rear tyre) > body > lean > model
@@ -69,7 +72,7 @@ export class Player {
     this.body.add(this.lean);
     this.exhaustPos = new THREE.Vector3();
     this.exhaustDir = new THREE.Vector3();
-    this.skids = new Skids(scene);
+    this.skids = remote ? null : new Skids(scene);
     this.skid = { rear: 0, front: 0 };
     this.rearPos = new THREE.Vector3();
     this.frontPos = new THREE.Vector3();
@@ -126,21 +129,9 @@ export class Player {
     this.beamRig.add(this.beam);
     this.root.add(this.beamRig);
     this.beamBase = 0.3;
-    this.spot = new THREE.SpotLight('#ffe2b0', 20, 45, 0.42, 0.7, 1.3);
-    // the lamp rides the wheelie pivot; place() carries it round with the lean and swings its aim
-    // exactly like the pool on the road, so the bright centre and the pool turn together
-    this.spot.position.set(0.16, RIDE_LIFT + 1.05, 0.9);
-    this.spot.target.position.set(0.16, RIDE_LIFT, 14);
-    this.body.add(this.spot, this.spot.target);
-    // the headlight throws shadows of the road litter only (a cheap pass: one small batched mesh)
-    this.spot.castShadow = true;
-    this.spot.shadow.mapSize.set(512, 512);
-    this.spot.shadow.camera.near = 0.4;
-    this.spot.shadow.camera.far = 40;
-    this.spot.shadow.bias = -0.0006;
-    this.spot.shadow.normalBias = 0.03;
-    this.spot.shadow.camera.layers.set(LITTER_LAYER);
+    if (!remote) this.addSpot();
     this.setLights(0.3);
+
 
     // Phone screen on the handlebars shows the live HUD canvas
     this.phoneMats = [];
@@ -166,6 +157,23 @@ export class Player {
 
     this.F = {};
     this.reset();
+  }
+
+  addSpot() {
+    this.spot = new THREE.SpotLight('#ffe2b0', 20, 45, 0.42, 0.7, 1.3);
+    // the lamp rides the wheelie pivot; place() carries it round with the lean and swings its aim
+    // exactly like the pool on the road, so the bright centre and the pool turn together
+    this.spot.position.set(0.16, RIDE_LIFT + 1.05, 0.9);
+    this.spot.target.position.set(0.16, RIDE_LIFT, 14);
+    this.body.add(this.spot, this.spot.target);
+    // the headlight throws shadows of the road litter only (a cheap pass: one small batched mesh)
+    this.spot.castShadow = true;
+    this.spot.shadow.mapSize.set(512, 512);
+    this.spot.shadow.camera.near = 0.4;
+    this.spot.shadow.camera.far = 40;
+    this.spot.shadow.bias = -0.0006;
+    this.spot.shadow.normalBias = 0.03;
+    this.spot.shadow.camera.layers.set(LITTER_LAYER);
   }
 
   attachPackage() {
@@ -375,6 +383,11 @@ export class Player {
     this.checkFall(F);
     this.pose(dt, F);
     this.updateSkids(F);
+    this.trackExhaust();
+  }
+
+  /** Where the exhaust tip is now and which way it points (for the boost flame and smoke). */
+  trackExhaust() {
     this.lean.updateWorldMatrix(true, false);
     this.lean.localToWorld(this.exhaustPos.copy(EXHAUST));
     this.exhaustDir.copy(EXHAUST_DIR).transformDirection(this.lean.matrixWorld);
@@ -727,7 +740,7 @@ export class Player {
   /** dark: 0 in daylight, 1 at night or deep in a tunnel. Lights read stronger the darker it is. */
   setLights(dark) {
     this.beamBase = 0.16 + 0.5 * dark;
-    this.spot.intensity = 12 + 60 * dark;
+    if (this.spot) this.spot.intensity = 12 + 60 * dark;
     this.headGlow.material.opacity = 0.65 + 0.35 * dark;
   }
 
@@ -743,9 +756,11 @@ export class Player {
     R.position.set(0.16 - Math.sin(roll) * 1.05, 0.06 - Math.max(0, this.yAir), 0.9);
     R.rotation.y = -roll * 1.1;
     // the spot light: at the lamp as the lean carries it, aimed along the pool's swing
-    const c = Math.cos(roll), sn = Math.sin(roll), sw = -roll * 1.1;
-    const lp = this.spot.position.set(0.16 * c - 1.05 * sn, RIDE_LIFT + 0.16 * sn + 1.05 * c, 0.9);
-    this.spot.target.position.set(lp.x + Math.sin(sw) * 13.1, lp.y - 1.05, lp.z + Math.cos(sw) * 13.1);
+    if (this.spot) {
+      const c = Math.cos(roll), sn = Math.sin(roll), sw = -roll * 1.1;
+      const lp = this.spot.position.set(0.16 * c - 1.05 * sn, RIDE_LIFT + 0.16 * sn + 1.05 * c, 0.9);
+      this.spot.target.position.set(lp.x + Math.sin(sw) * 13.1, lp.y - 1.05, lp.z + Math.cos(sw) * 13.1);
+    }
     const aim = BEAM_DOWN - this.wheelie; // how far the lamp points below level
     const reach = Math.min(3, Math.tan(BEAM_DOWN) / Math.tan(Math.max(aim, 0.02)));
     R.scale.set(1, 1, reach);

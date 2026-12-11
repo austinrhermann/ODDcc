@@ -85,7 +85,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
 .art-bar { position: absolute; left: 30%; right: 30%; top: 86%; height: max(4px, .6%); background: rgba(212,226,28,.18); }
 .start-menu { position: absolute; left: 0; right: 0; top: 88%; display: flex; justify-content: center; gap: 4%; }
 .start-menu .gps-btn { font-size: clamp(18px, 3.2vw, 40px); }
-@media (orientation: portrait) { .start-menu { top: 106%; gap: 18px; } .start-menu .gps-btn { font-size: 28px; } }
+@media (orientation: portrait) { .start-menu { top: 106%; gap: 14px; flex-wrap: wrap; padding: 0 12px; } .start-menu .gps-btn { font-size: 26px; } }
 /* every word on screen is drawn in the 0-MEGA hand (megafont.js), one inline SVG per word */
 .mega-run .mega { display: inline-block; height: .8em; vertical-align: baseline; }
 .mega-run { word-spacing: .3em; }
@@ -175,3 +175,36 @@ button:hover { filter: brightness(1.1); }
 @media (max-width: 640px) {
   #phone-wrap { width: 108px; padding: 5px; }
 }
+
+/* ---------- RACE ---------- */
+.start-menu #btn-race { border-color: var(--blue); }
+.lobby { gap: 1.2dvh; }
+.lobby .gps-title { padding-bottom: 0; }
+.lobby-me { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: center; }
+#race-name { width: 12ch; font: 700 clamp(20px, 3.6dvh, 30px)/1 inherit; letter-spacing: .18em; text-transform: uppercase; color: var(--ylw);
+  background: transparent; border: 2px solid var(--blue); padding: .35em .5em; outline: none; user-select: text; -webkit-user-select: text; touch-action: manipulation; }
+#race-name:focus { border-color: var(--ylw); }
+.riders { display: flex; gap: 8px; }
+.rider { width: clamp(64px, 12dvh, 110px); aspect-ratio: 1; padding: 0; border: 2px solid var(--blue); background: #000; opacity: .55; }
+.rider canvas { width: 100%; height: 100%; display: block; }
+.rider.on { border-color: var(--ylw); opacity: 1; }
+.rider:disabled { opacity: .15; }
+.lobby-row { display: flex; align-items: center; gap: 12px; }
+.lobby-list { flex: 1; display: flex; gap: 14px; flex-wrap: wrap; font-size: clamp(14px, 2.6dvh, 22px); }
+.lobby-list .who { display: flex; align-items: center; gap: 8px; }
+.lobby-list .dot { width: .8em; height: .8em; border-radius: 50%; border: 2px solid #000; }
+.lobby-status { font-size: clamp(11px, 2dvh, 16px); color: var(--ylw); opacity: .8; min-height: 1em; }
+.lobby .gps-routes { min-height: 120px; }
+.lobby .route-card:disabled { cursor: default; }
+#btn-race-share { font-size: clamp(16px, 3dvh, 26px); }
+.podium-list { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 4dvh; padding: 0 6%; border-top: 2px solid var(--blue); border-bottom: 2px solid var(--blue); }
+.podium-row { display: flex; align-items: center; gap: 5%; font-size: clamp(26px, 6dvh, 54px); }
+.podium-row .place { width: 3.2em; }
+.podium-row .dot { width: .7em; height: .7em; border-radius: 50%; flex: none; }
+.podium-row .name { flex: 1; }
+.podium-row .time { font-size: .55em; opacity: .8; }
+.podium-row.wait { opacity: .35; }
+#countdown { position: absolute; left: 50%; top: 30%; transform: translate(-50%, -50%); font-size: clamp(60px, 16vh, 150px); color: var(--ylw);
+  filter: drop-shadow(0 3px 0 #000) drop-shadow(0 0 14px rgba(0,0,0,.6)); }
+.lobby .gps-foot .gps-btn { font-size: min(6vw, 4.2dvh, 34px); }
+.lobby .gps-foot .gps-btn.new { margin-right: 8px; }

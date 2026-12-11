@@ -1,7 +1,7 @@
 # ODDCC — notes for agents
 
-A browser motorcycle-courier racer: Three.js 0.187 + Vite 8, plain ES modules, no framework and no
-other runtime dependencies. You deliver a package down a procedurally generated, overgrown,
+A browser motorcycle-courier racer: Three.js 0.187 + Vite 8, plain ES modules, no framework. The
+only other runtime dependency is PeerJS, for RACE multiplayer (the user chose it); it loads on demand. You deliver a package down a procedurally generated, overgrown,
 abandoned freeway before the timer and before the 0-MEGA rival drone.
 
 - Live: https://oddcc.vercel.app (Vercel deploys `main` automatically on every push).
@@ -63,6 +63,8 @@ URL parameters:
 | `hud.js` | The 0-MEGA phone, drawn on a canvas used both as the 2D HUD and on the 3D handlebar phone |
 | `input.js` | Keyboard, the floating thumb joystick and the boost button |
 | `assets.js` | Loads `public/assets` and toonifies the models |
+| `net.js` | RACE lobbies over WebRTC (PeerJS): the host's browser is the hub and relays every guest's messages; invite links are `?race=CODE` |
+| `race.js` | RACE riding: other riders as remote bikes that follow their reports, bashing, rider colours (`paintRider`), start slots, finish order |
 | `skids.js`, `rng.js` | Tyre marks; seeded RNG (`mulberry32`), so routes are reproducible |
 
 ## Concepts that span files
@@ -114,6 +116,18 @@ URL parameters:
   - Current behaviour: a rider who never boosts loses by ~200 m, clean boosting wins, and a crash
     every ~800 m makes it close.
 
+- **RACE (multiplayer).** RACE on the title screen opens a lobby (name, rider colour, invite link,
+  route A/B/C picked by the host); up to 3 riders (`MAX_RIDERS`). Each browser simulates only its own
+  bike and sends its state 20 times a second; other riders are `Player`s built with `{ remote: true }`
+  (no spot light, so no shader recompile) and posed from those reports. Every route is rebuilt from
+  `(level, seed, pick)` on each browser, so the worlds match. Races have no rival drone, no thieves
+  and no time limit (`drones.setLevel(L, seed, true)`); a crasher's wreck is sent to the others
+  (`addWreck`). Bikes are solid to each other; the rider who swerves in tells the other browser how
+  hard it was shoved (`bash` message), since that browser sees the contact late. The host keeps the
+  finish order and the podium shows 1st to 3rd.
+  - Test with two Browser pane tabs: one clicks RACE, the other opens `?race=CODE`. A background tab
+    is throttled, so feed a ghost's `net` state by hand to check how it looks.
+
 ## Performance
 
 These are already in place; keep them working.
@@ -145,7 +159,7 @@ These are already in place; keep them working.
 
 ## Debugging in the browser
 
-- `window.oddcc` gives `{ L, player, drones, world, scene, rig, settings, lighting, hud, toonUniforms }`.
+- `window.oddcc` gives `{ L, player, drones, world, scene, rig, settings, lighting, hud, race, net, toonUniforms }`.
   The renderer is `oddcc.lighting.renderer`.
 - **Start a ride** by clicking `#btn-start` (RIDE painted on the start screen), then `#btn-route-go`
   on the route screen.
