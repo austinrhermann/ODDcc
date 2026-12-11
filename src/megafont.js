@@ -135,7 +135,7 @@ export function setMega(el, text) {
 export function megaize(root = document.body) {
   for (const el of root.querySelectorAll('[data-mega]')) {
     el.setAttribute('aria-label', el.dataset.mega);
-    el.innerHTML = megaSvg(el.dataset.mega);
+    el.innerHTML = megaSvg(el.dataset.mega, { weight: +el.dataset.megaWeight || undefined });
   }
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (n) => (!n.nodeValue.trim() || n.parentElement.closest('svg, script, style, [data-raw], [data-mega], .mega-run')

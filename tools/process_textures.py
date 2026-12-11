@@ -146,5 +146,6 @@ def screen(name, out, w=1920, q=82, black_below=None):
 screen("loadingscreen_v2.png", "loading.jpg")
 screen("deathscreen.png", "death.jpg")
 screen("highway_ref.jpg", "highway.jpg")
-screen("startscreen.png", "start.jpg", black_below=0.86)
+# v2 has no title or buttons painted on: the game draws the ODDcc title and its buttons itself
+screen("startscreen_v2.png", "start.jpg")
 screen("2Dbackground.png", "backdrop.jpg", w=1600)

@@ -82,6 +82,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
 .art { position: relative; width: min(100vw, 133.333dvh); aspect-ratio: 4 / 3; background-size: 100% 100%; }
 .bg-loading { background-image: var(--img-loading); }
 .bg-start { background-image: var(--img-start); }
+/* the start painting is 16:9 */
+.art.bg-start { width: min(100vw, 177.778dvh); aspect-ratio: 16 / 9; }
+/* ODDcc in the 0-MEGA hand, golden like the logo painted on the old start screen, with its dark edge */
+.start-title { position: absolute; left: 50%; top: 61%; transform: translate(-50%, -50%) rotate(-3deg); margin: 0; display: flex; align-items: flex-end;
+  gap: .08em; font-size: calc(min(100vw, 177.778dvh) * .14); color: #f4d13a; pointer-events: none;
+  filter: drop-shadow(.025em .035em 0 #2a1f12) drop-shadow(0 0 .12em rgba(0,0,0,.55)); }
+.start-title .mega { height: 1em; }
+.start-title .cc { font-size: .42em; margin-bottom: .1em; }
 .art-bar { position: absolute; left: 30%; right: 30%; top: 86%; height: max(4px, .6%); background: rgba(212,226,28,.18); }
 .start-menu { position: absolute; left: 0; right: 0; top: 88%; display: flex; justify-content: center; gap: 4%; }
 .start-menu .gps-btn { font-size: clamp(18px, 3.2vw, 40px); }
@@ -208,3 +216,10 @@ button:hover { filter: brightness(1.1); }
   filter: drop-shadow(0 3px 0 #000) drop-shadow(0 0 14px rgba(0,0,0,.6)); }
 .lobby .gps-foot .gps-btn { font-size: min(6vw, 4.2dvh, 34px); }
 .lobby .gps-foot .gps-btn.new { margin-right: 8px; }
+.start-menu .gps-btn { background: rgba(0,0,0,.6); }
+/* an upright phone: the painting fills the screen (cropped at the sides) instead of a thin band */
+@media (orientation: portrait) {
+  .art.bg-start { width: 100vw; height: 100dvh; aspect-ratio: auto; background-size: cover; background-position: 42% center; }
+  .start-title { top: 52%; font-size: 26vw; }
+  .bg-start .start-menu { top: auto; bottom: max(8dvh, calc(env(safe-area-inset-bottom) + 24px)); }
+}
