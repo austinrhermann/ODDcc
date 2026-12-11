@@ -49,7 +49,7 @@ let L = null;
 let level = 1;
 let t = 0;
 let endTimer = 0;
-const OUTRO_SPEED = 21; // m/s down the off-ramp, about the pace of the REF 050 animation
+const OUTRO_SPEED = 29.4; // m/s up the on-ramp and down the off-ramp (40% over the REF 050 animation's pace)
 let pendingEnd = null;
 let fpvK = 0;
 const shadowFocus = new THREE.Vector3();
@@ -328,7 +328,8 @@ function loop(now) {
 /** Open a see-through hole in buildings and overpasses that stand between the camera and the courier. */
 function updateCutout(e) {
   const U = toonUniforms;
-  U.uCutOn.value = e < 0.5 ? 1 : 0;
+  // the opening and closing shots look down from high up: let the courier vanish behind things
+  U.uCutOn.value = e < 0.5 && !rig.outro ? 1 : 0;
   if (!U.uCutOn.value) return;
   rig.cam.updateMatrixWorld();
   renderer.getDrawingBufferSize(bufSize);
@@ -367,9 +368,12 @@ function outroDrive() {
 
 function step(dt) {
   // after the delivery the courier rides the off-ramp on their own for the closing shot
-  const inp = pendingEnd === 'done' || opening ? outroDrive()
+  const auto = pendingEnd === 'done' || opening;
+  const inp = auto ? outroDrive()
     : pendingEnd ? { steer: 0, gas: false, brake: true } : input.read();
   player.update(dt, inp, drones.debrisHazards);
+  // the ramp shots run faster than the early routes' top speed, so the autopilot is allowed past it
+  if (auto && player.v < OUTRO_SPEED) player.v = Math.min(OUTRO_SPEED, player.v + 12 * dt);
   updateBoostButton();
   if (player.skid.rear > 0.25) drones.tireSmoke(player.rearPos, player.skid.rear, dt);
   if (player.boosting) drones.exhaust(player.exhaustPos, player.F.fwd, player.v, dt);
