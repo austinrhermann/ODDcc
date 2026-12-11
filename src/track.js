@@ -26,6 +26,7 @@ export const SEC = { ROAD: 0, TUNNEL: 1, NARROW: 2, RAMP_UP: 3, RAMP_DOWN: 4 };
 export const WATER_Y = GROUND_Y + 1.4;
 
 const SPEED = 0.864; // scales every top speed (was 1.2; cut 20%, then 10% more)
+const BOOST_TOP = 1.7; // boost top speed over cruising top speed (was 2; cut 15%)
 const ROUTE_LEN = 0.7; // scales how many turns and tunnels a route has, so its length (cut 30%)
 
 /**
@@ -46,8 +47,8 @@ function difficulty(level) {
     turns: Math.max(3, Math.round((Math.min(3 + level, 12) * 2 + (level < 3 ? 1 : 0)) * ROUTE_LEN)),
     // top speed (everything else, the rival, the thieves and the delivery window, follows it)
     vmax: Math.min(30 + k * 2.6, 48) * SPEED,
-    // the boost button takes the bike up to twice its cruising top speed
-    boostTop: Math.min(30 + k * 2.6, 48) * SPEED * 2,
+    // the boost button takes the bike up to BOOST_TOP times its cruising top speed
+    boostTop: Math.min(30 + k * 2.6, 48) * SPEED * BOOST_TOP,
     spacing: Math.max(15, 50 - k * 4.5),
     droneEvery: Math.max(6, 19 - k * 2),
     specials: Math.max(1, Math.round(Math.min(1 + Math.floor(level / 2), 4) * 2 * ROUTE_LEN)),

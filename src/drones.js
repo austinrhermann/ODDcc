@@ -9,6 +9,7 @@ import { toonMaterial, glowMaterial, glowSprite, glowTexture } from './materials
 import { BoostFlame } from './fires.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
+const CRASHER_TOP = 1.05; // a crashing drone keeps pace with the bike only up to this share of its top speed
 const FPS = 24;
 const SCALE = 0.72;
 const GRAB_T = 1.23;
@@ -315,7 +316,7 @@ export class Drones {
    * it chases harder the further it's dropped. Over the last stretch it boosts whenever it's close.
    */
   paceRival(r, dt, t, P) {
-    const L = this.L, V = L.D.vmax, top = L.D.boostTop || V * 2;
+    const L = this.L, V = L.D.vmax, top = L.D.boostTop || V * 1.7;
     // it waits at the top of the on-ramp and lifts off with the courier as they join the freeway
     if (r.done || (r.v === 0 && (P.v < 0.5 || P.s < L.rampUpS - 25))) {
       r.v = 0;
@@ -489,7 +490,7 @@ export class Drones {
       rel1: THREE.MathUtils.clamp(hit.rel, 10, 24),
       impactX: THREE.MathUtils.clamp(hit.x, -Math.max(0.5, half - 1.1), -0.4),
     };
-    d.s = P.s + d.rel0; d.x = d.x0; d.alt = d.alt0;
+    d.base = P.s; d.s = P.s + d.rel0; d.x = d.x0; d.alt = d.alt0;
     d.spin.timeScale = 0.9;
     // a warning strobe, red and white by turns, quickening as it comes down
     d.strobeMat = glowMaterial('#ff3020', 1);
@@ -600,8 +601,10 @@ export class Drones {
     d.t += dt;
     const k = Math.min(1, d.t / d.dur);
     const e = k * k * (3 - 2 * k);
-    // rides along ahead of the courier so the whole fall stays on screen
-    d.s = P.s + d.rel0 + (d.rel1 - d.rel0) * k;
+    // flies along ahead of the courier so the whole fall stays on screen, but no faster than a
+    // little over cruising top speed: boosting outruns it, and it comes down behind you
+    d.base += Math.min(Math.max(0, P.v), this.L.D.vmax * CRASHER_TOP) * dt;
+    d.s = d.base + d.rel0 + (d.rel1 - d.rel0) * k;
     d.x = d.x0 + (d.impactX - d.x0) * e;
     d.alt = d.alt0 * (1 - Math.pow(k, 1.8)) + Math.sin(d.t * 3.1) * 0.7 * (1 - k);
     // out of control: it tumbles end over end and rolls, faster as it drops

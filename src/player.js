@@ -222,7 +222,7 @@ export class Player {
     this.L = L;
     this.reset();
     this.vmax = L.D.vmax;
-    this.boostTop = L.D.boostTop || L.D.vmax * 2;
+    this.boostTop = L.D.boostTop || L.D.vmax * 1.7;
   }
 
   emit(type, data) { this.events.push({ type, ...data }); }
