@@ -150,7 +150,7 @@ These are already in place; keep them working.
   on the route screen.
 - **Teleport.** Set `oddcc.player.s` and `oddcc.player.x`; `player.invuln = 99` rides through
   anything.
-- **Quiet the drones** with `oddcc.drones.nextSpawn = 999; oddcc.drones.randomThief = 999`.
+- **Quiet the drones** with `oddcc.drones.nextSpawn = 999`.
 - **Change the light** with `oddcc.settings.preset = 'night'` (or `dusk`, `sunset`, `overcast`),
   then `oddcc.lighting.apply(oddcc.settings)`.
 - **Free camera.** Replace `oddcc.rig.update` with a no-op, then place `oddcc.rig.cam` yourself.

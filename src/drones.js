@@ -214,7 +214,6 @@ export class Drones {
     this.rng = mulberry32(seed ^ 0x9e3779b9);
     this.nextSpawn = 8;
     this.thiefCooldown = 0;
-    this.randomThief = this.rng.range(35, 75);
     this.rival = {
       ...this.makeDrone(true), kind: 'rival', s: L.rampUpS - 12, x: 0, vx: 0, alt: RIVAL_ALT,
       v: 0, mode: 'trail', modeT: 0, trailT: 0, trailFor: this.rng.range(4, 8), passTo: 20, nitro: 1, burst: false, nitroWait: 0, boosting: false, done: false, won: false,
@@ -248,27 +247,28 @@ export class Drones {
     const onRoute = P.s > L.rampUpS + 150 && P.s < L.rampDownS - 160;
     const haveThief = this.list.some((d) => d.kind === 'thief' && d.state !== 'gone');
 
-    // ---- thieves come for a courier who keeps crashing and slows down, and now and then at random ----
+    // ---- thieves also come for a courier who keeps crashing and slows down ----
     this.thiefCooldown -= dt;
-    if (onRoute && P.hasPackage && !this.stolen) this.randomThief -= dt;
     const canThief = !haveThief && !this.stolen && P.hasPackage && onRoute && !sheltered && this.thiefCooldown <= 0;
-    if (canThief && ((P.trouble >= 2 && P.v < this.thiefTop * 0.9) || this.randomThief <= 0)) {
+    if (canThief && P.trouble >= 2 && P.v < this.thiefTop * 0.9) {
       this.thiefCooldown = 25;
-      this.randomThief = this.rng.range(45, 90);
       this.spawnThief(P, events);
     }
 
-    // ---- crashers on a timer, only where the whole fall happens over open road ----
+    // ---- one attack on a timer: a crashing drone or a thief, a coin toss which ----
+    // (crashers only where the whole fall happens over open road)
     this.nextSpawn -= dt;
     const active = this.list.filter((d) => d.kind === 'crasher' && d.state !== 'gone').length;
     if (this.nextSpawn <= 0 && onRoute && !sheltered && active < 1 && P.v > 8) {
       this.nextSpawn = L.D.droneEvery * this.rng.range(0.7, 1.3);
       const reach = P.v * 4.4 + 50;
-      let clear = true;
+      let clear = P.s + reach < L.rampDownS - 60;
       for (let a = 20; a < reach; a += 15) { const sc = sectionAt(L, P.s + a); if (sc && sc.type !== SEC.ROAD) clear = false; }
       // never under an overpass: the fall would pass through its deck
       if (L.crossings.some((c) => c.over && c.s > P.s - 15 && c.s < P.s + reach)) clear = false;
-      if (clear && P.s + reach < L.rampDownS - 60) this.spawnCrasher(P, events);
+      const thief = canThief && (!clear || this.rng.chance(0.5));
+      if (thief) { this.thiefCooldown = 8; this.spawnThief(P, events); }
+      else if (clear) this.spawnCrasher(P, events);
     }
 
     // nav lights: steady, with a double flash every second or so
