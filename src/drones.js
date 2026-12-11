@@ -58,6 +58,8 @@ const BOT_THIEF_FIRST = [40, 80]; // s into a race before a bot's first thief
 const BOT_THIEF_EVERY = [70, 120]; // s between thieves after a bot's
 const ATTACK_GAP = 0.75; // the route's droneEvery is scaled by this: attacks come more often
 const MAX_FX = 320;
+const SPARK_MAX = 1200; // sparks in the air at once (one draw call for all of them)
+const SPARK_SIZE = 0.035; // m across, a hit's spark (a scrape's is the same; seen first-person, a third)
 // the claw and package ride this far (model units) up from where the model hangs them, tucked
 // in under the body; the claw's reel-in animation starts from here
 const CLAW_UP = 1.9;
@@ -166,6 +168,99 @@ function pixelTexture() {
   return t;
 }
 
+/** A cartoon dash as pixel art (like the boost flame): a hard-edged bar with stepped ends, unfiltered. */
+function pixelDashTexture() {
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 4;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(2, 0, 12, 4);
+  g.fillRect(0, 1, 16, 2);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = t.minFilter = THREE.NearestFilter;
+  t.generateMipmaps = false;
+  return t;
+}
+
+// a spark's colour as it cools, in hard steps (pixel art, no blending): white-hot to ember red
+const SPARK_RAMP = ['#fffbe0', '#ffe14a', '#ffa82a', '#e8561c', '#9c2a14'].map((c) => new THREE.Color(c));
+
+/**
+ * Sparks: every spark in the game as one point cloud, one draw call. Each is a square of whole
+ * screen pixels (no smoothing), so they read as pixel art like the boost flame, however many fly.
+ */
+class Sparks {
+  constructor(scene, n = SPARK_MAX) {
+    this.n = n;
+    this.next = 0;
+    this.pos = new Float32Array(n * 3).fill(-1e4);
+    this.col = new Float32Array(n * 3);
+    this.size = new Float32Array(n); // m; 0 = dead
+    this.vel = new Float32Array(n * 3);
+    this.life = new Float32Array(n);
+    this.max = new Float32Array(n);
+    this.grav = new Float32Array(n);
+    this.live = 0;
+    const geo = new THREE.BufferGeometry();
+    this.aPos = new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage);
+    this.aCol = new THREE.BufferAttribute(this.col, 3).setUsage(THREE.DynamicDrawUsage);
+    this.aSize = new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', this.aPos);
+    geo.setAttribute('pcol', this.aCol);
+    geo.setAttribute('psize', this.aSize);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { scale: { value: 500 } },
+      vertexShader: `uniform float scale; attribute float psize; attribute vec3 pcol; varying vec3 vc;
+        void main() { vc = pcol; vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = psize > 0.0 ? max(1.0, floor(psize * scale / -mv.z)) : 0.0;
+          gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `varying vec3 vc; void main() { gl_FragColor = vec4(vc, 1.0); }`,
+    });
+    this.points = new THREE.Points(geo, mat);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 4;
+    const v2 = new THREE.Vector2();
+    // pixels per metre at 1 m away, so a spark's size is in metres like everything else
+    this.points.onBeforeRender = (renderer, sc, cam) => {
+      mat.uniforms.scale.value = renderer.getDrawingBufferSize(v2).y / 2 / Math.tan((cam.fov || 60) * Math.PI / 360);
+    };
+    scene.add(this.points);
+  }
+
+  add(p, v, size, max, grav) {
+    const i = this.next;
+    this.next = (i + 1) % this.n;
+    this.pos.set([p.x, p.y, p.z], i * 3);
+    this.vel.set([v.x, v.y, v.z], i * 3);
+    this.size[i] = size;
+    this.life[i] = 0;
+    this.max[i] = max;
+    this.grav[i] = grav;
+    this.live = this.n; // something's flying: step them all until they're out
+  }
+
+  update(dt) {
+    if (!this.live) return;
+    let live = 0;
+    const { pos, vel, col, size, life, max, grav } = this;
+    for (let i = 0; i < this.n; i++) {
+      if (!size[i]) continue;
+      life[i] += dt;
+      const k = life[i] / max[i];
+      if (k >= 1) { size[i] = 0; pos[i * 3 + 1] = -1e4; continue; }
+      live++;
+      vel[i * 3 + 1] -= grav[i] * dt;
+      pos[i * 3] += vel[i * 3] * dt;
+      pos[i * 3 + 1] += vel[i * 3 + 1] * dt;
+      pos[i * 3 + 2] += vel[i * 3 + 2] * dt;
+      SPARK_RAMP[Math.min(SPARK_RAMP.length - 1, Math.floor(k * SPARK_RAMP.length))].toArray(col, i * 3);
+    }
+    this.live = live;
+    this.aPos.needsUpdate = this.aCol.needsUpdate = this.aSize.needsUpdate = true;
+  }
+}
+
 /** 0-MEGA drones: the rival delivery drone, thieves and kamikaze crashers. */
 /**
  * Lighten the REF drone, which is drawn many times over: the static parts under each node are merged
@@ -254,7 +349,8 @@ export class Drones {
     this.src.getObjectByName('drone_package')?.traverse((o) => {
       if (o.isMesh) [].concat(o.material).forEach((m) => m.color.set('#8b7253'));
     });
-    this.tex = { puff: brushTexture(3, 0.85), flame: brushTexture(11, 1.35), shock: shockTexture(), pixel: pixelTexture(), dash: dashTexture() };
+    this.tex = { puff: brushTexture(3, 0.85), flame: brushTexture(11, 1.35), shock: shockTexture(), pixel: pixelTexture(), dash: dashTexture(), pixdash: pixelDashTexture() };
+    this.sparks = new Sparks(scene);
     this.debrisGeo = new THREE.BoxGeometry(1, 1, 1);
     this.debrisMats = [FX.navy, FX.navy, FX.rust, FX.acid, FX.metal].map((c) => toonMaterial({ color: c }));
     this.list = [];
@@ -262,6 +358,7 @@ export class Drones {
     this.fx = [];
     this.F = {};
     this.v3 = new THREE.Vector3();
+    this.v3b = new THREE.Vector3();
     this.flame = new BoostFlame(scene, { light: false, size: 1.35 });
     this.flameTip = new THREE.Vector3();
     this.flameDir = new THREE.Vector3();
@@ -910,23 +1007,29 @@ export class Drones {
       if (!side) p.addScaledVector(F.fwd, 1);
     }
     const sc = near ? 0.35 : 1;
-    const ride = F.fwd.clone().multiplyScalar(bike.v * 0.9);
-    const n = Math.round(10 + 24 * k);
+    const ride = F.fwd.clone().multiplyScalar(bike.v * 0.95);
+    const n = Math.round(30 + 70 * k);
+    const q = new THREE.Vector3();
     for (let i = 0; i < n; i++) {
-      const v = new THREE.Vector3(this.rng.range(-1, 1) + side * this.rng.range(1, 3), this.rng.range(1, 4), this.rng.range(-1.5, 1.5))
-        .multiplyScalar(sc * (2 + 3 * k)).add(ride);
-      this.sprite(p, { tex: 'pixel', color: this.rng.pick(['#fff6c8', '#ffd21a', '#ff9a2a']), size: [0.12 * sc, 0.05 * sc], max: this.rng.range(0.2, 0.45) * HIT_LIFE, vel: v.toArray(), gravity: 14 * sc / HIT_LIFE });
+      // out to the struck side, up, and a little fore and aft, in the bike's own frame
+      const m = sc * (1 + 1.5 * k) * this.rng.range(0.4, 1.2);
+      const v = F.right.clone().multiplyScalar((this.rng.range(-1, 1) + side * this.rng.range(1, 3)) * m)
+        .addScaledVector(F.fwd, this.rng.range(-1.5, 1.5) * m);
+      v.y += this.rng.range(1, 4) * m;
+      v.add(ride);
+      q.copy(p).addScaledVector(v.clone().sub(ride), this.rng.range(0, 0.03));
+      this.sparks.add(q, v, SPARK_SIZE * sc * this.rng.range(0.7, 1.3), this.rng.range(0.2, 0.45) * HIT_LIFE, 10 * sc);
     }
     // thin dashes fanning out in a half ring on the side that was hit (straight up for a hit from ahead or behind)
     const arc = side > 0.1 ? 0 : side < -0.1 ? Math.PI : Math.PI / 2;
-    if (k > 0.15) this.dashes(p, Math.round(4 + 4 * k), (0.35 + 0.35 * k) * sc, bike, '#ffffff', sc, arc, 0.25, HIT_LIFE);
+    if (k > 0.15) this.dashes(p, Math.round(4 + 4 * k), (0.35 + 0.35 * k) * sc, bike, '#ffffff', sc, arc, 0.15, HIT_LIFE, 'pixdash');
   }
 
   /**
    * Cartoon speed dashes bursting out round a point, in the plane of the screen and carried along
    * with the courier so they stay round the bike.
    */
-  dashes(p, n, r, P, color, sc = 1, arc = null, thin = 1, life = 1) {
+  dashes(p, n, r, P, color, sc = 1, arc = null, thin = 1, life = 1, tex = 'dash') {
     const cam = this.cam;
     if (!cam) return;
     const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
@@ -940,7 +1043,7 @@ export class Drones {
       const dir = right.clone().multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a));
       const q = p.clone().addScaledVector(dir, r);
       const v = dir.multiplyScalar(this.rng.range(5, 8) * sc).add(ride);
-      this.sprite(q, { tex: 'dash', color, size: [0.55 * sc * thin, 0.3 * sc * thin], aspect: 4, rot: a, max: 0.28 * life, vel: v.toArray(), opacity: 1 });
+      this.sprite(q, { tex, color, size: [0.55 * sc * thin, 0.3 * sc * thin], aspect: 4, rot: a, max: 0.28 * life, vel: v.toArray(), opacity: 1 });
     }
   }
 
@@ -1063,7 +1166,12 @@ export class Drones {
     // start behind the pipe tip by `back` metres, less the step the FX update will carry it before
     // it's first drawn, so the flame grows out of the tip instead of floating over the bike
     const at = (back, k) => this.v3.copy(p).addScaledVector(fwd, -back - v * k * dt);
-    // the flame itself is BoostFlame (fires.js); here just hot pixel embers spat out of it
+    // the flame itself is BoostFlame (fires.js); here hot pixel embers spat out of it, and a spray of
+    // sparks off the pipe that fall away behind
+    for (let i = 0, n = R.int(1, 3); i < n; i++) {
+      const sv = this.v3b.set(fwd.x * v * 0.85 + R.range(-1.5, 1.5), R.range(0.5, 2.5), fwd.z * v * 0.85 + R.range(-1.5, 1.5));
+      this.sparks.add(at(0.35, 0.85), sv, SPARK_SIZE * R.range(0.6, 1.1), R.range(0.25, 0.5), 9);
+    }
     if (R.chance(0.6)) {
       this.sprite(at(0.5, 0.75), {
         tex: 'pixel', color: R.pick(['#fff1a8', '#ffd056', '#f8a531', '#ee7a1f']), size: [R.range(0.06, 0.1), 0.03], max: R.range(0.18, 0.32),
@@ -1112,6 +1220,7 @@ export class Drones {
   }
 
   updateFx(dt) {
+    this.sparks.update(dt);
     this.fx = this.fx.filter((p) => {
       p.life += dt;
       const k = p.life / p.max;
