@@ -19,6 +19,7 @@ const LITTER_BONES = 45;
 const LITTER_TRASH = 32;
 const LITTER_RUBBLE = 55;
 const LITTER_DENSITY = 0.8; // scales how many heaps of every kind there are
+const LITTER_SCALE = 1.15; // every piece is built this much larger (hit radius and stacking follow)
 const MAX_PIECES = 12000; // instances the one BatchedMesh holds
 // Only pieces this close are drawn (m ahead of and behind the bike): past that they're specks in
 // the haze, and on a phone every triangle counts (each piece draws in the sun and headlight shadows too)
@@ -622,7 +623,7 @@ export class Litter {
     toonify(mat, { weather: false }); // pieces fly about; world-space moss would swim over them
     this.mat = mat;
     this.geos = {};
-    const built = Object.entries(PIECES).map(([name, [make]]) => [name, make()]);
+    const built = Object.entries(PIECES).map(([name, [make]]) => [name, make().scale(LITTER_SCALE, LITTER_SCALE, LITTER_SCALE)]);
     const verts = built.reduce((n, [, g]) => n + g.attributes.position.count, 0);
     this.mesh = new THREE.BatchedMesh(MAX_PIECES, verts, 0, mat);
     for (const [name, g] of built) {
@@ -697,7 +698,7 @@ export class Litter {
       const cy = Math.cos(yaw), sy = Math.sin(yaw);
       for (const [n, u, v, turn] of SKELETON) {
         if (R() < mess * 0.35) continue; // carried off
-        const du = u * B + rand(-1, 1) * mess * 0.3, dv = v * B + rand(-1, 1) * mess * 0.3;
+        const du = u * B * LITTER_SCALE + rand(-1, 1) * mess * 0.3, dv = v * B * LITTER_SCALE + rand(-1, 1) * mess * 0.3;
         // some died in their helmets, some with the bag still on
         const name = n === 'cap' && R() < 0.5 ? 'helmet' : n;
         put(name, s + du * sy + dv * cy, x + du * cy - dv * sy, yaw + turn + rand(-1, 1) * mess * 0.6);
