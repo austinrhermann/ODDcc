@@ -413,14 +413,16 @@ function updateCutout(e) {
   U.uCutR2.value = m * 0.42;
 }
 
-// the boost button's ring shows what's left in the tank
-let shownCharge = -1, shownState = '';
+// the boost button comes up once the tank is full, fades as it's used, and goes when it's empty
+let shownCharge = -1, shownState = '', boostUp = false;
 function updateBoostButton() {
   const el = $('boost');
-  const c = Math.round(player.nitro * 100) / 100;
+  if (player.nitro >= 0.999) boostUp = true;
+  else if (player.nitro <= 0.01) boostUp = false;
+  const c = Math.round(player.nitro * 50) / 50;
   if (c !== shownCharge) { el.style.setProperty('--charge', c); shownCharge = c; }
-  const st = player.boosting ? 'on' : player.nitro <= 0.01 ? 'empty' : '';
-  if (st !== shownState) { el.classList.toggle('on', st === 'on'); el.classList.toggle('empty', st === 'empty'); shownState = st; }
+  const st = !boostUp ? 'out' : player.boosting ? 'on' : '';
+  if (st !== shownState) { el.classList.toggle('on', st === 'on'); el.classList.toggle('out', st === 'out'); shownState = st; }
 }
 
 /** Autopilot for the opening ride up the on-ramp and the closing ride down the off-ramp: hold the lane centre at a steady pace. */

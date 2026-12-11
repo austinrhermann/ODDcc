@@ -51,30 +51,31 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
   font-weight: 800; font-size: 14px; letter-spacing: 1px;
 }
 
-/* ---------- touch controls: one floating joystick ---------- */
-#touch { position: fixed; inset: auto 0 0 0; height: 48%; z-index: 6; touch-action: none; }
-#stick { position: absolute; left: max(22px, calc(env(safe-area-inset-left) + 14px)); bottom: max(22px, calc(env(safe-area-inset-bottom) + 12px)); width: 136px; height: 136px;
-  border-radius: 50%; border: 2px solid rgba(230,220,196,.5); background: rgba(20,18,15,.38);
-  pointer-events: none; opacity: .75; transition: opacity .15s; }
-#stick.on { transform: translate(-50%, -50%); opacity: 1; }
-#stick .lbl { position: absolute; color: var(--cream); font-size: 11px; opacity: .6; }
-#stick .up { top: 9px; left: 50%; transform: translateX(-50%); color: var(--acid); }
-#stick .down { bottom: 9px; left: 50%; transform: translateX(-50%); }
-#stick .left { left: 10px; top: 50%; transform: translateY(-50%); font-size: 13px; }
-#stick .right { right: 10px; top: 50%; transform: translateY(-50%); font-size: 13px; }
-#stick .knob { --kx: 0px; --ky: 0px; position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; border-radius: 50%;
-  transform: translate(-50%, -50%) translate(var(--kx), var(--ky)); background: rgba(230,220,196,.55); border: 2px solid var(--cream); }
-#stick.gas .knob { background: rgba(201,212,58,.8); border-color: var(--acid); }
-#stick.brake .knob { background: rgba(255,90,54,.7); border-color: #ff5a36; }
-
-/* boost: bottom right, a ring that empties while held and refills on its own */
-#boost { --charge: 1; position: fixed; z-index: 7; right: max(22px, calc(env(safe-area-inset-right) + 14px)); bottom: max(28px, calc(env(safe-area-inset-bottom) + 18px));
-  width: 92px; height: 92px; padding: 0; border: none; border-radius: 50%; color: var(--cream); cursor: pointer;
-  background: radial-gradient(circle, rgba(20,18,15,.6) 0 57%, transparent 58%), conic-gradient(var(--acid) calc(var(--charge) * 360deg), rgba(230,220,196,.2) 0);
-  opacity: .85; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; transition: transform .08s, opacity .15s; }
-#boost svg { width: 44%; height: 44%; display: block; margin: auto; }
-#boost.on, #boost.held { color: var(--acid); transform: scale(.94); opacity: 1; }
-#boost.empty { opacity: .45; }
+/* ---------- touch controls: the owner's painted buttons (public/assets/ui) ----------
+   Laid out after the reference sheet: lean arrows bottom left; gas and brake side by side bottom
+   right, and boost over the gas's top right. Everything sits a little see-through over the ride. */
+:root { --B: clamp(64px, 19vmin, 96px);
+  --R: max(14px, calc(env(safe-area-inset-right) + 10px)); --Bt: max(18px, calc(env(safe-area-inset-bottom) + 12px));
+  --L: max(14px, calc(env(safe-area-inset-left) + 10px)); }
+#touch { position: fixed; inset: 0; z-index: 6; pointer-events: none; touch-action: none; }
+#steer { position: absolute; left: 0; bottom: 0; width: 50%; height: 55%; pointer-events: auto; touch-action: none; }
+#steer .arr { position: absolute; bottom: calc(var(--Bt) + var(--B) * 0.32); width: calc(var(--B) * 0.82); opacity: .55;
+  transition: opacity .08s, transform .08s; pointer-events: none; user-select: none; -webkit-user-select: none; }
+#steer .arr.l { left: var(--L); }
+#steer .arr.r { left: calc(var(--L) + var(--B) * 1.7); }
+#steer.l .arr.l, #steer.r .arr.r { opacity: .95; transform: scale(1.12); }
+.pad { position: fixed; width: var(--B); height: var(--B); padding: 0; border: none; background: none; border-radius: 50%;
+  opacity: .78; pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  transition: transform .07s, opacity .15s; cursor: pointer; }
+.pad img { width: 100%; height: 100%; display: block; pointer-events: none; }
+.pad.held { transform: scale(.92); opacity: .95; }
+#brake { right: var(--R); bottom: var(--Bt); }
+#gas { right: calc(var(--R) + var(--B) * 0.98); bottom: calc(var(--Bt) + var(--B) * 0.05); }
+/* boost: up over the gas when the tank is full; fades with the tank; gone when it's empty */
+#boost { --charge: 1; z-index: 7; right: calc(var(--R) + var(--B) * 0.66); bottom: calc(var(--Bt) + var(--B) * 0.74);
+  opacity: calc(0.22 + var(--charge) * 0.6); }
+#boost.held, #boost.on { transform: scale(.92); }
+#boost.out { opacity: 0; transform: scale(.6); pointer-events: none; }
 
 /* ---------- screens ---------- */
 .screen { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background-size: cover; background-position: center; }
