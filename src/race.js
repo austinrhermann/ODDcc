@@ -20,8 +20,13 @@ const SNAP = 30; // m: a remote bike further than this from its report jumps str
 const FOLLOW = 7; // 1/s: how fast a remote bike eases onto its predicted spot
 const BASH_LEN = 2.1; // m along the road two bikes overlap in
 const BASH_W = 0.95; // m across
-const BASH_BASE = 1.6; // m/s sideways shove from any contact
-const BASH_HIT = 0.8; // extra shove per m/s the two bikes closed at, shared out by weight (see heft)
+const BASH_BASE = 2.5; // m/s sideways shove from any contact (a shove of k m/s carries a bike about k/4.5 m)
+const BASH_HIT = 2.2; // extra shove per m/s the two bikes closed at, shared out by weight (see heft)
+const BASH_SHRUG = 0.65; // the one who swerved in shrugs off this share of its own knock-back
+// from behind: the bike in front is shoved on and knocked aside; the one behind barely slows
+const REAR_PASS = 1.3; // share of the speed difference handed on, by weight
+const REAR_LOSS = 0.25; // share the one behind loses, by weight
+const REAR_SIDE = [3, 0.9]; // m/s sideways knock for the one in front: base, plus per m/s of speed difference
 // how much a bike weighs in a shove: 1, plus up to BASH_SPEED at full speed, plus BASH_BOOST on a boost
 const BASH_SPEED = 0.6;
 const BASH_BOOST = 1.2;
@@ -41,6 +46,7 @@ const BOT_SKILL = [0.82, 0.97]; // lowest and highest
 const BOT_LOOK = 42; // m ahead it plans its line over
 const BOT_GRIP = 0.92; // share of the corner grip it dares to use (past CORNER_GRIP the bike slides)
 
+const r2 = (v) => Math.round(v * 100) / 100;
 const paintCache = new Map();
 
 /** The courier's 'man' material repainted in this colour (one per colour, shared). */
@@ -208,7 +214,6 @@ export class Race {
 
   /** A bike's state, as sent 20 times a second. */
   report(P, xd) {
-    const r2 = (v) => Math.round(v * 100) / 100;
     return {
       t: 'st', s: r2(P.s), x: r2(P.x), y: r2(P.yAir + (P.deckY || 0)), v: r2(P.v), xd: r2(xd), sv: r2(P.steerVis),
       wh: r2(P.wheelie), cr: r2(P.crashT), fl: P.falling ? 1 : 0, rx: r2(P.root.rotation.x), bo: P.boosting ? 1 : 0,
@@ -299,10 +304,15 @@ export class Race {
       const rel = this.lean(b, o, side, dt, !!og.bot, vO);
       if (g.cool > 0) continue;
       g.cool = BASH_COOL;
-      const { kA, kB } = this.impact(b, o, side, rel);
+      const { kA, kB } = this.impact(b, o, side, rel, b.xdot + b.kick, vO);
       b.kick = kA;
-      if (og.bot) { o.kick = kB; og.cool = BASH_COOL; } else this.net.sendAs(id, { t: 'bash', to: oid, k: Math.round(kB * 100) / 100 });
-      if (Math.abs(ds) > 0.8) this.rearEnd(b, o, ds, !!og.bot);
+      const h = Math.abs(ds) > 0.8 ? this.rearEnd(b, o, ds) : null;
+      if (h?.front === b) this.shove(b, h);
+      if (og.bot) {
+        o.kick = kB;
+        og.cool = BASH_COOL;
+        if (h?.front === o) this.shove(o, h);
+      } else this.net.sendAs(id, { t: 'bash', to: oid, ...(h?.front === o ? { k: r2(h.k), dv: r2(h.dv) } : { k: r2(kB) }) });
     }
   }
 
@@ -337,20 +347,39 @@ export class Race {
     return rel;
   }
 
-  /** The hit when they first touch: each is knocked away by the other's weight. Kicks for A and B. */
-  impact(A, B, side, rel) {
+  /**
+   * The hit when they first touch: each is knocked away by the other's weight, and the one who
+   * swerved in (vA, vB: their sideways speeds) shrugs most of its own knock-back off. Kicks for A and B.
+   */
+  impact(A, B, side, rel, vA, vB) {
     const mA = this.heft(A), mB = this.heft(B), c = Math.max(0, rel) * BASH_HIT * 2 / (mA + mB);
-    return { kA: side * (BASH_BASE + c * mB), kB: -side * (BASH_BASE + c * mA) };
+    const inA = Math.max(0, -side * vA), inB = Math.max(0, side * vB);
+    const fA = inA + inB > 0.1 ? inA / (inA + inB) : 0.5; // how much of the closing was A's doing
+    return {
+      kA: side * (BASH_BASE + c * mB) * (1 - BASH_SHRUG * fA),
+      kB: -side * (BASH_BASE + c * mA) * (1 - BASH_SHRUG * (1 - fA)),
+    };
   }
 
-  /** Nose to tail: the faster one behind hands its speed on, by weight. */
-  rearEnd(A, B, ds, moveB) {
+  /**
+   * Nose to tail: the faster one behind shoves the one in front on and knocks it aside, and hardly
+   * slows. Returns { front, back, dv, k }: the speed and sideways knock handed to the front bike.
+   */
+  rearEnd(A, B, ds) {
     const [back, front] = ds < 0 ? [A, B] : [B, A];
     const dv = back.v - front.v;
-    if (dv <= 0) return;
-    const mBk = this.heft(back), mF = this.heft(front);
-    if (back === A || moveB) back.v -= dv * mF / (mBk + mF);
-    if (front === A || moveB) front.v = Math.min(front.v + dv * mBk / (mBk + mF), front.vmax + 6);
+    if (dv <= 1) return null;
+    const mBk = this.heft(back), mF = this.heft(front), w = mBk / (mBk + mF);
+    const dir = Math.sign(front.x - back.x) || (Math.random() < 0.5 ? -1 : 1);
+    back.v -= dv * REAR_LOSS * (1 - w);
+    return { front, back, dv: dv * REAR_PASS * w, k: dir * (REAR_SIDE[0] + dv * REAR_SIDE[1] * w * 2) };
+  }
+
+  /** Apply a rear hit to the front bike, if it's ridden here. */
+  shove(bike, h) {
+    bike.v = Math.min(bike.v + h.dv, bike.vmax + 10);
+    bike.kick = h.k;
+    bike.xdot = 0;
   }
 
   /** Bikes are solid to each other: this bike can't ride through another, and gets shoved by it. */
@@ -370,14 +399,22 @@ export class Race {
       const rel = this.lean(P, b, side, dt, !!g.bot, vB);
       if (g.cool > 0) continue;
       g.cool = BASH_COOL;
-      const { kA, kB } = this.impact(P, b, side, rel);
+      const vA = P.xdot + P.kick;
+      const mine = Math.max(0, -side * vA), theirs = Math.max(0, side * vB);
+      const { kA, kB } = this.impact(P, b, side, rel, vA, vB);
       P.kick = kA;
-      // the one who swerved in tells the other browser how hard it was hit: by the time that browser
-      // sees the contact, the swerve has already stopped. A bot is hit here.
-      const mine = Math.max(0, -side * (P.xdot + P.kick)), theirs = Math.max(0, side * vB);
-      if (g.bot) { b.kick = kB; b.xdot = 0; } else if (mine >= theirs && rel > 0.5) this.net.send({ t: 'bash', to: id, k: Math.round(kB * 100) / 100 });
-      if (Math.abs(ds) > 0.8) this.rearEnd(P, b, ds, !!g.bot);
-      events.push({ type: 'bash', hard: Math.abs(kA) > BASH_HARD || Math.abs(kB) > BASH_HARD });
+      const h = Math.abs(ds) > 0.8 ? this.rearEnd(P, b, ds) : null;
+      if (h?.front === P) this.shove(P, h);
+      // the one who hit tells the other browser how hard: by the time that browser sees the
+      // contact, the swerve has already stopped. A bot is hit here.
+      if (g.bot) {
+        b.kick = kB;
+        b.xdot = 0;
+        if (h?.front === b) this.shove(b, h);
+      } else if (h?.front === b) this.net.send({ t: 'bash', to: id, k: r2(h.k), dv: r2(h.dv) });
+      else if (mine >= theirs && rel > 0.5) this.net.send({ t: 'bash', to: id, k: r2(kB) });
+      const hard = Math.max(Math.abs(kA), Math.abs(kB), h ? Math.abs(h.k) : 0) > BASH_HARD;
+      events.push({ type: 'bash', hard });
     }
   }
 
@@ -394,6 +431,7 @@ export class Race {
       if (m.to !== this.net.id || !this.P || this.P.falling) return;
       this.P.kick = m.k;
       this.P.xdot = 0;
+      if (m.dv) this.P.v = Math.min(this.P.v + m.dv, this.P.vmax + 10); // rammed from behind
       const g = this.ghosts.get(m.from);
       if (g) g.cool = BASH_COOL;
       this.pending = { type: 'bash', hard: Math.abs(m.k) > 6 };
