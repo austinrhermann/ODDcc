@@ -115,6 +115,8 @@ URL parameters:
     run them against rider styles (never boosts, boosts every tank, crashes every N m, starts late).
   - Current behaviour: a rider who never boosts loses by ~200 m, clean boosting wins, and a crash
     every ~800 m makes it close.
+  - It is solid: riding into it knocks it aside and slows it (`bumpRival`), and it misjudges
+    `RIVAL_SLIP` of the wrecks and drone wrecks ahead and clips them (`rivalHits`).
 
 - **RACE (multiplayer).** RACE on the title screen opens a lobby (name, rider colour, invite link,
   route A/B/C picked by the host); up to 3 riders (`MAX_RIDERS`). Each browser simulates only its own

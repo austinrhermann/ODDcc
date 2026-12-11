@@ -22,7 +22,10 @@ const THIEF_SWOOP = 1.3; // it dives in this much faster than its top speed, the
 const THIEF_AHEAD = 50; // m up the road where a thief appears, turned to face the courier
 // it rides along just under the courier's pace, so they close on each other slowly and see it coming
 const THIEF_CLOSE = [5, 12]; // m/s the gap closes at: the most when far, the least when lining up
-const THIEF_REACH = 2.7; // m: how close the claw has to be (was 2.1)
+const THIEF_REACH = 3.0; // m: how close the claw has to be (was 2.7)
+// over the rider it holds on at up to this share of the bike's top speed, so riding flat out in a
+// straight line doesn't shake it: it takes a boost or a weave
+const THIEF_HOLD_TOP = 1.04;
 // after a grab the thief hangs just out of reach this long, so the courier can ride it down and
 // snatch the box back; then it makes a run for it that only a boost can catch
 const THIEF_TEASE = 11;
@@ -31,7 +34,8 @@ const THIEF_TEASE = 11;
 const ORBIT_T = 2.4; // s it circles before it reaches down
 const ORBIT_R = 2.4; // m from the rider
 const ORBIT_SPIN = 2.6; // rad/s round the rider
-const HOVER_SIDE = 6; // m/s: the fastest it moves sideways over the road
+const HOVER_SIDE = 7.5; // m/s: the fastest it moves sideways over the road (was 6; a hard weave is about 10)
+const HOVER_ACC = 10; // m/s²: how quickly it changes sideways direction; a zig-zag outruns that, a straight line never does
 const HOVER_GIVEUP = 9; // s over the rider before it gives up
 // with the package it always stays ahead: it weaves, its lead swings in and out so the rider gets
 // chances to snatch the box back, and it dashes ahead again if the rider ever gets past it
@@ -44,7 +48,11 @@ const MAX_FX = 320;
 // in under the body; the claw's reel-in animation starts from here
 const CLAW_UP = 1.9;
 // a thief snaps its claw open and shut the whole time it's after you, and strobes yellow
-const CLAP_SPEED = 4; // the jaws' close-and-open, this many times the model's own grab speed (about 2 claps a second)
+// the claw's two jaws (Cube.004 and Cube.005 under Ropeup in the REF drone; the model never
+// animates them) swing out from their tops and snap shut
+const JAWS = ['Cube004', 'Cube005'];
+const CLAP_RATE = 2.2; // claps a second
+const CLAP_OPEN = 0.55; // rad the jaws swing out
 const THIEF_FLASH = 3.2; // yellow flashes a second
 // the rival races the courier (see paceRival)
 const RIVAL_BACK = 10; // m behind the courier while it waits on their tail at the start
@@ -107,7 +115,14 @@ function shockTexture() {
   return new THREE.CanvasTexture(c);
 }
 
-const RIVAL_ALT = 3.4; // metres over the deck: below the overpasses and the 6.2 m tunnel roof
+const RIVAL_ALT = 1.9; // metres over the deck: low enough for the courier to ride into it (was 3.4)
+// the rival is solid: ride into it and it's knocked aside and slowed. It also misjudges a wreck now
+// and then (RIVAL_SLIP of them) and clips it, or a drone wreck, and loses speed the same way
+const RIVAL_HIT_LEN = 1.7; // m along the road the bike and the rival overlap in
+const RIVAL_HIT_W = 1.3; // m across
+const RIVAL_STUN = 1.3; // s it wobbles and slows after a hit
+const RIVAL_HIT_KEEP = 0.5; // share of its speed it keeps
+const RIVAL_SLIP = 0.15; // chance it misjudges a wreck ahead: it holds a line straight into it
 const WRECK_TOP = { car_sedan: 1.6, car_suv: 2.05, truck: 3.5 };
 
 /** A plain square for pixel-art sparks: tiny, hard-edged and unfiltered. */
@@ -167,12 +182,29 @@ export class Drones {
     this.scene = scene;
     this.src = gltf.scene;
     const clip = gltf.animations[0];
-    slimDrone(this.src, new Set(clip.tracks.map((t) => t.name.split('.')[0])));
+    slimDrone(this.src, new Set([...clip.tracks.map((t) => t.name.split('.')[0]), ...JAWS]));
+    // hang each jaw from a hinge at its top, turned so a positive angle swings its foot outward
+    const ropeNode = this.src.getObjectByName('Ropeup');
+    for (const name of JAWS) {
+      const jaw = this.src.getObjectByName(name);
+      if (!jaw || !ropeNode) continue;
+      jaw.updateMatrix();
+      jaw.geometry.computeBoundingBox();
+      const top = jaw.geometry.boundingBox.clone().applyMatrix4(jaw.matrix).max.y;
+      const hinge = new THREE.Group();
+      hinge.name = `${name}_hinge`;
+      hinge.position.set(jaw.position.x, top, jaw.position.z);
+      const out = new THREE.Vector3(jaw.position.x, 0, jaw.position.z).normalize();
+      hinge.userData.axis = out.cross(new THREE.Vector3(0, 1, 0)).toArray();
+      ropeNode.add(hinge);
+      jaw.position.sub(hinge.position);
+      hinge.add(jaw);
+    }
     this.spinClip = new THREE.AnimationClip('spin', -1, clip.tracks.filter((t) => t.name.startsWith('prop_')));
     const claw = new THREE.AnimationClip('claw', -1, clip.tracks.filter((t) => /^(Ropeup|rail)/.test(t.name)));
     this.clawClip = THREE.AnimationUtils.subclip(claw, 'claw', 22, 45, FPS);
-    // the jaws alone (rail, rail002), run back and forth: the thief's clapping
-    this.clapClip = new THREE.AnimationClip('clap', -1, this.clawClip.tracks.filter((t) => t.name.startsWith('rail')));
+    // the reel-in only: the clip also folds the landing skids (rail, rail002), which read as flapping
+    this.clawClip.tracks = this.clawClip.tracks.filter((t) => t.name.startsWith('Ropeup'));
     // hang the claw and package closer to the body: lift the rope's rest pose and squeeze the reel-in
     // animation so it starts there and still ends tucked up under the drone
     const rope = this.src.getObjectByName('Ropeup');
@@ -233,10 +265,9 @@ export class Drones {
     pool.rotation.x = -Math.PI / 2;
     pool.renderOrder = 3;
     this.scene.add(g, blob, pool);
-    const clap = mixer.clipAction(this.clapClip);
-    clap.setLoop(THREE.LoopPingPong);
-    clap.timeScale = CLAP_SPEED;
-    return { g, m, mixer, claw, clap, pkg, blob, pool, spin, lamps: [navR, navG, belly] };
+    const jaws = JAWS.map((n) => m.getObjectByName(`${n}_hinge`)).filter(Boolean)
+      .map((h) => ({ h, axis: new THREE.Vector3().fromArray(h.userData.axis) }));
+    return { g, m, mixer, claw, jaws, pkg, blob, pool, spin, lamps: [navR, navG, belly] };
   }
 
   /** race: a RACE (multiplayer) ride: no rival drone and no thieves, only crashing drones. */
@@ -275,6 +306,7 @@ export class Drones {
     if (r) {
       this.paceRival(r, dt, t, P);
       this.steerRival(r, dt, t, P);
+      this.bumpRival(r, P, events);
     }
 
     const sec = sectionAt(L, P.s);
@@ -396,6 +428,12 @@ export class Drones {
         }
       }
     }
+    // knocked about: no boost, and it sheds speed until it rights itself
+    if (r.stun > 0) {
+      r.stun -= dt;
+      boost = r.burst = false;
+      want = Math.min(want, r.v); // holds the speed it was knocked down to
+    }
     boost = boost && r.nitro > 0;
     if (boost) {
       r.nitro = Math.max(0, r.nitro - dt / RIVAL_BOOST_TIME);
@@ -441,12 +479,18 @@ export class Drones {
     const sp = Math.max(12, r.v);
     const look = Math.max(25, sp * 0.9);
     // wrecks from just behind to about a second ahead (hazards are sorted by s)
-    const near = [];
+    const near = [], blind = [], seen = (r.seen ||= new WeakSet()), slip = (r.slip ||= new WeakSet());
+    const consider = (h) => {
+      if (!seen.has(h)) { seen.add(h); if (this.rng.chance(RIVAL_SLIP)) slip.add(h); }
+      if (!slip.has(h)) near.push(h); // a misjudged wreck isn't steered round or climbed over
+      else if (h.s > r.s - 2 && !(r.hits && r.hits.has(h))) blind.push(h);
+    };
     for (const h of L.hazards) {
       if (h.s < r.s - 8) continue;
       if (h.s > r.s + look) break;
-      near.push(h);
+      consider(h);
     }
+    for (const h of this.debris) if (h.s > r.s - 8 && h.s < r.s + look) consider(h);
     const wander = Math.sin(t * 0.4) * Math.min(3, lim);
     let best = r.x, bestCost = Infinity;
     for (let x = -lim; x <= lim + 0.01; x += 0.5) {
@@ -460,6 +504,8 @@ export class Drones {
         const lo = Math.min(x, r.x), hi = Math.max(x, r.x);
         if (ds > -h.hl && h.x + clear > lo && h.x - clear < hi && ds < h.hl + (sp * (hi - lo)) / 9) cost += 30 * w;
       }
+      // the misjudged wreck: it has fixed on a line that runs straight into it
+      for (const h of blind) cost += 0.25 * Math.max(0, Math.abs(x - h.x) - h.hw * 0.5);
       // don't buzz straight over the courier's head
       if (Math.abs(P.s - r.s) < 10 && Math.abs(x - P.x) < 2) cost += 4;
       if (cost < bestCost) { bestCost = cost; best = x; }
@@ -483,6 +529,52 @@ export class Drones {
     const gd = r.s - (L.rampDownS - 45);
     if (gd > -14 && gd < 4) alt = Math.min(alt, 2.6);
     r.alt += (alt - r.alt) * Math.min(1, dt * 6);
+    // wobbling after a hit
+    if (r.stun > 0) {
+      r.roll += Math.sin(r.stun * 26) * 0.45 * r.stun;
+      r.pitch = (r.pitch || 0) - 0.25 * r.stun;
+    }
+    this.rivalHits(r, L);
+  }
+
+  /** Did the rival fly into a wreck or a drone wreck? (Steered right, it never does; misjudged, it can.) */
+  rivalHits(r, L) {
+    const hitSet = (r.hits ||= new WeakSet());
+    const test = (h) => {
+      if (hitSet.has(h) || Math.abs(h.s - r.s) > h.hl + 0.6 || Math.abs(h.x - r.x) > h.hw + 0.7) return;
+      const top = h.type === 'debris' ? 1.2 : h.top || WRECK_TOP[h.model] || 2;
+      if (r.alt - 0.6 > top) return;
+      hitSet.add(h);
+      this.knockRival(r, Math.sign(r.x - h.x) || 1);
+    };
+    for (const h of L.hazards) {
+      if (h.s < r.s - 8) continue;
+      if (h.s > r.s + 8) break;
+      test(h);
+    }
+    for (const h of this.debris) test(h);
+  }
+
+  knockRival(r, side) {
+    if (r.stun > 0.4) return;
+    r.v *= RIVAL_HIT_KEEP;
+    r.stun = RIVAL_STUN;
+    r.vx = side * 7;
+    const p = r.g.position;
+    for (let i = 0; i < 6; i++) this.sprite(p, { tex: 'puff', color: FX.smoke, size: [0.8, 2.6], max: 0.9, vel: [this.rng.range(-2, 2), this.rng.range(0.5, 2), this.rng.range(-2, 2)], drag: 0.8, opacity: 0.8 });
+  }
+
+  /** The courier rides into the rival: it's knocked aside and slowed, and the bike glances off. */
+  bumpRival(r, P, events) {
+    if (!r || r.done || P.falling || P.hop || r.stun > 0.4) return;
+    const ds = P.s - r.s, dx = P.x - r.x;
+    if (Math.abs(ds) > RIVAL_HIT_LEN || Math.abs(dx) > RIVAL_HIT_W) return;
+    if (r.alt - (P.yAir + (P.deckY || 0)) > 2.3 || r.alt < P.yAir + (P.deckY || 0) - 0.5) return;
+    const side = Math.sign(dx) || 1;
+    this.knockRival(r, -side);
+    P.kick = side * 3;
+    P.v *= 0.92;
+    events.push({ type: 'bump' });
   }
 
   place(d, dt, P) {
@@ -516,7 +608,7 @@ export class Drones {
       x: front ? this.rng.range(-half + 2, half - 2) : P.x + this.rng.range(-5, 5), alt: 12, grab: 0, t: 0,
       v: P.v, yaw: front ? Math.PI : 0,
     };
-    d.clap.play();
+    d.clapping = true;
     // its only lights are the yellow strobe
     for (const l of d.lamps) l.visible = false;
     d.dark = true;
@@ -586,6 +678,9 @@ export class Drones {
     d.t += dt;
     d.flash = (d.flash || 0) + dt;
     d.strobe.visible = (d.flash * THIEF_FLASH) % 1 < 0.5 && d.state !== 'leave';
+    // snapping open and shut while it hunts; clamped on the package once it has it
+    const jaw = d.clapping ? CLAP_OPEN * (0.5 - 0.5 * Math.cos(d.flash * CLAP_RATE * Math.PI * 2)) : -0.06;
+    for (const j of d.jaws) j.h.quaternion.setFromAxisAngle(j.axis, jaw);
     const top = this.thiefTop;
     if (d.state === 'approach') {
       // ahead: faces the courier and drifts back toward them, riding just under their pace so the
@@ -612,23 +707,26 @@ export class Drones {
       const a = d.t * ORBIT_SPIN + (d.orbitA ?? (d.orbitA = Math.atan2(d.x - P.x, d.s - P.s)));
       const r = orbit ? ORBIT_R * Math.min(1, d.t * 2) : 0;
       const ts = P.s + 0.3 + Math.cos(a) * r, tx = P.x + Math.sin(a) * r;
-      d.s += Math.min(P.v + THREE.MathUtils.clamp((ts - d.s) * 3, -6, 8), top) * dt;
-      d.x += THREE.MathUtils.clamp((tx - d.x) * 4, -HOVER_SIDE, HOVER_SIDE) * dt;
+      const hold = Math.max(top, this.L.D.vmax * THIEF_HOLD_TOP);
+      d.s += Math.min(P.v + THREE.MathUtils.clamp((ts - d.s) * 3, -6, 8), hold) * dt;
+      const vxWant = THREE.MathUtils.clamp((tx - d.x) * 5, -HOVER_SIDE, HOVER_SIDE);
+      d.vx = (d.vx || 0) + THREE.MathUtils.clamp(vxWant - (d.vx || 0), -HOVER_ACC * dt, HOVER_ACC * dt);
+      d.x += d.vx * dt;
       d.alt += ((orbit ? 4.4 : 3.6) - d.alt) * Math.min(1, dt * 2);
       d.pitch = 0;
       d.yaw *= 1 - Math.min(1, dt * 3);
       d.roll = orbit ? -Math.sin(a) * 0.25 : 0;
       const dist = Math.hypot(P.s - d.s, P.x - d.x);
       // wide reach, quick claw, and slow to let go of progress
-      const reaching = !orbit && dist < THIEF_REACH && P.yAir < 0.5 && P.v < top;
-      d.grab = THREE.MathUtils.clamp(d.grab + (reaching ? dt : -dt * 0.8), 0, GRAB_T + 0.5);
+      const reaching = !orbit && dist < THIEF_REACH && P.yAir < 0.5 && P.v < hold;
+      d.grab = THREE.MathUtils.clamp(d.grab + (reaching ? dt : -dt * 0.6), 0, GRAB_T + 0.5);
       d.grabK = d.grab / GRAB_T;
       if (d.grab >= GRAB_T && P.hasPackage) {
         P.detachPackage();
         if (d.pkg) d.pkg.visible = true;
         d.state = 'escape';
         d.t = 0;
-        d.clap.stop(); // jaws shut on the package
+        d.clapping = false; // jaws shut on the package
         this.stolen = true;
         this.chase = { d, timer: THIEF_TEASE + THIEF_RUN };
         events.push({ type: 'stolen' });
@@ -677,7 +775,7 @@ export class Drones {
   leave(d) {
     d.state = 'leave';
     d.claw.stop();
-    d.clap.stop();
+    d.clapping = false;
   }
 
   updateCrasher(d, dt, P, events) {

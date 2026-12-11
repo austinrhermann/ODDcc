@@ -438,6 +438,7 @@ function step(dt) {
         if (raceMode && !ev.remote) net?.send({ t: 'wreck', s: Math.round(ev.s * 10) / 10, x: Math.round(ev.x * 100) / 100 });
         break;
       case 'bash': rig.shake = Math.max(rig.shake, ev.hard ? 0.6 : 0.3); break;
+      case 'bump': rig.shake = Math.max(rig.shake, 0.4); break;
       case 'hit-by-drone': if (player.invuln <= 0) player.crash({ type: 'debris' }, 0); break;
       default: break;
     }
