@@ -19,6 +19,8 @@ const CRASH_AHEAD_REL = [38, 62]; // m ahead of the courier where they land
 const GRAB_T = 0.85; // s under the claw to take the package (was 1.23)
 const THIEF_TOP = 0.9; // its top speed as a share of the bike's (was 0.78): only riding near flat out shakes it
 const THIEF_SWOOP = 1.3; // it dives in this much faster than its top speed, then has to hold on at that speed
+const THIEF_AHEAD = 75; // m up the road where a thief appears, flying back down it to meet the courier
+const THIEF_TOWARD = 12; // m/s it flies back down the road (on top of the courier's own speed toward it)
 const THIEF_REACH = 2.7; // m: how close the claw has to be (was 2.1)
 // after a grab the thief hangs just out of reach this long, so the courier can ride it down and
 // snatch the box back; then it makes a run for it that only a boost can catch
@@ -477,7 +479,18 @@ export class Drones {
   }
 
   spawnThief(P, events) {
-    const d = { ...this.makeDrone(false), kind: 'thief', state: 'approach', s: P.s - 25, x: P.x + this.rng.range(-5, 5), alt: 12, grab: 0, t: 0 };
+    // it comes from the front, down the road toward the courier, unless something overhead
+    // (a tunnel, chute or overpass) is in the way; then it drops in from behind
+    const L = this.L;
+    let front = P.s + THIEF_AHEAD < L.rampDownS - 60;
+    for (let a = 10; front && a <= THIEF_AHEAD; a += 10) { const sc = sectionAt(L, P.s + a); if (sc && sc.type !== SEC.ROAD) front = false; }
+    if (L.crossings.some((c) => c.over && c.s > P.s && c.s < P.s + THIEF_AHEAD + 10)) front = false;
+    const half = frameAt(L, P.s, this.F).half;
+    const d = {
+      ...this.makeDrone(false), kind: 'thief', state: 'approach', s: front ? P.s + THIEF_AHEAD : P.s - 25,
+      x: front ? this.rng.range(-half + 2, half - 2) : P.x + this.rng.range(-5, 5), alt: 12, grab: 0, t: 0,
+      v: front ? -THIEF_TOWARD : P.v, yaw: front ? Math.PI : 0,
+    };
     this.list.push(d);
     events.push({ type: 'thief' });
   }
@@ -536,13 +549,18 @@ export class Drones {
     d.t += dt;
     const top = this.thiefTop;
     if (d.state === 'approach') {
-      // swoops in fast: it catches any courier below its top speed
+      // flies head-on down the road at the courier, brakes as they close, swings round and falls
+      // in over them; from behind it swoops in fast. Either way it holds any courier below its top speed
       const dz = P.s + 0.4 - d.s;
-      d.s += Math.min(P.v + THREE.MathUtils.clamp(dz * 1.2, -4, 14), top * THIEF_SWOOP) * dt;
-      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 7.5 * dt;
-      d.alt += (4.2 - d.alt) * Math.min(1, dt * 1.6);
+      const want = dz < -6 ? Math.min(-THIEF_TOWARD, P.v + dz * 1.2) : P.v + THREE.MathUtils.clamp(dz * 1.2, -4, 14);
+      d.v += (THREE.MathUtils.clamp(want, -THIEF_TOWARD, top * THIEF_SWOOP) - d.v) * Math.min(1, dt * 2.5);
+      d.s += d.v * dt;
+      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * (dz < -6 ? 3 : 7.5) * dt;
+      d.alt += ((dz < -15 ? 6 : 4.2) - d.alt) * Math.min(1, dt * 1.6);
+      // nose down the road while it flies back, round to face the way the courier rides once it turns
+      d.yaw += ((d.v < 0 ? Math.PI : 0) - d.yaw) * Math.min(1, dt * 3);
       d.pitch = 0.14;
-      if (Math.abs(dz) < 3 && d.alt < 6) { d.state = 'hover'; d.t = 0; d.claw.reset().play(); events.push({ type: 'thief-hover' }); }
+      if (Math.abs(dz) < 3 && d.alt < 6 && d.v > P.v * 0.7) { d.state = 'hover'; d.t = 0; d.claw.reset().play(); events.push({ type: 'thief-hover' }); }
       else if (dz > 60) { this.leave(d); events.push({ type: 'shook' }); }
       else if (sheltered || d.t > 30) this.leave(d);
     } else if (d.state === 'hover') {
@@ -551,6 +569,7 @@ export class Drones {
       d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 6.5 * dt;
       d.alt += (3.6 - d.alt) * Math.min(1, dt * 2);
       d.pitch = 0;
+      d.yaw *= 1 - Math.min(1, dt * 3);
       const dist = Math.hypot(P.s - d.s, P.x - d.x);
       // wide reach, quick claw, and slow to let go of progress
       d.grab = THREE.MathUtils.clamp(d.grab + (dist < THIEF_REACH && P.yAir < 0.5 && P.v < top ? dt : -dt * 0.8), 0, GRAB_T + 0.5);
