@@ -2,7 +2,7 @@
 // crashes (they cost speed, never end the run), skid marks, the headlight (a spot light plus a
 // painted pool on the road) and exhaust. Moves along the route in track space (s along, x across).
 import * as THREE from 'three';
-import { frameAt, SHOULDER, GROUND_Y, LANE_W, gapSpan, edgeBite, deckShape, BLOCK_LEAD } from './track.js';
+import { frameAt, SHOULDER, GROUND_Y, LANE_W, gapSpan, edgeBite, deckShape, BLOCK_LEAD, WRECK_SCALE } from './track.js';
 import { toonMaterial, glowMaterial, glowSprite, beamTexture } from './materials.js';
 import { Skids } from './skids.js';
 import { LITTER_LAYER } from './litter.js';
@@ -624,7 +624,7 @@ export class Player {
    */
   hitCar(h) {
     const c = Math.cos(h.rot), sn = Math.sin(h.rot);
-    const halfL = h.hl, halfW = h.model === 'truck' ? 1.3 : 1.0, R = 0.38;
+    const halfL = h.hl, halfW = (h.model === 'truck' ? 1.3 : 1.0) * WRECK_SCALE, R = 0.38;
     let hit = null;
     for (const off of [0.9, 0, -0.8]) {
       const dx = this.x - h.x, ds = this.s + off - h.s;

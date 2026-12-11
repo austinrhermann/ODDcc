@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { toonify } from './materials.js';
+import { WRECK_SCALE } from './track.js';
 import { mulberry32 } from './rng.js';
 import { bristles, blob, shape, dry, streaks, jitter } from './litter.js';
 
@@ -327,10 +328,11 @@ export function vehicleGeometry(type, paint) {
     }
   }
   wheels(ws, R, tw, parts);
-  const geo = mergeGeometries(parts, false);
+  // built at the REF photos' real size, then scaled up so the wrecks read big against the bike
+  const geo = mergeGeometries(parts, false).scale(WRECK_SCALE, WRECK_SCALE, WRECK_SCALE);
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
-  geo.userData = { type, paint, height: geo.boundingBox.max.y, L, W };
+  geo.userData = { type, paint, height: geo.boundingBox.max.y, L: L * WRECK_SCALE, W: W * WRECK_SCALE };
   cache.set(key, geo);
   return geo;
 }

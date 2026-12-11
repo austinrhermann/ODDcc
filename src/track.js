@@ -12,6 +12,7 @@ export const GROUND_Y = -14;
 const EXIT_Y = -8.5;
 const EXIT_LOOP = 120; // metres of the ~270° loop
 export const BARRIER_H = 0.95;
+export const WRECK_SCALE = 1.35; // every wrecked vehicle is built this much over the REF photos' real size
 export const KICK_HW = 1.3; // m from an up-ramp's centre to the barrier it's pushed against
 export const BARRIER_W = 0.45;
 // Side decks: other freeways you jump onto from a kicker ramp, and which lead back to the route.
@@ -246,7 +247,7 @@ export function generateLevel(level, seed, tier = 0) {
       const len = rng.range(10, 17);
       gaps.push(makeGap(rng, hs, len, xc, hw));
       // sometimes a wreck has been shoved up as a ramp just before it: jump the hole
-      if (rng.chance(0.3)) hazards.push({ type: 'ramp', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs - 9, x: xc, hl: 2.3, hw: 1.05, rot: 0 });
+      if (rng.chance(0.3)) hazards.push({ type: 'ramp', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs - 9, x: xc, hl: 2.3 * WRECK_SCALE, hw: 1.05 * WRECK_SCALE, rot: 0 });
       hs += len;
     } else if (kind === 'edge') {
       // the outer edge and its barrier have broken away
@@ -258,20 +259,20 @@ export function generateLevel(level, seed, tier = 0) {
       const lanesUsed = kind === 'pair' ? pickDistinct(rng, L, 2) : [lane];
       for (const li of lanesUsed) {
         const yaw = rng.range(-0.45, 0.45);
-        hazards.push({ type: 'car', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs + rng.range(-2, 2), x: laneX(L, li) + rng.range(-0.4, 0.4), hl: 2.3, hw: 0.95 + Math.abs(Math.sin(yaw)) * 1.3, rot: yaw });
+        hazards.push({ type: 'car', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs + rng.range(-2, 2), x: laneX(L, li) + rng.range(-0.4, 0.4), hl: 2.3 * WRECK_SCALE, hw: (0.95 + Math.abs(Math.sin(yaw)) * 1.3) * WRECK_SCALE, rot: yaw });
       }
     } else if (kind === 'truck') {
       const yaw = rng.range(-0.2, 0.2);
-      hazards.push({ type: 'car', model: 'truck', s: hs, x: lx, hl: 3.8, hw: 1.3 + Math.abs(Math.sin(yaw)) * 2.5, rot: yaw });
+      hazards.push({ type: 'car', model: 'truck', s: hs, x: lx, hl: 3.8 * WRECK_SCALE, hw: (1.3 + Math.abs(Math.sin(yaw)) * 2.5) * WRECK_SCALE, rot: yaw });
     } else if (kind === 'row') {
       const count = rng.int(4, 6 + level);
       for (let c = 0; c < count; c++) {
         const yaw = rng.range(-0.12, 0.12);
-        hazards.push({ type: 'car', model: rng.chance(0.6) ? 'car_sedan' : 'car_suv', s: hs + c * 6.4, x: lx + rng.range(-0.2, 0.2), hl: 2.3, hw: 1.0 + Math.abs(Math.sin(yaw)) * 1.3, rot: yaw, row: true });
+        hazards.push({ type: 'car', model: rng.chance(0.6) ? 'car_sedan' : 'car_suv', s: hs + c * 6.4 * WRECK_SCALE, x: lx + rng.range(-0.2, 0.2), hl: 2.3 * WRECK_SCALE, hw: (1.0 + Math.abs(Math.sin(yaw)) * 1.3) * WRECK_SCALE, rot: yaw, row: true });
       }
       hs += count * 6.4;
     } else if (kind === 'ramp') {
-      hazards.push({ type: 'ramp', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs, x: lx, hl: 2.3, hw: 1.05, rot: 0 });
+      hazards.push({ type: 'ramp', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs, x: lx, hl: 2.3 * WRECK_SCALE, hw: 1.05 * WRECK_SCALE, rot: 0 });
     } else if (kind === 'scatter') {
       // abandoned traffic left at odd angles across a wide freeway, always leaving a lane through
       const len = rng.range(18, 36);
@@ -279,8 +280,8 @@ export function generateLevel(level, seed, tier = 0) {
         const truck = rng.chance(0.12);
         const yaw = truck ? rng.range(-0.25, 0.25) : rng.range(-0.8, 0.8);
         hazards.push(truck
-          ? { type: 'car', model: 'truck', s: hs + rng.range(0, len), x: laneX(L, li), hl: 3.8, hw: 1.3 + Math.abs(Math.sin(yaw)) * 2.5, rot: yaw }
-          : { type: 'car', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs + rng.range(0, len), x: laneX(L, li) + rng.range(-0.5, 0.5), hl: 2.3, hw: 0.95 + Math.abs(Math.sin(yaw)) * 1.3, rot: yaw });
+          ? { type: 'car', model: 'truck', s: hs + rng.range(0, len), x: laneX(L, li), hl: 3.8 * WRECK_SCALE, hw: (1.3 + Math.abs(Math.sin(yaw)) * 2.5) * WRECK_SCALE, rot: yaw }
+          : { type: 'car', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs + rng.range(0, len), x: laneX(L, li) + rng.range(-0.5, 0.5), hl: 2.3 * WRECK_SCALE, hw: (0.95 + Math.abs(Math.sin(yaw)) * 1.3) * WRECK_SCALE, rot: yaw });
       }
       hs += len;
     }
@@ -465,7 +466,7 @@ export function generateLevel(level, seed, tier = 0) {
         const kx = side * (lanes[l.s] * LANE_W / 2 + SHOULDER - KICK_HW);
         clearHz((h) => h.s > l.s - 22 && h.s < l.s + 12 && Math.abs(h.x - kx) < 4.5);
         clearGaps(l.s - 30, l.s + 20);
-        hazards.push({ type: 'ramp', model: 'car_sedan', s: l.s, x: kx, hl: 2.3, hw: 1.3, rot: 0, alt: par });
+        hazards.push({ type: 'ramp', model: 'car_sedan', s: l.s, x: kx, hl: 2.3 * WRECK_SCALE, hw: 1.3, rot: 0, alt: par });
       } else if (l.kind === 'ramp') {
         // coming back up onto the freeway: a clear lane to land in
         clearHz((h) => h.s > l.s - 5 && h.s < l.s + 50 && side * h.x > -LANE_W);

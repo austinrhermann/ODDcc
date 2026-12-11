@@ -4,7 +4,7 @@
 // the freeway, flood water, vegetation (instanced, with lighter far versions), wrecks
 // (vehicles.js) and their fires (fires.js), plus the litter (litter.js) and set pieces.
 import * as THREE from 'three';
-import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite, deckShape, BLOCK_LEAD, KICK_HW } from './track.js';
+import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite, deckShape, BLOCK_LEAD, KICK_HW, WRECK_SCALE } from './track.js';
 import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
@@ -554,7 +554,7 @@ export class World {
       if (par.alt) continue;
       const cars = [], grown = [];
       const r = mulberry32((par.seed + Math.floor(a) * 31) >>> 0);
-      for (let s = Math.max(a, par.s0 + par.peel); s < Math.min(b, par.s1 - par.peel); s += r.range(6, 11)) {
+      for (let s = Math.max(a, par.s0 + par.peel); s < Math.min(b, par.s1 - par.peel); s += r.range(6, 11) * WRECK_SCALE) {
         if (!r.chance(0.42)) continue;
         const f = frame(s);
         const model = r.weighted({ car_sedan: 6, car_suv: 4, truck: 0.8 });
