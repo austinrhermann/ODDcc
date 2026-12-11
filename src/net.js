@@ -7,7 +7,7 @@ const PREFIX = 'oddcc-race-'; // namespaces our lobby codes on the shared PeerJS
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I to misread
 const CODE_LEN = 5;
 export const MAX_RIDERS = 3;
-export const COLORS = ['yellow', 'blue', 'red'];
+export const COLORS = ['yellow', 'blue', 'orange'];
 const JOIN_TIMEOUT = 12; // s to reach the host before giving up
 
 const makeCode = () => Array.from({ length: CODE_LEN }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');

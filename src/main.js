@@ -488,6 +488,7 @@ const countdownEl = $('countdown');
 let shownCount = '';
 const netEvents = []; // other riders' wrecks landing on this road, handled on the next step
 const rider = { name: 'RIDER', color: 'yellow', ...JSON.parse(localStorage.getItem('oddcc.rider.v1') || '{}') };
+if (!COLORS.includes(rider.color)) rider.color = rider.color === 'red' ? 'orange' : 'yellow'; // red became orange
 const saveRider = () => localStorage.setItem('oddcc.rider.v1', JSON.stringify(rider));
 const RACE_LEVEL = 2; // route A in the lobby is this route number; B and C are harder (ROUTE_STEP)
 const newSeed = () => (Math.random() * 2 ** 31) >>> 0;

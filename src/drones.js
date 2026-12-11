@@ -53,6 +53,8 @@ const LATCH_T = 1.15; // s from the pounce to the rip
 const LATCH_DRAG = 0.35; // share of the bike's speed the tugging drags off each second
 // the timed attacks: mostly crashing drones, now and then a thief
 const THIEF_SHARE = 0.2; // chance a timed attack is a thief (was 0.5)
+const BOT_THIEF_FIRST = [20, 45]; // s into a race before a bot's first thief
+const BOT_THIEF_EVERY = [40, 75]; // s between thieves after a bot's
 const ATTACK_GAP = 0.75; // the route's droneEvery is scaled by this: attacks come more often
 const MAX_FX = 320;
 // the claw and package ride this far (model units) up from where the model hangs them, tucked
@@ -132,7 +134,8 @@ const RIVAL_ALT = 1.9; // metres over the deck: low enough for the courier to ri
 const RIVAL_HIT_LEN = 1.7; // m along the road the bike and the rival overlap in
 const RIVAL_HIT_W = 1.3; // m across
 const RIVAL_STUN = 1.3; // s it wobbles and slows after a hit
-const RIVAL_HIT_KEEP = 0.5; // share of its speed it keeps
+const RIVAL_HIT_KEEP = 0.5; // share of its speed it keeps from a bump at a crawl; a harder hit takes more
+const RIVAL_HEFT = 1.4; // its weight against the bike's (1, up to 1.6 at full speed, 2.8 boosting)
 const RIVAL_SLIP = 0.15; // chance it misjudges a wreck ahead: it holds a line straight into it
 const WRECK_TOP = { car_sedan: 1.6, car_suv: 2.05, truck: 3.5 };
 
@@ -309,6 +312,7 @@ export class Drones {
     if (this.rival) this.list.push(this.rival);
     this.chase = null;
     this.stolen = false;
+    this.bots = []; // RACE: bot bikes ridden here, for thieves to come after
   }
 
   clear() {
@@ -336,7 +340,7 @@ export class Drones {
     const sec = sectionAt(L, P.s);
     const sheltered = sec && (sec.type === SEC.TUNNEL || sec.type === SEC.NARROW);
     const onRoute = P.s > L.rampUpS + 150 && P.s < L.rampDownS - 160;
-    const haveThief = this.list.some((d) => d.kind === 'thief' && d.state !== 'gone');
+    const haveThief = this.list.some((d) => d.kind === 'thief' && !d.victim && d.state !== 'gone');
 
     // ---- thieves also come for a courier who keeps crashing and slows down ----
     this.thiefCooldown -= dt;
@@ -363,13 +367,30 @@ export class Drones {
       else this.nextSpawn = 2; // no room for a crash here: try again a little further on
     }
 
+    // ---- RACE bots (ridden on this browser) get robbed too, on their own timer ----
+    for (const b of this.bots) {
+      const H = (b.robber ||= { stolen: false, chase: null });
+      b.thiefT = (b.thiefT ?? this.rng.range(...BOT_THIEF_FIRST)) - dt;
+      if (b.thiefT > 0 || H.stolen || !b.hasPackage || b.falling || b.hop || b.v < 8) continue;
+      if (b.s < L.rampUpS + 150 || b.s > L.rampDownS - 160 || this.shelteredAt(b.s)) continue;
+      if (this.list.some((d) => d.victim === b && d.state !== 'gone')) continue;
+      b.thiefT = this.rng.range(...BOT_THIEF_EVERY);
+      this.spawnThief(b, []);
+      const d = this.list[this.list.length - 1];
+      d.victim = b;
+      d.holder = H;
+    }
+
     // nav lights: steady, with a double flash every second or so
     this.blink = (this.blink + dt) % 1.2;
     const flash = this.blink < 0.07 || (this.blink > 0.16 && this.blink < 0.23);
     this.lightMats.red.opacity = this.lightMats.green.opacity = flash ? 1 : 0.5;
 
     for (const d of this.list) {
-      if (d.kind === 'thief') this.updateThief(d, dt, P, events, sheltered);
+      if (d.kind === 'thief') {
+        if (d.victim) this.updateThief(d, dt, d.victim, [], this.shelteredAt(d.victim.s));
+        else this.updateThief(d, dt, P, events, sheltered);
+      }
       else if (d.kind === 'crasher') this.updateCrasher(d, dt, P, events);
       this.place(d, dt, P);
     }
@@ -394,6 +415,12 @@ export class Drones {
       return true;
     });
     this.updateFx(dt);
+  }
+
+  /** In a tunnel or narrow chute, where no thief can follow. */
+  shelteredAt(s) {
+    const sec = sectionAt(this.L, s);
+    return !!sec && (sec.type === SEC.TUNNEL || sec.type === SEC.NARROW);
   }
 
   get thiefTop() { return this.L.D.vmax * THIEF_TOP; }
@@ -581,11 +608,12 @@ export class Drones {
     for (const h of this.debris) test(h);
   }
 
-  knockRival(r, side) {
+  knockRival(r, side, m = 1) {
     if (r.stun > 0.4) return;
-    r.v *= RIVAL_HIT_KEEP;
+    // m: the weight of what hit it, relative to its own; boosting into it hits hardest
+    r.v *= Math.max(0.25, RIVAL_HIT_KEEP - 0.12 * (m - 1));
     r.stun = RIVAL_STUN;
-    r.vx = side * 7;
+    r.vx = side * (4 + 4 * m);
     const p = r.g.position;
     for (let i = 0; i < 6; i++) this.sprite(p, { tex: 'puff', color: FX.smoke, size: [0.8, 2.6], max: 0.9, vel: [this.rng.range(-2, 2), this.rng.range(0.5, 2), this.rng.range(-2, 2)], drag: 0.8, opacity: 0.8 });
   }
@@ -597,9 +625,11 @@ export class Drones {
     if (Math.abs(ds) > RIVAL_HIT_LEN || Math.abs(dx) > RIVAL_HIT_W) return;
     if (r.alt - (P.yAir + (P.deckY || 0)) > 2.3 || r.alt < P.yAir + (P.deckY || 0) - 0.5) return;
     const side = Math.sign(dx) || 1;
-    this.knockRival(r, -side);
-    P.kick = side * 3;
-    P.v *= 0.92;
+    const m = 1 + 0.6 * Math.min(1.2, P.v / this.L.D.vmax) + (P.boosting ? 1.2 : 0);
+    this.knockRival(r, -side, m / RIVAL_HEFT * 1.4);
+    // the bike glances off: less the heavier it hit
+    P.kick = side * (2 + 4 * RIVAL_HEFT / (m + RIVAL_HEFT));
+    P.v *= P.boosting ? 0.97 : 0.92;
     events.push({ type: 'bump' });
   }
 
@@ -701,6 +731,7 @@ export class Drones {
   }
 
   updateThief(d, dt, P, events, sheltered) {
+    const H = d.holder || this; // whose package it is after: the courier here, or a bot
     d.t += dt;
     d.flash = (d.flash || 0) + dt;
     d.strobe.visible = (d.flash * THIEF_FLASH) % 1 < 0.5 && d.state !== 'leave';
@@ -773,7 +804,7 @@ export class Drones {
       d.x = Math.sin(d.t * 0.9) * Math.max(0, frameAt(this.L, d.s, this.F).half - 2.2) * (teasing ? 0.6 : 1);
       d.alt += (2.9 - d.alt) * Math.min(1, dt * 1.5);
       d.pitch = 0.22;
-      this.chase.timer -= dt;
+      H.chase.timer -= dt;
       const ds = P.s - d.s, dx = P.x - d.x;
       // it has to get away first, or the grab would be undone on the spot
       if (d.s - P.s > 8 || d.t > 2.5) d.pulled = true;
@@ -782,15 +813,16 @@ export class Drones {
         if (d.pkg) d.pkg.visible = false;
         P.root.updateMatrixWorld(true);
         this.dashes(P.pkg.getWorldPosition(new THREE.Vector3()), 10, 0.7, P, '#fff2a8');
-        this.stolen = false;
-        this.chase = null;
+        H.stolen = false;
+        H.chase = null;
         this.leave(d);
         events.push({ type: 'recovered' });
-      } else if (this.chase.timer <= 0) {
+        if (d.victim) P.flashPackage(); // a bot's: no event reaches the game for it
+      } else if (H.chase.timer <= 0) {
         events.push({ type: 'lost' });
-        this.chase.timer = 0;
+        H.chase.timer = 0;
         // in a RACE the ride goes on: it flies off with the box, and no thief comes again
-        if (this.race) { this.chase = null; this.leave(d); }
+        if (this.race) { H.chase = null; this.leave(d); }
       }
     } else if (d.state === 'leave') {
       d.s += (P.v + 6) * dt;
@@ -802,6 +834,7 @@ export class Drones {
 
   /** The steal: pounce onto the rack, clamp, tug, rip. The courier can't shake it off by now. */
   updateLatch(d, dt, P, events) {
+    const H = d.holder || this;
     // the courier went off the edge (or the hop to a side deck): it misses
     if (P.falling || P.hop || !P.hasPackage) { d.jaw = null; d.clamped = false; this.leave(d); return; }
     const k = Math.min(1, d.t / LATCH_DROP);
@@ -847,8 +880,8 @@ export class Drones {
       d.alt += 0.6; // the rip throws it up and away
       this.dashes(p, 12, 1.1, P, '#ffffff');
       for (let i = 0; i < 5; i++) this.sprite(p, { tex: 'puff', color: FX.smoke, size: [0.5, 1.8], max: 0.7, vel: [this.rng.range(-2, 2), this.rng.range(0, 2), this.rng.range(-2, 2)], drag: 1.5, opacity: 0.7 });
-      this.stolen = true;
-      this.chase = { d, timer: THIEF_TEASE + THIEF_RUN };
+      H.stolen = true;
+      H.chase = { d, timer: THIEF_TEASE + THIEF_RUN };
       events.push({ type: 'stolen' });
     }
   }

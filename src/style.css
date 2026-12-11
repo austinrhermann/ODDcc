@@ -241,3 +241,23 @@ button:hover { filter: brightness(1.1); }
   #phone-wrap { width: 120px; padding: 6px; right: max(26px, calc(env(safe-area-inset-right) + 16px)); top: max(18px, env(safe-area-inset-top)); }
 }
 #btn-race-bots.on { box-shadow: inset 0 0 0 3px var(--acid); color: var(--acid); }
+
+/* the RACE lobby on a phone on its side: rider setup on the left, the three routes big on the right */
+@media (orientation: landscape) and (max-height: 540px) {
+  .gps.lobby { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.5fr); grid-template-rows: auto auto auto auto 1fr auto; column-gap: 16px; row-gap: 1.6dvh; }
+  .lobby .gps-title { grid-column: 1; grid-row: 1; font-size: clamp(20px, 8dvh, 34px); }
+  .lobby-me { grid-column: 1; grid-row: 2; flex-direction: column; align-items: stretch; gap: 1.6dvh; }
+  .lobby-me #race-name { width: 100%; box-sizing: border-box; }
+  .riders { justify-content: space-between; }
+  .rider { width: auto; flex: 1; max-width: 21dvh; }
+  .lobby-row { grid-column: 1; grid-row: 3; flex-wrap: wrap; gap: 8px; }
+  .lobby-list { flex-basis: 100%; font-size: clamp(12px, 4dvh, 18px); }
+  .lobby-row .gps-btn { flex: 1; display: flex; justify-content: center; font-size: clamp(14px, 5dvh, 22px); padding: 4px 8px; }
+  .lobby-status { grid-column: 1; grid-row: 4; font-size: clamp(10px, 3dvh, 13px); }
+  .lobby .gps-routes { grid-column: 2; grid-row: 1 / 6; min-height: 0; border-top: 0; border-bottom: 0; border-left: 2px solid var(--blue); }
+  .lobby .route-card { padding: 1dvh 6px; gap: 1dvh; }
+  .lobby .route-card .letter { font-size: clamp(18px, 7dvh, 30px); }
+  .lobby .route-card .stat { font-size: clamp(10px, 3.4dvh, 15px); }
+  .lobby .gps-foot { grid-column: 1 / -1; grid-row: 6; }
+  .lobby .gps-foot .gps-btn { font-size: clamp(16px, 6dvh, 26px); }
+}

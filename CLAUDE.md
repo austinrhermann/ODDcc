@@ -125,7 +125,9 @@ URL parameters:
   `(level, seed, pick)` on each browser, so the worlds match. Races have no rival drone and no time
   limit (`drones.setLevel(L, seed, true)`). Thieves and crashers come for each rider on their own
   screen; a thief that gets away leaves you riding on without the box. A crasher's wreck is sent to the others
-  (`addWreck`). Bikes are solid to each other; the rider who swerves in tells the other browser how
+  (`addWreck`). Rider colours are yellow, blue and orange. Bikes are solid to each other and push by
+  weight (`heft`: speed adds to it, a boost most): riding alongside and steering in carries the other
+  bike sideways (`lean`), a swerve knocks it (`impact`); the rider who swerves in tells the other browser how
   hard it was shoved (`bash` message), since that browser sees the contact late. The host keeps the
   finish order; the podium ranks by points (`PLACE_PTS` in race.js, less `NO_PACKAGE` for finishing
   without the package), then by time.
@@ -133,7 +135,8 @@ URL parameters:
     guest who joins takes a bot's place. The host rides them with the real `Player` physics and an
     AI input (`Race.botInput`: clearest line past wrecks, holes and broken edges, slows for bends,
     boosts on straights) and sends their reports with `net.sendAs`, so guests see them as riders.
-    They keep riding during the host's podium (`tickBots`). Solo testing still needs the PeerJS server.
+    They keep riding during the host's podium (`tickBots`). Thieves come for bots too (`drones.bots`; each
+    bot's theft is kept on `bike.robber`, the courier's on `drones.chase`). Solo testing still needs the PeerJS server.
   - Test with two Browser pane tabs: one clicks RACE, the other opens `?race=CODE`. A background tab
     is throttled, so feed a ghost's `net` state by hand to check how it looks.
 
