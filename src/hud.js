@@ -17,16 +17,23 @@ const TURN_LEVELS = [[0, 0], [0.12, 0.35], [0.45, 0.75], [0.95, Math.PI / 2], [1
 const TURN_MIN = 0.12; // rad the road must swing from where you're heading to count as a bend
 const TURN_TIGHT = 0.028; // rad per m: a bend sharper than this (radius under ~35 m) gets a tight elbow
 const CRT_STEP = 9; // m ridden between arrow refreshes (at 30 m/s about 3 a second)
-const CRT_IDLE = 1.2; // s: it refreshes at least this often, even stopped
+const CRT_IDLE = 0.6; // s: it refreshes at least this often, even stopped (the clock keeps ticking)
 const CRT_FADE = 0.35; // s the last frame glows on after a refresh
-const CRT_ROLL = 0.12; // s the refresh's bright band takes to wipe down
+const CRT_ROLL = 0.14; // s the refresh's bright band takes to wipe down the screen
+const CRT_GLOW = 0.4; // how much light bleeds off everything lit
+const CRT_LINES = 0.3; // how dark the scanlines are
 const GREY = ['#4f4f4f', '#5c5c5c', '#b9b9b9'];
 
 /** The 0-MEGA courier phone: drawn to a canvas used both as the 2D HUD and on the 3D handlebar phone. */
 export class Hud {
   constructor(assets) {
     this.canvas = document.getElementById('phone');
-    this.g = this.canvas.getContext('2d');
+    this.out = this.canvas.getContext('2d');
+    // the screen works like a slow CRT: each refresh is drawn into one of two frames, and the phone
+    // shows the newest with the last one dying away on the phosphor (see composite)
+    this.frames = [0, 1].map(() => Object.assign(document.createElement('canvas'), { width: this.canvas.width, height: this.canvas.height }));
+    this.blur = Object.assign(document.createElement('canvas'), { width: this.canvas.width >> 2, height: this.canvas.height >> 2 });
+    this.g = this.frames[0].getContext('2d');
     this.logo = assets.img.ui_logo;
     this.arrow = assets.img.ui_arrow;
     this.texture = new THREE.CanvasTexture(this.canvas);
@@ -64,10 +71,22 @@ export class Hud {
     if (this.alarmT > 0) this.alarmT -= dt;
     this.wrap.classList.toggle('alarm', this.chased);
     this.acc += dt;
-    if (st.L && st.P) this.tickCrt(st.L, st.P, dt);
-    if (this.acc > 1 / 15 || (this.alarmT > 0 && this.acc > 1 / 30)) {
-      this.acc = 0;
+    this.crtT = (this.crtT || 0) + dt;
+    // a new frame every CRT_STEP m ridden (the stolen alarm runs at its own boil rate)
+    const due = st.L && st.P ? this.tickCrt(st.L, st.P, dt) : this.crtT > CRT_IDLE;
+    this.alarmAcc = (this.alarmAcc || 0) + dt;
+    const alarm = this.alarmT > 0 && this.alarmAcc > 1 / 30;
+    if (due || alarm) {
+      this.alarmAcc = 0;
+      this.frames.reverse();
+      this.g = this.frames[0].getContext('2d');
       this.draw(st);
+      this.phosphor(this.frames[0]);
+      this.crtT = this.alarmT > 0 ? CRT_ROLL : 0; // the alarm has no roll: it's redrawn too often
+    }
+    if (this.acc > 1 / 15) {
+      this.acc = 0;
+      this.composite();
       this.texture.needsUpdate = true;
     }
     this.drawSpeedLines(st);
@@ -121,8 +140,7 @@ export class Hud {
   tickCrt(L, P, dt) {
     const moved = this.crtS === undefined ? CRT_STEP : Math.abs(P.s - this.crtS);
     this.crtIdle = (this.crtIdle || 0) + dt;
-    this.crtT = (this.crtT || 0) + dt;
-    if (moved < CRT_STEP && this.crtIdle < CRT_IDLE && this.shown) return;
+    if (moved < CRT_STEP && this.crtIdle < CRT_IDLE && this.shown) return false;
     this.crtS = P.s;
     this.crtIdle = 0;
     const want = this.turnFrame(L, P);
@@ -133,13 +151,12 @@ export class Hud {
     next.far = cur.far + Math.sign(want.far - cur.far); // the stem shortens a step at a time too
     if (!next.level) next.dir = 0;
     const key = `${next.dir}${next.level}${next.tight}${next.s}${next.far}`;
-    if (key === this.shownKey) return;
-    this.ghost = this.crt && this.crt.key;
-    [this.crtPrev, this.crt] = [this.crt, this.crtPrev];
-    this.crt = this.paintArrow(this.crt, next, key);
-    this.shown = next;
-    this.shownKey = key;
-    this.crtT = 0;
+    if (key !== this.shownKey) {
+      this.crt = this.paintArrow(this.crt, next, key);
+      this.shown = next;
+      this.shownKey = key;
+    }
+    return true;
   }
 
   /** One arrow frame, drawn once into its own little canvas: the REF ui_arrow's yellow brush stroke. */
@@ -189,34 +206,64 @@ export class Hud {
       g.moveTo(qx, qy); g.lineTo(hx, hy);
     }
     g.stroke();
-    // scanlines across the lit stroke
     g.shadowBlur = 0;
-    g.globalCompositeOperation = 'destination-out';
-    g.fillStyle = 'rgba(0,0,0,0.32)';
-    for (let sy = 0; sy < c.height; sy += 3) g.fillRect(0, sy, c.width, 1);
-    g.globalCompositeOperation = 'source-over';
     return c;
   }
 
-  /** The arrow panel: this frame, the last one dying away on the phosphor, and the refresh's roll. */
   drawCrt(g, W) {
-    const t = this.crtT || 0;
-    const x = W / 2 - 60, y = 1;
-    if (this.crtPrev && t < CRT_FADE) { g.globalAlpha = 0.5 * (1 - t / CRT_FADE); g.drawImage(this.crtPrev, x, y); }
-    if (this.crt) {
-      // a fresh frame comes up bright and settles; a faint flicker the rest of the time
-      g.globalAlpha = t < 0.06 ? 1 : 0.86 + 0.1 * Math.sin(performance.now() / 23);
-      g.drawImage(this.crt, x + (t < 0.06 ? 1.5 : 0), y);
-    }
+    if (this.crt) g.drawImage(this.crt, W / 2 - 60, 1);
+  }
+
+  /** Bakes the tube into a fresh frame: a soft glow bleeding off everything lit, then scanlines. */
+  phosphor(c) {
+    const g = c.getContext('2d'), W = c.width, H = c.height;
+    const b = this.blur.getContext('2d');
+    b.clearRect(0, 0, this.blur.width, this.blur.height);
+    b.drawImage(c, 0, 0, this.blur.width, this.blur.height); // a quarter size and back up is a cheap blur
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = CRT_GLOW;
+    g.imageSmoothingEnabled = true;
+    g.drawImage(this.blur, 0, 0, W, H);
+    g.globalCompositeOperation = 'source-over';
     g.globalAlpha = 1;
-    // the roll bar: a bright band wiping down the panel as it redraws
+    g.fillStyle = `rgba(0,0,0,${CRT_LINES})`;
+    for (let y = 0; y < H; y += 3) g.fillRect(0, y, W, 1);
+    // the tube's corners fall off
+    const v = g.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, H * 0.62);
+    v.addColorStop(0, 'rgba(0,0,0,0)');
+    v.addColorStop(1, 'rgba(0,0,0,0.45)');
+    g.fillStyle = v;
+    g.fillRect(0, 0, W, H);
+    g.restore();
+  }
+
+  /** What the phone shows each tick: the newest frame, the last one's afterglow, the refresh roll. */
+  composite() {
+    const o = this.out, W = this.canvas.width, H = this.canvas.height;
+    const t = this.crtT || 0;
+    const [cur, prev] = this.frames;
+    o.globalCompositeOperation = 'source-over';
+    // a fresh frame comes up bright and a hair off; then a faint flicker
+    o.globalAlpha = 1;
+    o.fillStyle = '#000';
+    o.fillRect(0, 0, W, H);
+    o.globalAlpha = t < 0.07 ? 1 : 0.88 + 0.08 * Math.sin(performance.now() / 23);
+    o.drawImage(cur, t < 0.07 ? 1.5 : 0, 0);
+    if (t < CRT_FADE) {
+      o.globalCompositeOperation = 'lighter';
+      o.globalAlpha = 0.4 * (1 - t / CRT_FADE);
+      o.drawImage(prev, 0, 0);
+      o.globalCompositeOperation = 'source-over';
+    }
+    o.globalAlpha = 1;
     if (t < CRT_ROLL) {
-      const by = y + (t / CRT_ROLL) * 96;
-      const gr = g.createLinearGradient(0, by - 14, 0, by + 2);
+      const by = (t / CRT_ROLL) * H;
+      const gr = o.createLinearGradient(0, by - 40, 0, by + 4);
       gr.addColorStop(0, 'rgba(212,226,28,0)');
-      gr.addColorStop(1, 'rgba(212,226,28,0.22)');
-      g.fillStyle = gr;
-      g.fillRect(22, by - 14, W - 44, 16);
+      gr.addColorStop(1, 'rgba(212,226,28,0.16)');
+      o.fillStyle = gr;
+      o.fillRect(0, by - 40, W, 44);
     }
   }
 
