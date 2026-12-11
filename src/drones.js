@@ -31,6 +31,9 @@ const MAX_FX = 320;
 // the claw and package ride this far (model units) up from where the model hangs them, tucked
 // in under the body; the claw's reel-in animation starts from here
 const CLAW_UP = 1.9;
+// a thief snaps its claw open and shut the whole time it's after you, and strobes yellow
+const CLAP_SPEED = 4; // the jaws' close-and-open, this many times the model's own grab speed (about 2 claps a second)
+const THIEF_FLASH = 3.2; // yellow flashes a second
 // the rival races the courier (see paceRival)
 const RIVAL_BACK = 10; // m behind the courier while it waits on their tail at the start
 const RIVAL_PACE = 0.96; // its cruising speed, as a share of the bike's top speed
@@ -156,6 +159,8 @@ export class Drones {
     this.spinClip = new THREE.AnimationClip('spin', -1, clip.tracks.filter((t) => t.name.startsWith('prop_')));
     const claw = new THREE.AnimationClip('claw', -1, clip.tracks.filter((t) => /^(Ropeup|rail)/.test(t.name)));
     this.clawClip = THREE.AnimationUtils.subclip(claw, 'claw', 22, 45, FPS);
+    // the jaws alone (rail, rail002), run back and forth: the thief's clapping
+    this.clapClip = new THREE.AnimationClip('clap', -1, this.clawClip.tracks.filter((t) => t.name.startsWith('rail')));
     // hang the claw and package closer to the body: lift the rope's rest pose and squeeze the reel-in
     // animation so it starts there and still ends tucked up under the drone
     const rope = this.src.getObjectByName('Ropeup');
@@ -216,7 +221,10 @@ export class Drones {
     pool.rotation.x = -Math.PI / 2;
     pool.renderOrder = 3;
     this.scene.add(g, blob, pool);
-    return { g, m, mixer, claw, pkg, blob, pool, spin };
+    const clap = mixer.clipAction(this.clapClip);
+    clap.setLoop(THREE.LoopPingPong);
+    clap.timeScale = CLAP_SPEED;
+    return { g, m, mixer, claw, clap, pkg, blob, pool, spin };
   }
 
   /** race: a RACE (multiplayer) ride: no rival drone and no thieves, only crashing drones. */
@@ -496,6 +504,12 @@ export class Drones {
       x: front ? this.rng.range(-half + 2, half - 2) : P.x + this.rng.range(-5, 5), alt: 12, grab: 0, t: 0,
       v: P.v, yaw: front ? Math.PI : 0,
     };
+    d.clap.play();
+    d.strobeMat = glowMaterial('#ffd21a', 1);
+    d.strobe = glowSprite(d.strobeMat, 3.8 * DRONE_SIZE);
+    d.strobe.position.set(0, 0.3 * DRONE_SIZE, 0);
+    d.strobe.renderOrder = 7;
+    d.g.add(d.strobe);
     this.list.push(d);
     events.push({ type: 'thief' });
   }
@@ -552,6 +566,8 @@ export class Drones {
 
   updateThief(d, dt, P, events, sheltered) {
     d.t += dt;
+    d.flash = (d.flash || 0) + dt;
+    d.strobe.visible = (d.flash * THIEF_FLASH) % 1 < 0.5 && d.state !== 'leave';
     const top = this.thiefTop;
     if (d.state === 'approach') {
       // ahead: faces the courier and drifts back toward them, riding just under their pace so the
@@ -587,6 +603,7 @@ export class Drones {
         if (d.pkg) d.pkg.visible = true;
         d.state = 'escape';
         d.t = 0;
+        d.clap.stop(); // jaws shut on the package
         this.stolen = true;
         this.chase = { d, timer: THIEF_TEASE + THIEF_RUN };
         events.push({ type: 'stolen' });
@@ -632,6 +649,7 @@ export class Drones {
   leave(d) {
     d.state = 'leave';
     d.claw.stop();
+    d.clap.stop();
   }
 
   updateCrasher(d, dt, P, events) {
