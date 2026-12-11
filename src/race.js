@@ -229,6 +229,8 @@ export class Race {
     else if (A.done) inp = { steer: THREE.MathUtils.clamp(-b.x * 0.6 - b.xdot * 0.12, -1, 1), gas: b.v < 20, brake: b.v > 26, auto: true };
     else inp = this.botInput(g, b, A, L);
     b.update(dt, inp, this.drones.debrisHazards);
+    // its knocks throw sparks too, where they can be seen
+    if (b.root.visible) for (const ev of b.events) if (ev.type === 'crash' || ev.type === 'bump') this.drones.impactFx(b, -Math.sign(b.kick), ev.type === 'crash' ? 1 : 0.6);
     b.events.length = 0;
     b.root.visible = Math.abs(b.s - (this.localS ?? b.s)) < 220;
     if (b.boosting && b.root.visible && dt > 0) this.drones.exhaust(b.exhaustPos, b.F.fwd, b.v, dt, `ex${b.root.id}`);
@@ -306,6 +308,7 @@ export class Race {
       g.cool = BASH_COOL;
       const { kA, kB } = this.impact(b, o, side, rel, b.xdot + b.kick, vO);
       b.kick = kA;
+      if (b.root.visible) this.drones.impactFx(b, -side, Math.min(1, Math.abs(kB) / 15));
       const h = Math.abs(ds) > 0.8 ? this.rearEnd(b, o, ds) : null;
       if (h?.front === b) this.shove(b, h);
       if (og.bot) {
@@ -414,7 +417,7 @@ export class Race {
       } else if (h?.front === b) this.net.send({ t: 'bash', to: id, k: r2(h.k), dv: r2(h.dv) });
       else if (mine >= theirs && rel > 0.5) this.net.send({ t: 'bash', to: id, k: r2(kB) });
       const hard = Math.max(Math.abs(kA), Math.abs(kB), h ? Math.abs(h.k) : 0) > BASH_HARD;
-      events.push({ type: 'bash', hard });
+      events.push({ type: 'bash', hard, at: h ? 0 : -side });
     }
   }
 
@@ -434,7 +437,7 @@ export class Race {
       if (m.dv) this.P.v = Math.min(this.P.v + m.dv, this.P.vmax + 10); // rammed from behind
       const g = this.ghosts.get(m.from);
       if (g) g.cool = BASH_COOL;
-      this.pending = { type: 'bash', hard: Math.abs(m.k) > 6 };
+      this.pending = { type: 'bash', hard: Math.abs(m.k) > BASH_HARD, at: -Math.sign(m.k) };
     } else if (m.t === 'fin') {
       if (this.net.isHost) this.record(m.from, m.time, m.pkg !== false);
     } else if (m.t === 'res') {

@@ -53,8 +53,8 @@ const LATCH_T = 1.15; // s from the pounce to the rip
 const LATCH_DRAG = 0.35; // share of the bike's speed the tugging drags off each second
 // the timed attacks: mostly crashing drones, now and then a thief
 const THIEF_SHARE = 0.2; // chance a timed attack is a thief (was 0.5)
-const BOT_THIEF_FIRST = [20, 45]; // s into a race before a bot's first thief
-const BOT_THIEF_EVERY = [40, 75]; // s between thieves after a bot's
+const BOT_THIEF_FIRST = [40, 80]; // s into a race before a bot's first thief
+const BOT_THIEF_EVERY = [70, 120]; // s between thieves after a bot's
 const ATTACK_GAP = 0.75; // the route's droneEvery is scaled by this: attacks come more often
 const MAX_FX = 320;
 // the claw and package ride this far (model units) up from where the model hangs them, tucked
@@ -328,6 +328,7 @@ export class Drones {
 
   update(dt, t, P, events) {
     const L = this.L;
+    this.local = P; // the courier ridden on this browser (effects for it can be drawn first-person)
     if (!L) return;
     // ---- rival drone: races the courier ----
     const r = this.rival;
@@ -340,7 +341,8 @@ export class Drones {
     const sec = sectionAt(L, P.s);
     const sheltered = sec && (sec.type === SEC.TUNNEL || sec.type === SEC.NARROW);
     const onRoute = P.s > L.rampUpS + 150 && P.s < L.rampDownS - 160;
-    const haveThief = this.list.some((d) => d.kind === 'thief' && !d.victim && d.state !== 'gone');
+    // one thief in the air at a time, whoever it's after: several at once is too much to follow (and to draw)
+    const haveThief = this.list.some((d) => d.kind === 'thief' && d.state !== 'gone');
 
     // ---- thieves also come for a courier who keeps crashing and slows down ----
     this.thiefCooldown -= dt;
@@ -373,7 +375,7 @@ export class Drones {
       b.thiefT = (b.thiefT ?? this.rng.range(...BOT_THIEF_FIRST)) - dt;
       if (b.thiefT > 0 || H.stolen || !b.hasPackage || b.falling || b.hop || b.v < 8) continue;
       if (b.s < L.rampUpS + 150 || b.s > L.rampDownS - 160 || this.shelteredAt(b.s)) continue;
-      if (this.list.some((d) => d.victim === b && d.state !== 'gone')) continue;
+      if (haveThief || this.list.some((d) => d.kind === 'thief' && d.state !== 'gone')) continue;
       b.thiefT = this.rng.range(...BOT_THIEF_EVERY);
       this.spawnThief(b, []);
       const d = this.list[this.list.length - 1];
@@ -630,7 +632,7 @@ export class Drones {
     // the bike glances off: less the heavier it hit
     P.kick = side * (2 + 4 * RIVAL_HEFT / (m + RIVAL_HEFT));
     P.v *= P.boosting ? 0.97 : 0.92;
-    events.push({ type: 'bump' });
+    events.push({ type: 'rival-bump', at: -side, hard: m > 2 });
   }
 
   place(d, dt, P) {
@@ -887,10 +889,41 @@ export class Drones {
   }
 
   /**
+   * A hit: a spray of sparks and a burst of cartoon dashes where `bike` was struck, on its `side`
+   * (-1 left, +1 right; 0 dead ahead), k from 0 (a scrape) to 1 (a slam). For the courier seen from
+   * the handlebars it's drawn just in front of the camera instead, so it's seen in first person too.
+   */
+  impactFx(bike, side, k = 0.5) {
+    const cam = this.cam;
+    const F = bike.F || frameAt(this.L, bike.s, {});
+    let p, near = false;
+    if (bike === this.local && this.fpv > 0.5 && cam) {
+      near = true;
+      const fwd = new THREE.Vector3(0, 0, -1).transformDirection(cam.matrixWorld);
+      const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+      p = cam.position.clone().addScaledVector(fwd, 1.7).addScaledVector(right, side * 0.6);
+      p.y -= 0.2;
+    } else {
+      p = bike.root.position.clone().addScaledVector(F.right, side * 0.5);
+      p.y += 0.85;
+      if (!side) p.addScaledVector(F.fwd, 1);
+    }
+    const sc = near ? 0.35 : 1;
+    const ride = F.fwd.clone().multiplyScalar(bike.v * 0.9);
+    const n = Math.round(5 + 12 * k);
+    for (let i = 0; i < n; i++) {
+      const v = new THREE.Vector3(this.rng.range(-1, 1) + side * this.rng.range(1, 3), this.rng.range(1, 4), this.rng.range(-1.5, 1.5))
+        .multiplyScalar(sc * (2 + 3 * k)).add(ride);
+      this.sprite(p, { tex: 'pixel', color: this.rng.pick(['#fff6c8', '#ffd21a', '#ff9a2a']), size: [0.12 * sc, 0.05 * sc], max: this.rng.range(0.2, 0.45), vel: v.toArray(), gravity: 14 * sc });
+    }
+    if (k > 0.15) this.dashes(p, Math.round(4 + 6 * k), (0.35 + 0.35 * k) * sc, bike, '#ffffff', sc);
+  }
+
+  /**
    * Cartoon speed dashes bursting out round a point, in the plane of the screen and carried along
    * with the courier so they stay round the bike.
    */
-  dashes(p, n, r, P, color) {
+  dashes(p, n, r, P, color, sc = 1) {
     const cam = this.cam;
     if (!cam) return;
     const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
@@ -901,8 +934,8 @@ export class Drones {
       const a = (i / n) * Math.PI * 2 + this.rng.range(-0.3, 0.3);
       const dir = right.clone().multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a));
       const q = p.clone().addScaledVector(dir, r);
-      const v = dir.multiplyScalar(this.rng.range(5, 8)).add(ride);
-      this.sprite(q, { tex: 'dash', color, size: [0.55, 0.3], aspect: 4, rot: a, max: 0.28, vel: v.toArray(), opacity: 1 });
+      const v = dir.multiplyScalar(this.rng.range(5, 8) * sc).add(ride);
+      this.sprite(q, { tex: 'dash', color, size: [0.55 * sc, 0.3 * sc], aspect: 4, rot: a, max: 0.28, vel: v.toArray(), opacity: 1 });
     }
   }
 
@@ -1058,7 +1091,7 @@ export class Drones {
     s.position.copy(p);
     mat.rotation = o.rot ?? this.rng.range(0, Math.PI * 2);
     s.renderOrder = 4;
-    this.addFx({ obj: s, vel: o.vel ? new THREE.Vector3(...o.vel) : null, drag: o.drag || 0, size: o.size, aspect: o.aspect, max: o.max, opacity: o.opacity ?? 1, fadeIn: o.fadeIn || 0 });
+    this.addFx({ obj: s, vel: o.vel ? new THREE.Vector3(...o.vel) : null, drag: o.drag || 0, gravity: o.gravity || 0, size: o.size, aspect: o.aspect, max: o.max, opacity: o.opacity ?? 1, fadeIn: o.fadeIn || 0 });
   }
 
   addFx(p) {

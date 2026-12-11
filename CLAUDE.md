@@ -159,6 +159,10 @@ These are already in place; keep them working.
   - All shaders compile on the loading screen (`warmShaders` in main.js), so nothing compiles
     mid-ride. A new material created after boot should go through `toonify` or be added to
     `MATERIALS`.
+  - The warm-up also stands in batched meshes (litter, wrecks, tinted and plain), the RACE riders in
+    every paint, and uploads the effect textures. Set a material's `side` before boot, never when a
+    chunk builds: changing it recompiles the shader mid-ride. A bot race start should compile 0 new
+    programs (`renderer.info.programs.length` before and after `#btn-race-go`).
   - Shadows use `PCFShadowMap`. three r187 removed `PCFSoftShadowMap` and swaps it at the first
     shadow render, which recompiles every shader.
 - **Typical cost.** Level 6, seed 1234, desktop at 2560×1440: ~310 draw calls, ~350k triangles

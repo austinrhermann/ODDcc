@@ -102,6 +102,10 @@ export class World {
     this.crossObjs = new Map();
     this.blockObjs = new Map(); // the dense city blocks around the on- and off-ramp loops
     this.mats = this.makeMaterials();
+    // these are drawn from both sides wherever they're used: set it once here, before the shaders are
+    // warmed, rather than when the first chunk builds (a change of side recompiles the shader mid-ride)
+    const M = this.mats;
+    for (const m of [M.road, M.road2, ...M.cross.roads, M.water, M.roofTop, ...M.blds]) if (m) m.side = THREE.DoubleSide;
     this.mossGeos = this.makeMossGeos();
     this.protos = this.makeProtos();
     this.tmp = {};

@@ -338,7 +338,7 @@ export function vehicleGeometry(type, paint) {
 }
 
 let mat = null;
-function vehicleMaterial() {
+export function vehicleMaterial() {
   if (mat) return mat;
   mat = toonify(new THREE.MeshLambertMaterial({ map: atlasTexture(), alphaTest: 0.5, side: THREE.DoubleSide }));
   return mat;

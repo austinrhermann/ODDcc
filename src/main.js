@@ -8,6 +8,7 @@ import { Lighting, PRESETS, loadSettings, saveSettings } from './lighting.js';
 import { generateLevel, SEC, frameAt } from './track.js';
 import { World } from './world.js';
 import { Player } from './player.js';
+import { vehicleMaterial } from './vehicles.js';
 import { Drones } from './drones.js';
 import { BoostFlame, Fires } from './fires.js';
 import { CameraRig, CAM_DEFAULTS } from './camera.js';
@@ -212,6 +213,16 @@ async function warmShaders() {
   const stand = (m, kind) => {
     if (seen.has(m.uuid + kind)) return;
     seen.add(m.uuid + kind);
+    if (kind === 'batch') {
+      // batched meshes (litter, wrecks) compile their own shader variant
+      for (const tint of [false, true]) {
+        const bm = new THREE.BatchedMesh(1, geo.attributes.position.count, geo.index.count, m);
+        const id = bm.addInstance(bm.addGeometry(geo));
+        if (tint) bm.setColorAt(id, new THREE.Color(1, 1, 1)); // litter tints each piece: its own variant
+        g.add(bm);
+      }
+      return;
+    }
     g.add(kind === 'sprite' ? new THREE.Sprite(m) : kind === 'inst' ? new THREE.InstancedMesh(geo, m, 1)
       : kind === 'points' ? new THREE.Points(geo, m) : new THREE.Mesh(geo, m));
   };
@@ -219,7 +230,10 @@ async function warmShaders() {
     if (m.isSpriteMaterial) stand(m, 'sprite');
     else { stand(m, 'mesh'); stand(m, 'inst'); }
   }
+  stand(vehicleMaterial(), 'batch');
+  stand(vehicleMaterial(), 'mesh');
   scene.traverse((o) => {
+    if (o.isBatchedMesh && o.material) { stand(o.material, 'batch'); return; }
     if (!o.material || o.isSkinnedMesh || o.isBatchedMesh) return;
     const kind = o.isSprite ? 'sprite' : o.isInstancedMesh ? 'inst' : o.isPoints ? 'points' : o.isMesh ? 'mesh' : null;
     if (kind) for (const m of [].concat(o.material)) stand(m, kind);
@@ -228,12 +242,25 @@ async function warmShaders() {
   for (const m of [...fires.flames, ...fires.halos]) stand(m, 'sprite');
   stand(fires.pool, 'mesh');
   stand(new THREE.SpriteMaterial({ map: drones.tex.puff, transparent: true, depthWrite: false }), 'sprite');
+  stand(new THREE.SpriteMaterial({ map: drones.tex.dash, transparent: true, depthWrite: false }), 'sprite');
   g.traverse((o) => { o.frustumCulled = false; o.castShadow = o.receiveShadow = !o.isSprite; });
+  // RACE riders: animated (skinned) models the boxes above can't stand in for, in every paint, so
+  // their shaders and shadow shaders are ready before a race starts rather than compiling at the line
+  const riders = COLORS.map((c) => {
+    const b = new Player(scene, { scene: cloneSkinned(race.template), animations: race.animations }, { remote: true });
+    paintRider(b.model, c);
+    b.root.position.copy(rig.cam.position).add(new THREE.Vector3(0, -1, -4).applyQuaternion(rig.cam.quaternion));
+    b.root.traverse((o) => { o.frustumCulled = false; });
+    return b;
+  });
   scene.add(g);
+  // and every effect texture goes up to the GPU now, not the first time it's drawn
+  for (const t of Object.values(drones.tex)) renderer.initTexture(t);
   await renderer.compileAsync(scene, rig.cam);
   renderer.render(scene, rig.cam);
   scene.remove(g);
-  g.traverse((o) => o.isInstancedMesh && o.dispose());
+  for (const b of riders) { scene.remove(b.root); if (b.pkgGlow) scene.remove(b.pkgGlow); }
+  g.traverse((o) => (o.isInstancedMesh || o.isBatchedMesh) && o.dispose());
   geo.dispose();
 }
 
@@ -351,6 +378,7 @@ function loop(now) {
   lighting.follow(shadowFocus.lerpVectors(player.root.position, rig.look, 0.6));
   updateCutout(e);
   fpvK = e;
+  drones.fpv = e;
   hud.setFpv(e);
   hud.update(state === 'play' ? dt : 0, {
     L, P: player, time: t, rivalS: drones.rival ? drones.rival.s : 0, chase: drones.chase, drones, fpv: e,
@@ -401,6 +429,7 @@ function outroDrive() {
   return { steer, gas: player.v < OUTRO_SPEED, brake: player.v > OUTRO_SPEED + 4, boost: false, auto: true };
 }
 
+let scrapeT = 0;
 function step(dt) {
   // after the delivery the courier rides the off-ramp on their own for the closing shot
   const auto = pendingEnd === 'done' || opening;
@@ -414,6 +443,9 @@ function step(dt) {
   if (auto && player.v < OUTRO_SPEED) player.v = Math.min(OUTRO_SPEED, player.v + 12 * dt);
   updateBoostButton();
   if (player.skid.rear > 0.25) drones.tireSmoke(player.rearPos, player.skid.rear, dt);
+  // grinding along a barrier throws a steady trickle of sparks
+  scrapeT -= dt;
+  if (player.scrape && player.v > 8 && scrapeT <= 0) { scrapeT = 0.07; drones.impactFx(player, -player.scrape, 0); }
   if (player.boosting) drones.exhaust(player.exhaustPos, player.F.fwd, player.v, dt);
   for (const p of world.litter.update(dt, player)) {
     if (p.cls.wake === 0 || p.name === 'ribs' || p.name === 'skull') drones.dust(p, player.v);
@@ -429,8 +461,8 @@ function step(dt) {
   for (const ev of [...player.events, ...events]) {
     switch (ev.type) {
       // the world tells the story: no pop-up text during the ride
-      case 'crash': rig.shake = 1; break;
-      case 'bump': rig.shake = Math.max(rig.shake, 0.35); break;
+      case 'crash': rig.shake = 1; drones.impactFx(player, -Math.sign(player.kick) * 0.5, 1); break;
+      case 'bump': rig.shake = Math.max(rig.shake, 0.35); drones.impactFx(player, -Math.sign(player.kick), 0.6); break;
       case 'fall': rig.shake = 0.5; break;
       case 'latched': rig.shake = Math.max(rig.shake, 0.35); break;
       case 'tug': rig.shake = Math.max(rig.shake, 0.25); break;
@@ -442,8 +474,8 @@ function step(dt) {
         // the other riders get this wreck on their road too
         if (raceMode && !ev.remote) net?.send({ t: 'wreck', s: Math.round(ev.s * 10) / 10, x: Math.round(ev.x * 100) / 100 });
         break;
-      case 'bash': rig.shake = Math.max(rig.shake, ev.hard ? 0.6 : 0.3); break;
-      case 'bump': rig.shake = Math.max(rig.shake, 0.4); break;
+      case 'bash': rig.shake = Math.max(rig.shake, ev.hard ? 0.6 : 0.3); drones.impactFx(player, ev.at ?? -Math.sign(player.kick), ev.hard ? 1 : 0.55); break;
+      case 'rival-bump': rig.shake = Math.max(rig.shake, 0.4); drones.impactFx(player, ev.at, ev.hard ? 1 : 0.6); break;
       case 'hit-by-drone': if (player.invuln <= 0) player.crash({ type: 'debris' }, 0); break;
       default: break;
     }
