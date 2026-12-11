@@ -430,8 +430,11 @@ function step(dt) {
       case 'crash': rig.shake = 1; break;
       case 'bump': rig.shake = Math.max(rig.shake, 0.35); break;
       case 'fall': rig.shake = 0.5; break;
-      case 'stolen': rig.shake = 0.4; break;
-      case 'lost': endRun('lost'); break;
+      case 'latched': rig.shake = Math.max(rig.shake, 0.35); break;
+      case 'tug': rig.shake = Math.max(rig.shake, 0.25); break;
+      case 'stolen': rig.shake = 0.5; break;
+      case 'recovered': player.flashPackage(); rig.shake = Math.max(rig.shake, 0.2); break;
+      case 'lost': if (!raceMode) endRun('lost'); break; // in a RACE you ride on without it, and pay in points
       case 'impact':
         rig.shake = Math.max(rig.shake, ev.remote ? 0.4 : 0.9);
         // the other riders get this wreck on their road too
@@ -465,7 +468,7 @@ function step(dt) {
 
   if (!pendingEnd) {
     if (t >= L.timeLimit && !raceMode) endRun('time');
-    if (player.s >= L.exitS) { if (raceMode) race.finish(t); endRun('done'); }
+    if (player.s >= L.exitS) { if (raceMode) race.finish(t, player.hasPackage); endRun('done'); }
   } else {
     endTimer -= dt;
     if (endTimer <= 0 || (pendingEnd === 'done' && player.s >= L.endS)) finishEnd();
@@ -650,13 +653,14 @@ function showPodium() {
   state = 'podium';
   show('podium');
   const PLACE = ['1ST', '2ND', '3RD'];
-  const rows = race.order.map((o) => ({ id: o.id, time: o.time }));
+  const rows = race.standings();
   for (const p of race.players || []) if (!rows.some((q) => q.id === p.id)) rows.push({ id: p.id, wait: true });
   $('podium-list').innerHTML = rows.slice(0, 3).map((q, i) => `<div class="podium-row${q.wait ? ' wait' : ''}">
     <span class="place mega-run">${megaWords(q.wait ? '-' : PLACE[i])}</span>
     <i class="dot" style="background:${RIDER_HEX[race.colorOf(q.id)]}"></i>
     <span class="name mega-run">${megaWords(race.nameOf(q.id))}</span>
     <span class="time mega-run">${q.wait ? '' : megaWords(fmtTime(q.time))}</span>
+    <span class="pts mega-run${q.pkg === false ? ' lost' : ''}">${q.wait ? '' : megaWords(String(q.pts))}</span>
   </div>`).join('');
 }
 

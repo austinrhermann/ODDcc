@@ -18,6 +18,7 @@ const EXHAUST = new THREE.Vector3(0.32, 0.51, -0.64);
 const EXHAUST_DIR = new THREE.Vector3(0, 0.08, -1).normalize(); // out of the muffler, along its length
 // boost: a full tank lasts this many seconds of holding the button, and refills on its own after a pause
 const BOOST_TIME = 5;
+const PKG_FLASH = 1.3; // s the snatched-back boxes glow and flash on the rack
 const BOOST_REFILL = 10;
 const BOOST_DELAY = 0.8;
 const BEAM_DOWN = Math.atan2(1.05, 8.9); // the lamp's aim below level: its pool lands about 9 m ahead
@@ -72,6 +73,7 @@ export class Player {
     this.body.add(this.lean);
     this.exhaustPos = new THREE.Vector3();
     this.exhaustDir = new THREE.Vector3();
+    this.scene = scene;
     this.skids = remote ? null : new Skids(scene);
     this.skid = { rear: 0, front: 0 };
     this.rearPos = new THREE.Vector3();
@@ -193,6 +195,30 @@ export class Player {
     this.pkg.visible = true;
   }
 
+  /** Snatched back: the boxes pop on the rack with a bright flashing glow. */
+  flashPackage() {
+    if (!this.pkgGlow) {
+      this.pkgGlow = glowSprite(glowMaterial('#fff2a8', 0), 2.4);
+      this.scene.add(this.pkgGlow);
+    }
+    this.pkgFlash = PKG_FLASH;
+  }
+
+  tickPackageFlash(dt) {
+    if (!(this.pkgFlash > 0)) return;
+    this.pkgFlash -= dt;
+    const k = Math.max(0, this.pkgFlash / PKG_FLASH); // 1 → 0
+    const t = 1 - k;
+    // a quick pop that settles, and a glow that strobes as it fades
+    const pop = 1 + 0.45 * Math.exp(-t * 9) * Math.cos(t * 30);
+    this.pkgHome.local.decompose(this.pkg.position, this.pkg.quaternion, this.pkg.scale);
+    this.pkg.scale.multiplyScalar(pop);
+    this.pkg.getWorldPosition(this.pkgGlow.position);
+    this.pkgGlow.material.opacity = k * (Math.floor(t * 12) % 2 ? 0.45 : 1);
+    this.pkgGlow.scale.setScalar(1.4 + 2.2 * Math.exp(-t * 5));
+    this.pkgGlow.visible = this.pkgFlash > 0;
+  }
+
   detachPackage() {
     this.pkg.visible = false;
     this.hasPackage = false;
@@ -242,6 +268,7 @@ export class Player {
   update(dt, input, extraHazards) {
     const L = this.L;
     const F = frameAt(L, this.s, this.F);
+    this.tickPackageFlash(dt);
     if (this.falling) { this.updateFall(dt, F); return; }
     const s0 = this.s, x0 = this.x;
     // on a hop yAir can be below zero (climbing toward a higher deck) and still be in the air

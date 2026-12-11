@@ -26,6 +26,10 @@ const BASH_COOL = 0.35; // s before the same pair can bash again
 const START_GAP = 4; // m between starting slots, along the road
 const START_X = 2.4; // m between starting slots, across
 export const COUNTDOWN = 3; // s of 3-2-1 at the line
+// points: by finishing place, less a big penalty for crossing the line without the package (a thief
+// got away with it), so a rider who kept theirs can rank above a faster one who didn't
+const PLACE_PTS = [100, 70, 50];
+const NO_PACKAGE = 60;
 
 const paintCache = new Map();
 
@@ -141,6 +145,7 @@ export class Race {
       this.net.send({
         t: 'st', s: r2(P.s), x: r2(P.x), y: r2(P.yAir + (P.deckY || 0)), v: r2(P.v), xd: r2(xd), sv: r2(P.steerVis),
         wh: r2(P.wheelie), cr: r2(P.crashT), fl: P.falling ? 1 : 0, rx: r2(P.root.rotation.x), bo: P.boosting ? 1 : 0,
+        pk: P.hasPackage ? 1 : 0,
       });
     }
   }
@@ -163,6 +168,7 @@ export class Race {
     b.xdot = n.xd;
     b.vy = 0;
     b.boosting = !!n.bo;
+    b.pkg.visible = n.pk !== 0; // their package, unless a thief took it
     b.falling = n.fl ? (b.falling || { t: 0 }) : null;
     b.invuln = 0;
     g.xd = n.xd;
@@ -217,7 +223,7 @@ export class Race {
       if (g) g.cool = BASH_COOL;
       this.pending = { type: 'bash', hard: Math.abs(m.k) > 6 };
     } else if (m.t === 'fin') {
-      if (this.net.isHost) this.record(m.from, m.time);
+      if (this.net.isHost) this.record(m.from, m.time, m.pkg !== false);
     } else if (m.t === 'res') {
       this.order = m.order;
       this.onResults?.();
@@ -230,15 +236,22 @@ export class Race {
   }
 
   /** This bike crossed the line. */
-  finish(time) {
-    if (this.net.isHost) this.record(this.net.id, time);
-    else this.net.send({ t: 'fin', time });
+  finish(time, pkg) {
+    if (this.net.isHost) this.record(this.net.id, time, pkg);
+    else this.net.send({ t: 'fin', time, pkg });
+  }
+
+  /** Finishers ranked by points (place points, less the no-package penalty), then by time. */
+  standings() {
+    return this.order
+      .map((o, i) => ({ ...o, pts: PLACE_PTS[i] - (o.pkg === false ? NO_PACKAGE : 0) }))
+      .sort((a, b) => b.pts - a.pts || a.time - b.time);
   }
 
   /** Host: a rider finished; tell everyone the order so far. */
-  record(id, time) {
+  record(id, time, pkg = true) {
     if (this.order.some((o) => o.id === id)) return;
-    this.order.push({ id, time });
+    this.order.push({ id, time, pkg });
     this.order.sort((a, b) => a.time - b.time);
     this.net.send({ t: 'res', order: this.order });
     this.onResults?.();

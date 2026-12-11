@@ -42,7 +42,18 @@ const HOVER_GIVEUP = 9; // s over the rider before it gives up
 const ESCAPE_LEAD = [2, 14]; // m ahead, at its closest and furthest
 const ESCAPE_SWING = 1.1; // rad/s of the lead's swing: close in about 3 s and 9 s after the grab
 const ESCAPE_TOP = 1.05; // its top speed while teasing, as a share of the bike's: a boost catches it
-const THIEF_RUN = 5; // seconds the claw needs over the courier to take the package
+const THIEF_RUN = 5; // s it runs for after the tease
+// the steal itself: it drops onto the back of the bike, clamps its jaws round the boxes, tugs a
+// few times, and rips them off the rack
+const LATCH_ALT = 1.5; // m over the road: the claw closed round the boxes on the rack
+const LATCH_BACK = 0.72; // m behind the bike's centre: the rack
+const LATCH_DROP = 0.35; // s to pounce onto the rack
+const LATCH_TUGS = 3; // tugs before it rips
+const LATCH_T = 1.15; // s from the pounce to the rip
+const LATCH_DRAG = 0.35; // share of the bike's speed the tugging drags off each second
+// the timed attacks: mostly crashing drones, now and then a thief
+const THIEF_SHARE = 0.2; // chance a timed attack is a thief (was 0.5)
+const ATTACK_GAP = 0.75; // the route's droneEvery is scaled by this: attacks come more often
 const MAX_FX = 320;
 // the claw and package ride this far (model units) up from where the model hangs them, tucked
 // in under the body; the claw's reel-in animation starts from here
@@ -124,6 +135,19 @@ const RIVAL_STUN = 1.3; // s it wobbles and slows after a hit
 const RIVAL_HIT_KEEP = 0.5; // share of its speed it keeps
 const RIVAL_SLIP = 0.15; // chance it misjudges a wreck ahead: it holds a line straight into it
 const WRECK_TOP = { car_sedan: 1.6, car_suv: 2.05, truck: 3.5 };
+
+/** A cartoon speed dash: a short white stroke with round ends, drawn lying flat (rotate the sprite). */
+function dashTexture() {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 16;
+  const g = c.getContext('2d');
+  g.strokeStyle = '#fff';
+  g.lineCap = 'round';
+  g.lineWidth = 9;
+  g.beginPath(); g.moveTo(8, 8); g.lineTo(56, 8); g.stroke();
+  return new THREE.CanvasTexture(c);
+}
 
 /** A plain square for pixel-art sparks: tiny, hard-edged and unfiltered. */
 function pixelTexture() {
@@ -226,7 +250,7 @@ export class Drones {
     this.src.getObjectByName('drone_package')?.traverse((o) => {
       if (o.isMesh) [].concat(o.material).forEach((m) => m.color.set('#8b7253'));
     });
-    this.tex = { puff: brushTexture(3, 0.85), flame: brushTexture(11, 1.35), shock: shockTexture(), pixel: pixelTexture() };
+    this.tex = { puff: brushTexture(3, 0.85), flame: brushTexture(11, 1.35), shock: shockTexture(), pixel: pixelTexture(), dash: dashTexture() };
     this.debrisGeo = new THREE.BoxGeometry(1, 1, 1);
     this.debrisMats = [FX.navy, FX.navy, FX.rust, FX.acid, FX.metal].map((c) => toonMaterial({ color: c }));
     this.list = [];
@@ -316,9 +340,9 @@ export class Drones {
 
     // ---- thieves also come for a courier who keeps crashing and slows down ----
     this.thiefCooldown -= dt;
-    const canThief = !this.race && !haveThief && !this.stolen && P.hasPackage && onRoute && !sheltered && this.thiefCooldown <= 0;
+    const canThief = !haveThief && !this.stolen && P.hasPackage && onRoute && !sheltered && this.thiefCooldown <= 0;
     if (canThief && P.trouble >= 2 && P.v < this.thiefTop * 0.9) {
-      this.thiefCooldown = 15;
+      this.thiefCooldown = 25;
       this.spawnThief(P, events);
     }
 
@@ -327,15 +351,16 @@ export class Drones {
     this.nextSpawn -= dt;
     const active = this.list.filter((d) => d.kind === 'crasher' && d.state !== 'gone').length;
     if (this.nextSpawn <= 0 && onRoute && !sheltered && active < 1 && P.v > 8) {
-      this.nextSpawn = L.D.droneEvery * this.rng.range(0.7, 1.3);
+      this.nextSpawn = L.D.droneEvery * ATTACK_GAP * this.rng.range(0.7, 1.3);
       const reach = P.v * 4.4 + CRASH_AHEAD_REL[1] + 10;
       let clear = P.s + reach < L.rampDownS - 60;
       for (let a = 20; a < reach; a += 15) { const sc = sectionAt(L, P.s + a); if (sc && sc.type !== SEC.ROAD) clear = false; }
       // never under an overpass: the fall would pass through its deck
       if (L.crossings.some((c) => c.over && c.s > P.s - 15 && c.s < P.s + reach)) clear = false;
-      const thief = canThief && (!clear || this.rng.chance(0.5));
-      if (thief) { this.thiefCooldown = 8; this.spawnThief(P, events); }
+      const thief = canThief && this.rng.chance(THIEF_SHARE);
+      if (thief) { this.thiefCooldown = 20; this.spawnThief(P, events); }
       else if (clear) this.spawnCrasher(P, events);
+      else this.nextSpawn = 2; // no room for a crash here: try again a little further on
     }
 
     // nav lights: steady, with a double flash every second or so
@@ -457,6 +482,7 @@ export class Drones {
 
   /** The rival's boost flame out of its tail; call after the drones are placed, with the render camera. */
   updateFlame(dt, t, cam, dim) {
+    this.cam = cam; // for effects drawn in the plane of the screen
     const r = this.rival;
     const on = !!(r && r.boosting && r.g.visible);
     if (r) {
@@ -679,7 +705,7 @@ export class Drones {
     d.flash = (d.flash || 0) + dt;
     d.strobe.visible = (d.flash * THIEF_FLASH) % 1 < 0.5 && d.state !== 'leave';
     // snapping open and shut while it hunts; clamped on the package once it has it
-    const jaw = d.clapping ? CLAP_OPEN * (0.5 - 0.5 * Math.cos(d.flash * CLAP_RATE * Math.PI * 2)) : -0.06;
+    const jaw = d.jaw != null ? d.jaw : d.clapping ? CLAP_OPEN * (0.5 - 0.5 * Math.cos(d.flash * CLAP_RATE * Math.PI * 2)) : -0.06;
     for (const j of d.jaws) j.h.quaternion.setFromAxisAngle(j.axis, jaw);
     const top = this.thiefTop;
     if (d.state === 'approach') {
@@ -722,18 +748,16 @@ export class Drones {
       d.grab = THREE.MathUtils.clamp(d.grab + (reaching ? dt : -dt * 0.6), 0, GRAB_T + 0.5);
       d.grabK = d.grab / GRAB_T;
       if (d.grab >= GRAB_T && P.hasPackage) {
-        P.detachPackage();
-        if (d.pkg) d.pkg.visible = true;
-        d.state = 'escape';
+        d.state = 'latch';
         d.t = 0;
-        d.clapping = false; // jaws shut on the package
-        this.stolen = true;
-        this.chase = { d, timer: THIEF_TEASE + THIEF_RUN };
-        events.push({ type: 'stolen' });
+        d.from = { s: d.s - P.s, x: d.x - P.x, alt: d.alt };
+        d.clapping = false;
       } else if (d.t > ORBIT_T + HOVER_GIVEUP || sheltered || P.s - d.s > 10) {
         this.leave(d);
         events.push({ type: 'shook' });
       }
+    } else if (d.state === 'latch') {
+      this.updateLatch(d, dt, P, events);
     } else if (d.state === 'escape') {
       // Teasing: it holds a lead that swings from ESCAPE_LEAD[0] to [1] m, matching the courier's
       // speed so it never drops behind; at the near end of the swing (or with a boost) they can
@@ -756,6 +780,8 @@ export class Drones {
       if (d.pulled && Math.abs(ds) < 2.8 && Math.abs(dx) < 1.8 && P.crashT <= 0) {
         P.attachPackage();
         if (d.pkg) d.pkg.visible = false;
+        P.root.updateMatrixWorld(true);
+        this.dashes(P.pkg.getWorldPosition(new THREE.Vector3()), 10, 0.7, P, '#fff2a8');
         this.stolen = false;
         this.chase = null;
         this.leave(d);
@@ -763,12 +789,87 @@ export class Drones {
       } else if (this.chase.timer <= 0) {
         events.push({ type: 'lost' });
         this.chase.timer = 0;
+        // in a RACE the ride goes on: it flies off with the box, and no thief comes again
+        if (this.race) { this.chase = null; this.leave(d); }
       }
     } else if (d.state === 'leave') {
       d.s += (P.v + 6) * dt;
       d.alt += 9 * dt;
       d.pitch = -0.1;
       if (d.alt > 40) d.state = 'gone';
+    }
+  }
+
+  /** The steal: pounce onto the rack, clamp, tug, rip. The courier can't shake it off by now. */
+  updateLatch(d, dt, P, events) {
+    // the courier went off the edge (or the hop to a side deck): it misses
+    if (P.falling || P.hop || !P.hasPackage) { d.jaw = null; d.clamped = false; this.leave(d); return; }
+    const k = Math.min(1, d.t / LATCH_DROP);
+    const e = k * k * (3 - 2 * k);
+    const f = d.from;
+    // the tugs: sharp yanks up and back, each one a little harder
+    const tk = Math.max(0, d.t - LATCH_DROP) / (LATCH_T - LATCH_DROP);
+    const ph = (tk * LATCH_TUGS) % 1;
+    const tug = d.t > LATCH_DROP ? Math.pow(Math.sin(ph * Math.PI), 3) * (0.5 + tk) : 0;
+    d.s = P.s + f.s + (-LATCH_BACK - f.s) * e - tug * 0.35;
+    d.x = P.x + f.x * (1 - e);
+    d.v = P.v;
+    d.alt = f.alt + (LATCH_ALT - f.alt) * e + tug * 0.3;
+    d.pitch = -tug * 0.35; // leans back against the pull
+    d.yaw = 0;
+    d.roll = Math.sin(d.t * 40) * 0.05 * tug;
+    // jaws: flung wide on the way down, slammed shut on the boxes
+    d.jaw = d.t < LATCH_DROP ? CLAP_OPEN * 1.4 * e : -0.06;
+    const p = d.g.position;
+    if (d.t >= LATCH_DROP && !d.clamped) {
+      d.clamped = true;
+      d.lastTug = -1;
+      this.dashes(p, 6, 0.6, P, '#ffffff');
+      events.push({ type: 'latched' });
+    }
+    if (d.clamped) {
+      P.v -= P.v * LATCH_DRAG * dt;
+      const n = Math.floor(tk * LATCH_TUGS);
+      if (n !== d.lastTug && ph > 0.4) {
+        d.lastTug = n;
+        P.kick = (n % 2 ? 1 : -1) * 1.4; // the bike twitches with each yank
+        this.dashes(p, 5, 0.75, P, '#fff3d0');
+        events.push({ type: 'tug' });
+      }
+    }
+    if (d.t >= LATCH_T) {
+      P.detachPackage();
+      if (d.pkg) d.pkg.visible = true;
+      d.state = 'escape';
+      d.t = 0;
+      d.jaw = null;
+      d.clamped = false;
+      d.alt += 0.6; // the rip throws it up and away
+      this.dashes(p, 12, 1.1, P, '#ffffff');
+      for (let i = 0; i < 5; i++) this.sprite(p, { tex: 'puff', color: FX.smoke, size: [0.5, 1.8], max: 0.7, vel: [this.rng.range(-2, 2), this.rng.range(0, 2), this.rng.range(-2, 2)], drag: 1.5, opacity: 0.7 });
+      this.stolen = true;
+      this.chase = { d, timer: THIEF_TEASE + THIEF_RUN };
+      events.push({ type: 'stolen' });
+    }
+  }
+
+  /**
+   * Cartoon speed dashes bursting out round a point, in the plane of the screen and carried along
+   * with the courier so they stay round the bike.
+   */
+  dashes(p, n, r, P, color) {
+    const cam = this.cam;
+    if (!cam) return;
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+    const F0 = frameAt(this.L, P.s, {}), F1 = frameAt(this.L, P.s + 1, {});
+    const ride = F1.pos.clone().sub(F0.pos).normalize().multiplyScalar(P.v);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + this.rng.range(-0.3, 0.3);
+      const dir = right.clone().multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a));
+      const q = p.clone().addScaledVector(dir, r);
+      const v = dir.multiplyScalar(this.rng.range(5, 8)).add(ride);
+      this.sprite(q, { tex: 'dash', color, size: [0.55, 0.3], aspect: 4, rot: a, max: 0.28, vel: v.toArray(), opacity: 1 });
     }
   }
 
@@ -922,9 +1023,9 @@ export class Drones {
     const mat = new THREE.SpriteMaterial({ map: this.tex[o.tex], color: o.color, transparent: true, depthWrite: false, opacity: o.opacity ?? 1 });
     const s = new THREE.Sprite(mat);
     s.position.copy(p);
-    mat.rotation = this.rng.range(0, Math.PI * 2);
+    mat.rotation = o.rot ?? this.rng.range(0, Math.PI * 2);
     s.renderOrder = 4;
-    this.addFx({ obj: s, vel: o.vel ? new THREE.Vector3(...o.vel) : null, drag: o.drag || 0, size: o.size, max: o.max, opacity: o.opacity ?? 1, fadeIn: o.fadeIn || 0 });
+    this.addFx({ obj: s, vel: o.vel ? new THREE.Vector3(...o.vel) : null, drag: o.drag || 0, size: o.size, aspect: o.aspect, max: o.max, opacity: o.opacity ?? 1, fadeIn: o.fadeIn || 0 });
   }
 
   addFx(p) {
@@ -958,7 +1059,7 @@ export class Drones {
       if (p.spin) { o.rotation.x += p.spin * dt; o.rotation.z += p.spin * 0.6 * dt; }
       if (p.size) {
         const sz = p.size[0] + (p.size[1] - p.size[0]) * (1 - (1 - k) * (1 - k));
-        if (o.isSprite) o.scale.set(sz, sz, 1); else o.scale.setScalar(sz);
+        if (o.isSprite) o.scale.set(sz * (p.aspect || 1), sz, 1); else o.scale.setScalar(sz);
       }
       if (p.shrink && k > 0.8) o.scale.multiplyScalar(1 - (k - 0.8) * 0.5);
       if (o.isSprite || p.mesh) {

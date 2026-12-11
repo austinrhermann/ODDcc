@@ -6,6 +6,7 @@ import { frameAt } from './track.js';
 const BLUE = '#1a5fd0';
 const YELLOW = '#d4e21c';
 const RED = '#ff5a36';
+const ALARM_T = 2.6; // s the whole phone flashes red with a big ! when the package is stolen
 
 /** The 0-MEGA courier phone: drawn to a canvas used both as the 2D HUD and on the 3D handlebar phone. */
 export class Hud {
@@ -43,8 +44,13 @@ export class Hud {
       this.toastT -= dt;
       if (this.toastT <= 0) this.toastEl.classList.remove('show');
     }
+    // the package was just stolen: sound the alarm on the phone
+    if (st.chase && !this.chased) this.alarmT = ALARM_T;
+    this.chased = !!st.chase;
+    if (this.alarmT > 0) this.alarmT -= dt;
+    this.wrap.classList.toggle('alarm', this.chased);
     this.acc += dt;
-    if (this.acc > 1 / 15) {
+    if (this.acc > 1 / 15 || (this.alarmT > 0 && this.acc > 1 / 30)) {
       this.acc = 0;
       this.draw(st);
       this.texture.needsUpdate = true;
@@ -210,6 +216,35 @@ export class Hud {
     // ---- brand ----
     if (this.logo) g.drawImage(this.logo, W / 2 - 64, 436, 128, 36);
     g.textAlign = 'left';
+
+    // ---- stolen: a red screen with a big ! (flashing at first), then a red ! over the arrow ----
+    if (chase) {
+      const loud = this.alarmT > 0;
+      const on = !loud || Math.floor(this.alarmT * 6) % 2 === 0;
+      if (loud) {
+        g.fillStyle = on ? '#d8160c' : '#3a0400';
+        g.fillRect(0, 0, W, H);
+        this.bang(g, W / 2, H * 0.44, H * 0.5, on ? '#fff3d0' : RED);
+      } else {
+        g.fillStyle = Math.floor(time * 4) % 2 ? RED : '#000';
+        g.fillRect(W / 2 - 34, 10, 68, 76);
+        this.bang(g, W / 2, 48, 64, Math.floor(time * 4) % 2 ? '#000' : RED);
+      }
+    }
+  }
+
+  /** A fat exclamation mark centred at (x, y), h tall: a tapering bar and a dot. */
+  bang(g, x, y, h, color) {
+    const top = y - h / 2, w = h * 0.24;
+    g.fillStyle = color;
+    g.beginPath();
+    g.moveTo(x - w / 2, top);
+    g.lineTo(x + w / 2, top);
+    g.lineTo(x + w * 0.28, top + h * 0.66);
+    g.lineTo(x - w * 0.28, top + h * 0.66);
+    g.closePath();
+    g.fill();
+    g.beginPath(); g.arc(x, top + h * 0.88, w * 0.42, 0, Math.PI * 2); g.fill();
   }
 
   drawSpeedLines(st) {

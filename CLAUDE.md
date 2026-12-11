@@ -122,11 +122,13 @@ URL parameters:
   route A/B/C picked by the host); up to 3 riders (`MAX_RIDERS`). Each browser simulates only its own
   bike and sends its state 20 times a second; other riders are `Player`s built with `{ remote: true }`
   (no spot light, so no shader recompile) and posed from those reports. Every route is rebuilt from
-  `(level, seed, pick)` on each browser, so the worlds match. Races have no rival drone, no thieves
-  and no time limit (`drones.setLevel(L, seed, true)`); a crasher's wreck is sent to the others
+  `(level, seed, pick)` on each browser, so the worlds match. Races have no rival drone and no time
+  limit (`drones.setLevel(L, seed, true)`). Thieves and crashers come for each rider on their own
+  screen; a thief that gets away leaves you riding on without the box. A crasher's wreck is sent to the others
   (`addWreck`). Bikes are solid to each other; the rider who swerves in tells the other browser how
   hard it was shoved (`bash` message), since that browser sees the contact late. The host keeps the
-  finish order and the podium shows 1st to 3rd.
+  finish order; the podium ranks by points (`PLACE_PTS` in race.js, less `NO_PACKAGE` for finishing
+  without the package), then by time.
   - Test with two Browser pane tabs: one clicks RACE, the other opens `?race=CODE`. A background tab
     is throttled, so feed a ghost's `net` state by hand to check how it looks.
 
