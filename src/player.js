@@ -177,13 +177,17 @@ export class Player {
   }
 
   attachPackage() {
-    // place in world-space above the rear rack, then parent to the body bone so it leans with the bike
-    this.root.updateMatrixWorld(true);
-    const world = this.root.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0.98, -0.72));
+    // the first time (at build, in the neutral pose): place it in world space above the rear rack,
+    // then parent it to the body bone so it leans with the bike. Later (snatched back from a thief)
+    // reuse that spot: worked out again mid-lean or mid-wheelie it would sit crooked off the rack
     const parent = this.pkgHome.parent;
-    parent.updateMatrixWorld(true);
-    const local = parent.matrixWorld.clone().invert().multiply(world);
-    local.decompose(this.pkg.position, this.pkg.quaternion, this.pkg.scale);
+    if (!this.pkgHome.local) {
+      this.root.updateMatrixWorld(true);
+      const world = this.root.matrixWorld.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0.98, -0.72));
+      parent.updateMatrixWorld(true);
+      this.pkgHome.local = parent.matrixWorld.clone().invert().multiply(world);
+    }
+    this.pkgHome.local.decompose(this.pkg.position, this.pkg.quaternion, this.pkg.scale);
     parent.add(this.pkg);
     this.hasPackage = true;
     this.pkg.visible = true;
