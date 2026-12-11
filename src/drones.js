@@ -26,6 +26,18 @@ const THIEF_REACH = 2.7; // m: how close the claw has to be (was 2.1)
 // after a grab the thief hangs just out of reach this long, so the courier can ride it down and
 // snatch the box back; then it makes a run for it that only a boost can catch
 const THIEF_TEASE = 11;
+// before it grabs, the thief circles the rider; then it settles over them and reaches down. Its
+// sideways speed is limited, so a hard weave slips the claw, and it can't keep up with a boost.
+const ORBIT_T = 2.4; // s it circles before it reaches down
+const ORBIT_R = 2.4; // m from the rider
+const ORBIT_SPIN = 2.6; // rad/s round the rider
+const HOVER_SIDE = 6; // m/s: the fastest it moves sideways over the road
+const HOVER_GIVEUP = 9; // s over the rider before it gives up
+// with the package it always stays ahead: it weaves, its lead swings in and out so the rider gets
+// chances to snatch the box back, and it dashes ahead again if the rider ever gets past it
+const ESCAPE_LEAD = [2, 14]; // m ahead, at its closest and furthest
+const ESCAPE_SWING = 1.1; // rad/s of the lead's swing: close in about 3 s and 9 s after the grab
+const ESCAPE_TOP = 1.05; // its top speed while teasing, as a share of the bike's: a boost catches it
 const THIEF_RUN = 5; // seconds the claw needs over the courier to take the package
 const MAX_FX = 320;
 // the claw and package ride this far (model units) up from where the model hangs them, tucked
@@ -594,15 +606,22 @@ export class Drones {
       else if (dz > 60) { this.leave(d); events.push({ type: 'shook' }); }
       else if (sheltered || d.t > 30) this.leave(d);
     } else if (d.state === 'hover') {
-      // hold over the courier and match its swerves; only real speed or a sharp weave shakes it off
-      d.s += Math.min(P.v + THREE.MathUtils.clamp((P.s + 0.3 - d.s) * 3, -6, 8), top) * dt;
-      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * 6.5 * dt;
-      d.alt += (3.6 - d.alt) * Math.min(1, dt * 2);
+      // circle the rider for a moment, then settle over them; it never flies faster than its top
+      // speed or slides sideways faster than HOVER_SIDE, so a boost or a hard weave slips it
+      const orbit = d.t < ORBIT_T;
+      const a = d.t * ORBIT_SPIN + (d.orbitA ?? (d.orbitA = Math.atan2(d.x - P.x, d.s - P.s)));
+      const r = orbit ? ORBIT_R * Math.min(1, d.t * 2) : 0;
+      const ts = P.s + 0.3 + Math.cos(a) * r, tx = P.x + Math.sin(a) * r;
+      d.s += Math.min(P.v + THREE.MathUtils.clamp((ts - d.s) * 3, -6, 8), top) * dt;
+      d.x += THREE.MathUtils.clamp((tx - d.x) * 4, -HOVER_SIDE, HOVER_SIDE) * dt;
+      d.alt += ((orbit ? 4.4 : 3.6) - d.alt) * Math.min(1, dt * 2);
       d.pitch = 0;
       d.yaw *= 1 - Math.min(1, dt * 3);
+      d.roll = orbit ? -Math.sin(a) * 0.25 : 0;
       const dist = Math.hypot(P.s - d.s, P.x - d.x);
       // wide reach, quick claw, and slow to let go of progress
-      d.grab = THREE.MathUtils.clamp(d.grab + (dist < THIEF_REACH && P.yAir < 0.5 && P.v < top ? dt : -dt * 0.8), 0, GRAB_T + 0.5);
+      const reaching = !orbit && dist < THIEF_REACH && P.yAir < 0.5 && P.v < top;
+      d.grab = THREE.MathUtils.clamp(d.grab + (reaching ? dt : -dt * 0.8), 0, GRAB_T + 0.5);
       d.grabK = d.grab / GRAB_T;
       if (d.grab >= GRAB_T && P.hasPackage) {
         P.detachPackage();
@@ -613,19 +632,22 @@ export class Drones {
         this.stolen = true;
         this.chase = { d, timer: THIEF_TEASE + THIEF_RUN };
         events.push({ type: 'stolen' });
-      } else if (d.t > 13 || sheltered || P.s - d.s > 10) {
+      } else if (d.t > ORBIT_T + HOVER_GIVEUP || sheltered || P.s - d.s > 10) {
         this.leave(d);
         events.push({ type: 'shook' });
       }
     } else if (d.state === 'escape') {
-      // Teasing: it stays 5-13 m ahead, matching the courier's speed up to a cap below the bike's
-      // cruising top speed, so riding flat out (or boosting) closes the gap. Then it runs.
+      // Teasing: it holds a lead that swings from ESCAPE_LEAD[0] to [1] m, matching the courier's
+      // speed so it never drops behind; at the near end of the swing (or with a boost) they can
+      // get under it. If they ever get past, it dashes ahead again. Then it runs.
       const vmax = this.L.D.vmax;
       const teasing = d.t < THIEF_TEASE;
-      const cap = teasing ? vmax * 0.82 : vmax * 1.15;
-      const lead = 9 + Math.sin(d.t * 0.7) * 4;
-      const want = teasing ? P.v + THREE.MathUtils.clamp((P.s + lead - d.s) * 1.5, -6, 10) : cap;
+      const behind = d.s < P.s + 1;
+      const cap = behind ? Math.max(P.v, vmax) + 12 : teasing ? vmax * ESCAPE_TOP : vmax * 1.15;
+      const lead = ESCAPE_LEAD[0] + (ESCAPE_LEAD[1] - ESCAPE_LEAD[0]) * (0.5 + 0.5 * Math.cos(d.t * ESCAPE_SWING));
+      const want = teasing || behind ? P.v + THREE.MathUtils.clamp((P.s + lead - d.s) * 1.5, -6, 14) : cap;
       d.s += THREE.MathUtils.clamp(want, 0, cap) * dt;
+      d.roll = 0;
       d.x = Math.sin(d.t * 0.9) * Math.max(0, frameAt(this.L, d.s, this.F).half - 2.2) * (teasing ? 0.6 : 1);
       d.alt += (2.9 - d.alt) * Math.min(1, dt * 1.5);
       d.pitch = 0.22;
