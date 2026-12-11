@@ -21,6 +21,8 @@ const FOLLOW = 7; // 1/s: how fast a remote bike eases onto its predicted spot
 const BASH_LEN = 2.1; // m along the road two bikes overlap in
 const BASH_W = 0.95; // m across
 const BASH_BASE = 2.5; // m/s sideways shove from any contact (a shove of k m/s carries a bike about k/4.5 m)
+const BOT_TANK = 0.5; // a bot's boost tank, as a share of a rider's
+const BOT_REFILL = 2; // how much longer a bot's tank takes to fill
 const BASH_HIT = 2.2; // extra shove per m/s the two bikes closed at, shared out by weight (see heft)
 const BASH_SHRUG = 0.65; // the one who swerved in shrugs off this share of its own knock-back
 // from behind: the bike in front is shoved on and knocked aside; the one behind barely slows
@@ -136,6 +138,8 @@ export class Race {
       // a bot is ridden here on the host; everyone else sees it through the host's reports
       if (p.bot && net.isHost) {
         const k = (i * 0.37 + ((L.seed || 0) % 97) / 97) % 1;
+        // half the courier's boost, and twice as long to fill it again, so a human can out-boost them
+        bike.tank = BOT_TANK; bike.refill = BOT_REFILL;
         g.bot = { skill: BOT_SKILL[0] + (BOT_SKILL[1] - BOT_SKILL[0]) * k, phase: i * 2.1, boostOn: false, sendT: 0, done: false };
       }
       this.ghosts.set(p.id, g);

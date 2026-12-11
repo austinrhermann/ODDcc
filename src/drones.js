@@ -53,6 +53,7 @@ const LATCH_T = 1.15; // s from the pounce to the rip
 const LATCH_DRAG = 0.35; // share of the bike's speed the tugging drags off each second
 // the timed attacks: mostly crashing drones, now and then a thief
 const THIEF_SHARE = 0.2; // chance a timed attack is a thief (was 0.5)
+const HIT_LIFE = 3; // how much longer hit sparks and dashes stay up than the thief's grab dashes
 const BOT_THIEF_FIRST = [40, 80]; // s into a race before a bot's first thief
 const BOT_THIEF_EVERY = [70, 120]; // s between thieves after a bot's
 const ATTACK_GAP = 0.75; // the route's droneEvery is scaled by this: attacks come more often
@@ -914,18 +915,18 @@ export class Drones {
     for (let i = 0; i < n; i++) {
       const v = new THREE.Vector3(this.rng.range(-1, 1) + side * this.rng.range(1, 3), this.rng.range(1, 4), this.rng.range(-1.5, 1.5))
         .multiplyScalar(sc * (2 + 3 * k)).add(ride);
-      this.sprite(p, { tex: 'pixel', color: this.rng.pick(['#fff6c8', '#ffd21a', '#ff9a2a']), size: [0.12 * sc, 0.05 * sc], max: this.rng.range(0.2, 0.45), vel: v.toArray(), gravity: 14 * sc });
+      this.sprite(p, { tex: 'pixel', color: this.rng.pick(['#fff6c8', '#ffd21a', '#ff9a2a']), size: [0.12 * sc, 0.05 * sc], max: this.rng.range(0.2, 0.45) * HIT_LIFE, vel: v.toArray(), gravity: 14 * sc / HIT_LIFE });
     }
     // thin dashes fanning out in a half ring on the side that was hit (straight up for a hit from ahead or behind)
     const arc = side > 0.1 ? 0 : side < -0.1 ? Math.PI : Math.PI / 2;
-    if (k > 0.15) this.dashes(p, Math.round(4 + 4 * k), (0.35 + 0.35 * k) * sc, bike, '#ffffff', sc, arc, 0.25);
+    if (k > 0.15) this.dashes(p, Math.round(4 + 4 * k), (0.35 + 0.35 * k) * sc, bike, '#ffffff', sc, arc, 0.25, HIT_LIFE);
   }
 
   /**
    * Cartoon speed dashes bursting out round a point, in the plane of the screen and carried along
    * with the courier so they stay round the bike.
    */
-  dashes(p, n, r, P, color, sc = 1, arc = null, thin = 1) {
+  dashes(p, n, r, P, color, sc = 1, arc = null, thin = 1, life = 1) {
     const cam = this.cam;
     if (!cam) return;
     const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
@@ -939,7 +940,7 @@ export class Drones {
       const dir = right.clone().multiplyScalar(Math.cos(a)).addScaledVector(up, Math.sin(a));
       const q = p.clone().addScaledVector(dir, r);
       const v = dir.multiplyScalar(this.rng.range(5, 8) * sc).add(ride);
-      this.sprite(q, { tex: 'dash', color, size: [0.55 * sc * thin, 0.3 * sc * thin], aspect: 4, rot: a, max: 0.28, vel: v.toArray(), opacity: 1 });
+      this.sprite(q, { tex: 'dash', color, size: [0.55 * sc * thin, 0.3 * sc * thin], aspect: 4, rot: a, max: 0.28 * life, vel: v.toArray(), opacity: 1 });
     }
   }
 

@@ -445,7 +445,7 @@ function step(dt) {
   if (player.skid.rear > 0.25) drones.tireSmoke(player.rearPos, player.skid.rear, dt);
   // grinding along a barrier throws a steady trickle of sparks
   scrapeT -= dt;
-  if (player.scrape && player.v > 8 && scrapeT <= 0) { scrapeT = 0.07; drones.impactFx(player, -player.scrape, 0); }
+  if (player.scrape && player.v > 8 && scrapeT <= 0) { scrapeT = 0.07; drones.impactFx(player, player.scrape, 0); } // scrape is the side the barrier is on
   if (player.boosting) drones.exhaust(player.exhaustPos, player.F.fwd, player.v, dt);
   for (const p of world.litter.update(dt, player)) {
     if (p.cls.wake === 0 || p.name === 'ribs' || p.name === 'skull') drones.dust(p, player.v);

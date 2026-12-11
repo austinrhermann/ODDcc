@@ -234,6 +234,8 @@ export class Player {
     this.vy = 0;
     this.boost = 0; // brief top-speed bump after landing a jump
     this.nitro = 1; // boost tank, 0..1
+    this.tank = 1; // tank size, as a share of BOOST_TIME (RACE bots get a smaller one)
+    this.refill = 1; // time to fill the tank, as a share of BOOST_REFILL (bots refill slower)
     this.nitroWait = 0;
     this.boosting = false;
     this.invuln = 0;
@@ -279,9 +281,9 @@ export class Player {
     // ---- boost: pushes the bike up to its real top speed while the tank lasts ----
     this.boosting = !!input.boost && this.nitro > 0 && this.crashT <= 0;
     if (this.boosting) {
-      this.nitro = Math.max(0, this.nitro - dt / BOOST_TIME);
+      this.nitro = Math.max(0, this.nitro - dt / (BOOST_TIME * this.tank));
       this.nitroWait = BOOST_DELAY;
-    } else if ((this.nitroWait -= dt) <= 0) this.nitro = Math.min(1, this.nitro + dt / BOOST_REFILL);
+    } else if ((this.nitroWait -= dt) <= 0) this.nitro = Math.min(1, this.nitro + dt / (BOOST_REFILL * this.refill));
     const throttle = input.gas || this.boosting;
 
     // ---- longitudinal ----
