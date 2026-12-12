@@ -30,6 +30,7 @@ function show(name) {
 
 screenUrls();
 makeGrain();
+queueMicrotask(menuStatic); // once the module has run (its constants sit further down)
 
 const params = new URLSearchParams(location.search);
 const settings = loadSettings();
@@ -875,6 +876,66 @@ function buildCameraUI() {
 function fmtTime(s) {
   s = Math.max(0, Math.round(s));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/**
+ * Static on the menus' CRT, refreshed like the GPS phone's screen (hud.js): a new frame of snow every
+ * STATIC_STEP s, wiped down the glass by a bright band in STATIC_ROLL s over the last one, which glows
+ * on as it fades. Drawn small and scaled up in hard pixels; only while a menu is up.
+ */
+const STATIC_W = 160, STATIC_H = 90; // px of snow (scaled up to the screen)
+const STATIC_STEP = 0.16; // s between frames
+const STATIC_ROLL = 0.14; // s the refresh band takes to wipe down
+const STATIC_FADE = 0.12; // s the last frame glows on
+function menuStatic() {
+  const c = document.createElement('canvas');
+  c.id = 'crt-static';
+  c.width = STATIC_W;
+  c.height = STATIC_H;
+  document.body.appendChild(c);
+  const g = c.getContext('2d');
+  const snow = () => {
+    const f = document.createElement('canvas');
+    f.width = STATIC_W; f.height = STATIC_H;
+    const fg = f.getContext('2d'), d = fg.createImageData(STATIC_W, STATIC_H);
+    for (let y = 0; y < STATIC_H; y++) {
+      const line = Math.random() < 0.04 ? 1.6 : 1; // now and then a brighter line of interference
+      for (let x = 0; x < STATIC_W; x++) {
+        const i = (y * STATIC_W + x) * 4, v = Math.random() ** 2.2 * 255 * line;
+        d.data[i] = d.data[i + 1] = d.data[i + 2] = Math.min(255, v);
+        d.data[i + 3] = 255;
+      }
+    }
+    fg.putImageData(d, 0, 0);
+    return f;
+  };
+  // a few frames made up front, shown in a shuffled order
+  const frames = Array.from({ length: 8 }, snow);
+  let cur = frames[0], prev = frames[1], t = 0, last = performance.now();
+  const tick = (now) => {
+    requestAnimationFrame(tick);
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    const up = !!document.querySelector('.screen:not(.hidden)');
+    c.style.display = up ? 'block' : 'none';
+    if (!up) return;
+    t += dt;
+    if (t >= STATIC_STEP) { t = 0; prev = cur; cur = frames[(Math.random() * frames.length) | 0]; }
+    const k = Math.min(1, t / STATIC_ROLL), y = Math.round(k * STATIC_H);
+    g.globalAlpha = 1;
+    g.drawImage(cur, 0, 0, STATIC_W, y, 0, 0, STATIC_W, y);
+    // below the band, the last frame still glowing on
+    if (y < STATIC_H) {
+      g.fillStyle = '#000';
+      g.fillRect(0, y, STATIC_W, STATIC_H - y);
+      g.globalAlpha = Math.max(0, 1 - t / STATIC_FADE) * 0.8;
+      g.drawImage(prev, 0, y, STATIC_W, STATIC_H - y, 0, y, STATIC_W, STATIC_H - y);
+      g.globalAlpha = 0.5;
+      g.fillStyle = '#cfe3ff';
+      g.fillRect(0, Math.max(0, y - 2), STATIC_W, 2); // the refresh band
+    }
+  };
+  requestAnimationFrame(tick);
 }
 
 function makeGrain() {

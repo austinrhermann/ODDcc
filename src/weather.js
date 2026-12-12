@@ -53,6 +53,8 @@ const CYCLE_T = CYCLE.reduce((a, r) => a + r[0], 0);
 const RAIN_MAX = 5000; // streaks at full rain (phones draw half)
 const RAIN_BOX = [36, 24, 44]; // m: the block of rain kept around the view
 const RAIN_FAR = 45; // m from the camera where streaks have faded out
+const RAIN_OPACITY = 0.6; // share of the old streak strength: rain you see through, not a curtain
+const RAIN_NEAR = 4; // m: streaks are strongest here and thin out evenly toward RAIN_FAR
 const SPLASH_MAX = 900;
 const SPLAT_MAX = 200; // splats on the wrecks
 const SPLAT_LIFE = 0.28; // s
@@ -243,6 +245,7 @@ export class Weather {
         uRes: { value: new THREE.Vector2(1, 1) }, uWidth: { value: 2 },
       },
       vertexShader: /* glsl */ `
+        #define RAIN_NEAR ${RAIN_NEAR.toFixed(1)}
         uniform vec3 uCenter; uniform vec3 uSize; uniform float uTime; uniform vec3 uVel; uniform float uLen;
         uniform float uAlpha; uniform float uFar; uniform vec2 uRes; uniform float uWidth;
         attribute vec4 seed; attribute vec2 corner;
@@ -259,7 +262,9 @@ export class Weather {
           vec4 c = corner.x > 0.5 ? b : a;
           c.xy += perp * corner.y * uWidth / uRes * c.w;
           float d = a.w;
-          vA = uAlpha * (0.5 + 0.5 * seed.w) * (1.0 - smoothstep(uFar * 0.5, uFar, d)) * smoothstep(1.5, 6.0, d) * (a.w > 0.0 && b.w > 0.0 ? 1.0 : 0.0);
+          // fades the further down the road it falls, so the distance reads through it
+          float g = 1.0 - clamp((d - RAIN_NEAR) / (uFar - RAIN_NEAR), 0.0, 1.0);
+          vA = uAlpha * (0.5 + 0.5 * seed.w) * g * g * smoothstep(1.5, RAIN_NEAR + 1.0, d) * (a.w > 0.0 && b.w > 0.0 ? 1.0 : 0.0);
           gl_Position = c;
         }`,
       fragmentShader: /* glsl */ `
@@ -297,7 +302,7 @@ export class Weather {
     u.uTime.value = this.time;
     u.uVel.value.set(this.windDir.x * wind, -st.fall, this.windDir.y * wind);
     u.uLen.value = st.len;
-    u.uAlpha.value = (0.3 + 0.25 * this.rain) * (1 - 0.5 * this.flash) + this.flash * 0.4;
+    u.uAlpha.value = ((0.3 + 0.25 * this.rain) * (1 - 0.5 * this.flash) + this.flash * 0.4) * RAIN_OPACITY;
   }
 
   // ---- splashes on the road ahead, and spray thrown up by the back wheel ----

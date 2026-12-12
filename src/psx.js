@@ -13,7 +13,7 @@ import * as THREE from 'three';
  */
 export const PSX = {
   enabled: true,
-  internalHeight: 240, // render height in px; width follows the screen's aspect
+  internalHeight: 312, // render height in px (the PS1's 240, 30% sharper); width follows the screen's aspect
   vertexSnap: true, // vertex jitter
   snapScale: 1.0, // 1 = snap to the internal pixel grid; 0.5 = coarser and wobblier
   affineStrength: 1.0, // 0 = perspective-correct, 1 = full PS1 affine warping

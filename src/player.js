@@ -21,6 +21,9 @@ const BOOST_TIME = 5;
 const PKG_FLASH = 1.3; // s the snatched-back boxes glow and flash on the rack
 const BOOST_REFILL = 10;
 const BOOST_DELAY = 0.8;
+const HEAD_BRIGHT = 1.3; // the headlight's pool, light and glow, over the first tuning
+const HEAD_CONE = 0.42, HEAD_CONE_FPV = 0.62; // rad: the spot's half-angle, wider in the handlebar view
+const BEAM_WIDE_FPV = 1.6; // the pool on the road is this much wider in the handlebar view
 const BEAM_REACH = 1.15; // the beam reaches this much further down the road than it first did
 const BEAM_DOWN = Math.atan2(1.05, 8.9 * BEAM_REACH); // the lamp's aim below level: its pool lands about 10 m ahead
 
@@ -190,7 +193,7 @@ export class Player {
     // Lights: headlight glow and the pool it throws down the road, a real spot light for
     // shadowed stretches (added once, so shaders compile once), and a red tail light.
     this.headGlow = glowSprite(glowMaterial('#ffe7b8', 0.9), 0.9);
-    this.headGlow.position.set(0.16, 1.03, 0.88);
+    this.headGlow.position.set(0.02, 1.03, 0.88); // on the bike's centre line, like the headlight box
     this.tailGlow = glowSprite(glowMaterial('#ff3b2a', 0.85), 0.55);
     this.tailGlow.position.set(0.12, 0.8, -1.14);
     this.lean.add(this.headGlow, this.tailGlow);
@@ -1038,9 +1041,9 @@ export class Player {
 
   /** dark: 0 in daylight, 1 at night or deep in a tunnel. Lights read stronger the darker it is. */
   setLights(dark) {
-    this.beamBase = 0.16 + 0.5 * dark;
-    if (this.spot) this.spot.intensity = 12 + 60 * dark;
-    this.headGlow.material.opacity = 0.65 + 0.35 * dark;
+    this.beamBase = (0.16 + 0.5 * dark) * HEAD_BRIGHT;
+    if (this.spot) this.spot.intensity = (12 + 60 * dark) * HEAD_BRIGHT;
+    this.headGlow.material.opacity = Math.min(1, (0.65 + 0.35 * dark) * HEAD_BRIGHT);
   }
 
   place(F) {
@@ -1077,7 +1080,9 @@ export class Player {
     }
     const aim = BEAM_DOWN - this.wheelie; // how far the lamp points below level
     const reach = Math.min(3, Math.tan(BEAM_DOWN) / Math.tan(Math.max(aim, 0.02)));
-    R.scale.set(1, 1, reach);
+    // from the handlebars the beam spreads wider, so the road either side is lit too
+    R.scale.set(this.headHidden ? BEAM_WIDE_FPV : 1, 1, reach);
+    if (this.spot) this.spot.angle = this.headHidden ? HEAD_CONE_FPV : HEAD_CONE;
     this.beam.material.opacity = this.beamBase * THREE.MathUtils.smoothstep(aim, BEAM_DOWN * 0.25, BEAM_DOWN * 0.85);
     this.beam.visible = !this.falling;
     const yawRel = Math.atan2(-this.xdot, Math.max(this.v, 4)) * 0.8;
