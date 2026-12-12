@@ -127,6 +127,7 @@ if (typeof document !== 'undefined') toonUniforms.uWeatherTex.value = weatherTex
 
 const PUD_CELL = 7; // m: at most one puddle in each square this big
 const PUD_SHARE = 0.4; // of those squares that hold one
+const PUD_TINT = 'vec3(0.72, 0.86, 1.2)'; // the sky in a puddle, tinted blue
 const WEATHER_VERT = /* glsl */ `
   {
     vec4 _wp = vec4(transformed, 1.0);
@@ -171,8 +172,7 @@ const weatherFrag = (road) => /* glsl */ `
     if (uWet > 0.001) {
       float _flat = smoothstep(0.7, 0.95, _up);
       diffuseColor.rgb *= 1.0 - uWet * (0.12 + 0.22 * _flat);
-      // puddles: one round or oval pool in some of the 7 m cells, tilted at random, its edge a little
-      // wobbly; they grow as the rain soaks in (PUD_* below)
+      // puddles: one oval pool in some of the 7 m cells, tilted at random, its edge ragged; they grow as the rain soaks in (PUD_* below)
       vec2 _pc = vWxP.xz / ${PUD_CELL.toFixed(1)}; vec2 _pi = floor(_pc);
       float _ha = fract(sin(dot(_pi, vec2(127.1, 311.7))) * 43758.5453);
       float _hb = fract(sin(dot(_pi, vec2(269.5, 183.3))) * 43758.5453);
@@ -182,7 +182,8 @@ const weatherFrag = (road) => /* glsl */ `
       vec2 _ro = vec2(cos(_an) * _po.x + sin(_an) * _po.y, cos(_an) * _po.y - sin(_an) * _po.x);
       float _ra = mix(0.9, 2.2, _hb);
       float _rb = _ra * mix(0.45, 0.9, _ha);
-      float _pm = 1.0 - length(_ro / vec2(_ra, _rb)) + (texture2D(uWeatherTex, vWxP.zx * 0.12).r - 0.5) * 0.1;
+      float _pm = 1.0 - length(_ro / vec2(_ra, _rb))
+        + (texture2D(uWeatherTex, vWxP.zx * 0.22).r - 0.5) * 0.34 + (texture2D(uWeatherTex, vWxP.zx * 0.7 + 0.3).g - 0.5) * 0.14; // ragged a little at the rim
       _pm -= 2.0 * step(${PUD_SHARE.toFixed(2)}, fract(_ha * 7.13 + _hb * 3.71));
       // hard edges, no blending, like a PS1 texture; a dark wet rim around each puddle
       float _lvl = 0.8 - 0.8 * uWet;
@@ -196,8 +197,8 @@ const weatherFrag = (road) => /* glsl */ `
       float _rr = length(_rc * 0.9 - _cell - 0.5 - (_h1 - 0.5) * 0.3);
       float _rip = step(abs(_rr - _ph * 0.45), 0.06) * (1.0 - _ph) * step(_h1, uRain * 0.9);
       // the sky they show isn't lit by the sun, so it goes in as glow: puddles read in any light
-      diffuseColor.rgb = mix(diffuseColor.rgb, uSkyCol * 0.5, _pud * 0.85);
-      totalEmissiveRadiance += _pud * (uSkyCol * 0.55 + 0.03) * (1.0 + 0.7 * _rip);
+      diffuseColor.rgb = mix(diffuseColor.rgb, uSkyCol * ${PUD_TINT} * 0.5, _pud * 0.85);
+      totalEmissiveRadiance += _pud * (uSkyCol * ${PUD_TINT} * 0.55 + vec3(0.02, 0.03, 0.05)) * (1.0 + 0.7 * _rip);
     }
   }
 `;

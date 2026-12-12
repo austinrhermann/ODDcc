@@ -793,6 +793,7 @@ function buildSettingsUI() {
     pre.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.p === settings.preset));
     $('wx-states').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.w === settings.weather));
     $('wx-storms').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.s === settings.storm));
+    $('wx-storms').style.opacity = settings.weather === 'cycle' ? 0.35 : ''; // a passing storm runs through every style
   };
   // weather: hold one state for the whole ride, or let a storm roll through; and the storm's style
   const wxButton = (row, label, key, val) => {

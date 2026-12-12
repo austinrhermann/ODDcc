@@ -6,7 +6,7 @@
 // puddles gather while it rains and dry off after the sun is back.
 import * as THREE from 'three';
 import { toonUniforms } from './materials.js';
-import { frameAt } from './track.js';
+import { frameAt, SHOULDER, BARRIER_H } from './track.js';
 import { mulberry32 } from './rng.js';
 
 // the states you can hold for a whole ride, as storm strength (`w`)
@@ -16,44 +16,61 @@ export const WEATHER = {
   rain: { label: 'Rain', w: 0.62 },
   downpour: { label: 'Downpour', w: 0.84 },
   thunder: { label: 'Thunder', w: 1 },
-  cycle: { label: 'Storm passes', w: null }, // rolls in, peaks, blows away, sun returns
+  cycle: { label: 'Storm passes', w: null }, // a squall, then a thunderstorm, then a monsoon, then sun (CYCLE)
 };
 
 // storm styles: how a storm looks and how it moves through a ride
-//   phases (s): calm, build, peak, clear-out, sun (then it comes round again)
 //   light/fog/sky: what the storm multiplies the preset's colours by (linear light: 0.5 only looks about a quarter darker)
 //   wind m/s across the rain; fall m/s; rain = how many streaks; fog = extra fog density;
 //   bolts = lightning strikes per second at the peak; wetRate = how fast the puddles gather
 export const STORMS = {
   squall: {
-    label: 'Squall', phases: [10, 16, 26, 14, 40],
+    label: 'Squall',
     light: [0.38, 0.43, 0.52], fog: [0.42, 0.48, 0.56], sky: [0.32, 0.37, 0.46],
-    wind: 11, fall: 24, rain: 0.8, fog_: 0.008, bolts: 0.05, wetRate: 0.05, gust: 0.35, len: 2.6, dark: 0.5,
+    wind: 11, fall: 24, rain: 0.8, fog_: 0.008, bolts: 0.12, wetRate: 0.018, gust: 0.35, len: 2.6, dark: 0.5,
   },
   thunder: {
-    label: 'Thunderstorm', phases: [16, 26, 44, 22, 40],
+    label: 'Thunderstorm',
     light: [0.2, 0.23, 0.32], fog: [0.18, 0.2, 0.28], sky: [0.12, 0.13, 0.2],
-    wind: 6, fall: 26, rain: 1, fog_: 0.012, bolts: 0.16, wetRate: 0.04, gust: 0.2, len: 2.2, dark: 0.75,
+    wind: 6, fall: 26, rain: 1, fog_: 0.012, bolts: 0.45, wetRate: 0.016, gust: 0.2, len: 2.2, dark: 0.75,
   },
   monsoon: {
-    label: 'Monsoon', phases: [8, 30, 70, 28, 36],
+    label: 'Monsoon',
     light: [0.42, 0.45, 0.36], fog: [0.55, 0.58, 0.48], sky: [0.45, 0.48, 0.38],
-    wind: 2.5, fall: 20, rain: 1, fog_: 0.024, bolts: 0.03, wetRate: 0.07, gust: 0.1, len: 3.2, dark: 0.55,
+    wind: 2.5, fall: 20, rain: 1, fog_: 0.024, bolts: 0.1, wetRate: 0.025, gust: 0.1, len: 3.2, dark: 0.55,
   },
 };
 
+// the storm-passes cycle: every storm style in turn, each worse than the last, with a lull between
+// them (where one style blends into the next), then the sun. Rows: seconds, style, storm strength
+// at the start and end of the stretch, and whether the peak comes in waves.
+const CYCLE = [
+  [6, 'squall', 0, 0], [10, 'squall', 0, 0.78], [16, 'squall', 0.78, 0.78, true], [8, 'squall', 0.78, 0.3],
+  [12, 'thunder', 0.3, 1], [24, 'thunder', 1, 1, true], [8, 'thunder', 1, 0.3],
+  [14, 'monsoon', 0.3, 1], [30, 'monsoon', 1, 1, true], [16, 'monsoon', 1, 0], [30, 'monsoon', 0, 0],
+];
+const CYCLE_T = CYCLE.reduce((a, r) => a + r[0], 0);
 const RAIN_MAX = 5000; // streaks at full rain (phones draw half)
 const RAIN_BOX = [36, 24, 44]; // m: the block of rain kept around the view
 const RAIN_FAR = 45; // m from the camera where streaks have faded out
-const SPLASH_MAX = 240;
+const SPLASH_MAX = 420;
+const SPLAT_MAX = 260; // splats on the barriers, wrecks, bike and rider
+const SPLAT_LIFE = 0.28; // s
+const SPLAT_BRIGHT = 1.9; // splashes and splats drawn this much brighter than the rain
 const SPLASH_LIFE = 0.32; // s
 const SPRAY_MAX = 320;
-const DRY_RATE = 0.011; // wetness lost per second once it stops (about 90 s from soaked to dry)
+const DRY_RATE = 0.06; // wetness lost per second once it stops (soaked to dry in about 15 s)
 const BOLT_H = 90; // m from cloud to ground
+const DOUBLE = 0.5; // share of strikes that flash twice
 const BOLT_EDGE = [0.55, 0.42, 1.0];
 const BOLT_CORE = [1, 1, 1];
-const RAIN_TINT = new THREE.Color(0.75, 0.82, 0.95);
+const RAIN_TINT = new THREE.Color(0.55, 0.72, 1.0); // rain, splashes and spray lean blue
 const EASE = 0.3; // how fast a newly picked state settles in, per second
+
+// where rain lands on the courier, in the bike's lean space (x left, y up, z forward; metres):
+// [x, y, z, spread] for the helmet, shoulders, back, thighs, the tank and the front mudguard
+const BIKE_SPOTS = [[0.1, 1.75, -0.1, 0.25], [0.1, 1.5, -0.2, 0.5], [0.1, 1.35, -0.45, 0.35], [0.1, 1.0, 0.0, 0.5],
+  [0.12, 1.0, 0.45, 0.3], [0.14, 0.75, 1.05, 0.25], [0.1, 1.55, -0.75, 0.5]];
 
 const C = (a) => new THREE.Color(a[0], a[1], a[2]);
 
@@ -71,6 +88,7 @@ export class Weather {
     this.windDir = new THREE.Vector2(1, 0);
     this.gust = 0;
     this.nextBolt = 3;
+    this.again = 0;
     this.boltT = 0;
     this.offset = 0;
     this.cloudOff = new THREE.Vector2();
@@ -80,6 +98,9 @@ export class Weather {
     this.R = mulberry32(1);
     this.buildRain(scene);
     this.splash = new PixelDrops(scene, SPLASH_MAX, 'splash');
+    this.splat = new PixelDrops(scene, SPLAT_MAX, 'splat');
+    this.onBike = new PixelDrops(scene, 90, 'splat'); // moves to the courier's bike once there is one, so its splats ride along
+    this.mixed = { light: [0, 0, 0], fog: [0, 0, 0], sky: [0, 0, 0] };
     this.spray = new PixelDrops(scene, SPRAY_MAX, 'spray');
     this.buildBolt(scene);
   }
@@ -95,29 +116,45 @@ export class Weather {
     this.R = R;
     this.splash.clear();
     this.spray.clear();
+    this.splat.clear();
+    this.onBike.clear();
     // a held state is already in place when the ride starts, puddles and all
     const st = WEATHER[this.mode];
     if (st && st.w !== null) { this.w = st.w; this.wet = this.rainOf(st.w); }
-    else { this.w = 0; this.wet = 0; }
+    else { this.w = 0; this.wet = 0; this.cycleAt(0); }
   }
 
   set(mode, style) {
     if (WEATHER[mode]) this.mode = mode;
-    if (STORMS[style]) this.style = STORMS[style];
+    if (STORMS[style]) this.held = STORMS[style];
+    this.style = this.held || this.style;
   }
 
   rainOf(w) { return THREE.MathUtils.smoothstep(w, 0.4, 0.9); }
 
-  /** Storm strength along the cycle at `t` s into the ride. */
+  /** Storm strength along the cycle at `t` s into the ride; sets `style` to the storm of the moment. */
   cycleAt(t) {
-    const [c, b, p, d, s] = this.style.phases;
-    const T = c + b + p + d + s;
-    const u = (t + this.offset) % T;
-    if (u < c) return 0;
-    if (u < c + b) return THREE.MathUtils.smootherstep((u - c) / b, 0, 1);
-    if (u < c + b + p) return 0.9 + 0.1 * Math.sin((u - c - b) * 0.7) * Math.sin((u - c - b) * 0.23); // it comes in waves
-    if (u < c + b + p + d) return 1 - THREE.MathUtils.smootherstep((u - c - b - p) / d, 0, 1);
-    return 0;
+    let u = (t + this.offset) % CYCLE_T, i = 0;
+    while (u >= CYCLE[i][0]) u -= CYCLE[i++][0];
+    const [len, key, w0, w1, waves] = CYCLE[i];
+    const k = THREE.MathUtils.smootherstep(u / len, 0, 1);
+    // in the lull after a storm the sky turns toward the next one's
+    const next = CYCLE[(i + 1) % CYCLE.length][1];
+    this.blendStyle(STORMS[key], STORMS[next], next !== key ? k : 0);
+    if (waves) return w0 * (0.92 + 0.08 * Math.sin(u * 0.7) * Math.sin(u * 0.23)); // the peak comes in waves
+    return w0 + (w1 - w0) * k;
+  }
+
+  /** The cycle's style between two storms: numbers and colours mixed, the rest from the first. */
+  blendStyle(a, b, k) {
+    const m = this.mixed;
+    for (const key in a) {
+      const x = a[key], y = b[key];
+      if (typeof x === 'number') m[key] = x + (y - x) * k;
+      else if (Array.isArray(x)) m[key] = x.map((v, j) => v + (y[j] - v) * k);
+      else m[key] = x;
+    }
+    this.style = m;
   }
 
   /**
@@ -125,20 +162,20 @@ export class Weather {
    * ride: whether the storm's clock runs. o: { cam, look, player, tunnel }.
    */
   update(dt, ride, o) {
-    const st = this.style;
     if (ride) this.clock += dt;
     const held = WEATHER[this.mode].w;
+    if (held !== null && this.held) this.style = this.held;
     const target = held !== null ? held : this.cycleAt(this.clock);
+    const st = this.style;
     // a cycle is smooth already; a new pick eases in
     this.w += (target - this.w) * (held !== null ? Math.min(1, dt * EASE * 3) : 1);
     if (Math.abs(target - this.w) < 0.002) this.w = target;
     this.rain = this.rainOf(this.w) * st.rain;
     // puddles gather while it rains, and dry slowly once it stops
     if (ride || held !== null) {
-      if (this.rain > 0.05) this.wet = Math.min(1, this.wet + dt * st.wetRate * this.rain * (held !== null ? 4 : 1));
+      if (this.rain > 0.05) this.wet = Math.min(1, this.wet + dt * st.wetRate * this.rain * (held !== null ? 2 : 1));
       else this.wet = Math.max(0, this.wet - dt * DRY_RATE);
     }
-    if (held !== null && this.rain > 0.05) this.wet = Math.max(this.wet, Math.min(1, this.rain)); // held rain: already soaked
     this.time = (this.time + dt) % 600;
 
     // wind: steady with gusts, stronger as the storm builds
@@ -153,7 +190,10 @@ export class Weather {
     if (storming > 0 && (this.nextBolt -= dt * storming) <= 0) {
       this.nextBolt = (0.4 + this.R() * 1.6) / Math.max(0.01, st.bolts);
       if (o.player) this.strike(o.player, o.cam, o.look);
+      // about half the strikes come back for a second one on top of the first
+      if (this.R() < DOUBLE) this.again = 0.25 + this.R() * 0.35;
     }
+    if (this.again > 0 && (this.again -= dt) <= 0 && o.player) this.strike(o.player, o.cam, o.look);
     const k = 0.45 - this.boltT; // s since the strike
     this.flash = this.boltT > 0 ? (k < 0.06 ? 1 : k < 0.13 ? 0.15 : k < 0.2 ? 0.8 : Math.max(0, 0.8 * (0.45 - k) / 0.25)) : 0;
     this.flash *= 1 - (o.tunnel || 0);
@@ -239,8 +279,10 @@ export class Weather {
     const n = Math.floor(this.rainN * this.rain * (1 - (o.tunnel || 0)));
     this.rainLines.geometry.setDrawRange(0, n * 6);
     // streaks catch the light there is: dim grey in a dark storm, white in a lightning flash
-    u.uCol.value.copy(toonUniforms.uLightTint.value).multiplyScalar(1.15).lerp(RAIN_TINT, 0.25);
-    for (const pd of [this.splash, this.spray]) pd.mat.uniforms.uCol.value.copy(u.uCol.value);
+    u.uCol.value.copy(toonUniforms.uLightTint.value).multiplyScalar(1.15).multiply(RAIN_TINT).lerp(RAIN_TINT, 0.2);
+    this.spray.mat.uniforms.uCol.value.copy(u.uCol.value);
+    // the bursts catch the light brighter than the thin streaks, or they vanish on a dark wet road
+    for (const pd of [this.splash, this.splat, this.onBike]) pd.mat.uniforms.uCol.value.copy(u.uCol.value).multiplyScalar(SPLAT_BRIGHT);
     if (!n || !o.cam) return;
     // the box sits between the camera and the road it looks at, so both ends of the view are in it
     u.uCenter.value.copy(o.cam.position).lerp(o.look, 0.55);
@@ -269,6 +311,36 @@ export class Weather {
         this.splash.add(this.v, 0, 0, 0, 0.18 + this.R() * 0.12, SPLASH_LIFE * (0.7 + this.R() * 0.6), 0);
       }
     }
+    // drops bursting on everything else: the barrier tops, the wrecks, the bike and the rider
+    if (P && L && this.rain > 0.02 && !(o.tunnel > 0.5)) {
+      let born = SPLAT_MAX * this.rain / SPLAT_LIFE * dt;
+      const near = this.nearWrecks(P);
+      while (born > 0 && (born >= 1 || this.R() < born)) {
+        born -= 1;
+        const r = this.R();
+        if (r < 0.45) { // a barrier top
+          const s = P.s - 6 + this.R() * 50;
+          const F = frameAt(L, s, this.f);
+          this.v.copy(F.pos).addScaledVector(F.right, (this.R() < 0.5 ? -1 : 1) * (F.half + SHOULDER + 0.15));
+          this.v.y += BARRIER_H + 0.03;
+        } else if (r < 0.8 && near.length) { // a wreck's roof or bonnet
+          const h = near[Math.floor(this.R() * near.length)];
+          const F = frameAt(L, h.s + (this.R() * 2 - 1) * h.hl * 0.8, this.f);
+          this.v.copy(F.pos).addScaledVector(F.right, h.x + (this.R() * 2 - 1) * h.hw * 0.8);
+          this.v.y += h.model === 'truck' ? 2.6 : h.model === 'car_suv' ? 1.9 : 1.5;
+        } else continue;
+        this.splat.add(this.v, 0, 0, 0, 0.22 + this.R() * 0.14, SPLAT_LIFE * (0.7 + this.R() * 0.6), 0);
+      }
+      // on the courier: the drops ride along with the bike, so they live in its own space
+      if (P.lean && this.onBike.points.parent !== P.lean) P.lean.add(this.onBike.points);
+      let nb = 70 * this.rain * dt / SPLAT_LIFE;
+      while (nb > 0 && (nb >= 1 || this.R() < nb)) {
+        nb -= 1;
+        const spot = BIKE_SPOTS[Math.floor(this.R() * BIKE_SPOTS.length)];
+        this.v.set(spot[0] + (this.R() - 0.5) * spot[3], spot[1] + (this.R() - 0.5) * spot[3] * 0.5, spot[2] + (this.R() - 0.5) * spot[3]);
+        this.onBike.add(this.v, 0, 0, 0, 0.09 + this.R() * 0.06, SPLAT_LIFE * (0.6 + this.R() * 0.5), 0);
+      }
+    }
     // the back wheel throws up a rooster tail on wet ground
     if (P && this.wet > 0.12 && P.v > 7 && (P.yAir || 0) < 0.05 && !(o.tunnel > 0.5)) {
       let n = P.v * this.wet * dt * 4;
@@ -284,6 +356,20 @@ export class Weather {
     }
     this.splash.update(dt);
     this.spray.update(dt);
+    this.splat.update(dt);
+    this.onBike.update(dt);
+  }
+
+  /** Wrecks from just behind to ahead of the bike (the route's hazards are in order along it). */
+  nearWrecks(P) {
+    const hz = this.L.hazards, out = this.near || (this.near = []);
+    out.length = 0;
+    for (const h of hz) {
+      if (h.s < P.s - 8) continue;
+      if (h.s > P.s + 50) break;
+      if (h.type === 'car') out.push(h);
+    }
+    return out;
   }
 
   // ---- lightning: one jagged flat bolt, somewhere ahead and off to a side ----
@@ -338,10 +424,10 @@ export class Weather {
       forks.push(fork);
     }
     // outer strokes first, the white cores drawn over them
-    ribbon(main, 3.4, BOLT_EDGE);
-    for (const f of forks) ribbon(f, 1.5, BOLT_EDGE);
-    ribbon(main, 1.2, BOLT_CORE);
-    for (const f of forks) ribbon(f, 0.5, BOLT_CORE);
+    ribbon(main, 1.3, BOLT_EDGE);
+    for (const f of forks) ribbon(f, 0.6, BOLT_EDGE);
+    ribbon(main, 0.45, BOLT_CORE);
+    for (const f of forks) ribbon(f, 0.2, BOLT_CORE);
     // where it lands: a ring of splashes and a burst of spray
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2, r = 1 + R() * 4;
@@ -358,7 +444,7 @@ export class Weather {
   }
 
   /** Under the pause menu and on the title screen, nothing new is born, so it all clears away. */
-  idle(dt) { this.splash.update(dt); this.spray.update(dt); }
+  idle(dt) { this.splash.update(dt); this.spray.update(dt); this.splat.update(dt); this.onBike.update(dt); }
 }
 
 /**
@@ -391,7 +477,17 @@ class PixelDrops {
         void main() { vAge = age; vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_PointSize = psize > 0.0 ? max(1.0, floor(psize * scale / -mv.z)) : 0.0;
           gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: splash ? /* glsl */ `uniform vec3 uCol; varying float vAge;
+      fragmentShader: kind === 'splat' ? /* glsl */ `uniform vec3 uCol; varying float vAge;
+        void main() {
+          // 8x8 pixel art: a drop bursting, a blob in the middle and droplets thrown out round it
+          vec2 q = (floor(gl_PointCoord * 8.0) + 0.5) / 8.0 - 0.5;
+          float r = length(q), a = atan(q.y, q.x);
+          float blob = step(r, 0.16 - 0.1 * vAge);
+          float out_ = 0.12 + 0.3 * vAge;
+          float drops = step(abs(r - out_), 0.07) * step(0.6, cos(a * 5.0 + 1.3));
+          if (max(blob, drops) < 0.5) discard;
+          gl_FragColor = vec4(uCol * 1.1, 0.8 * (1.0 - vAge * 0.7));
+        }` : splash ? /* glsl */ `uniform vec3 uCol; varying float vAge;
         void main() {
           // 8x8 pixel art: a squashed ring opening out, and a drop thrown up from the middle
           vec2 q = (floor(gl_PointCoord * 8.0) + 0.5) / 8.0 - 0.5;

@@ -809,6 +809,10 @@ export class Player {
     r.pelvisRest = r.pelvis.position.clone();
     // the REF frame's turn of every bone the ride moves: put back each frame before the ride's own
     // turns go on (the mixer only rewrites a bone when its value changes, and a held pose never does)
+    // first person: the chest and collar (ribcage) fold away under the eye, the shoulders held where
+    // they are so the arms stay whole (the head already goes, on the neck bone)
+    r.clav = r.ribcage.children.filter((c) => /clavical/.test(c.name)).map((c) => [c, c.position.clone(), c.scale.clone()]);
+    r.ribScale = r.ribcage.scale.clone();
     r.base = [r.spine, r.ribcage, r.neck, r.head, r.thighL, r.thighR, ...r.arms.flatMap((a) => [a.arm, a.fore, a.hand])]
       .map((b) => [b, b.quaternion.clone()]);
     // where each hand holds its grip in the REF pose, in the grip's own space, so it can follow the bars
@@ -900,6 +904,9 @@ export class Player {
   ride(roll) {
     const r = this.rig;
     for (const [b, q] of r.base) b.quaternion.copy(q);
+    const fold = this.headHidden ? 0.001 : 1;
+    r.ribcage.scale.copy(r.ribScale).multiplyScalar(fold);
+    for (const [c, pos, sc] of r.clav) { c.position.copy(pos).divideScalar(fold); c.scale.copy(sc).divideScalar(fold); }
     // the bike: upright on its Tilt bone (the lean is the whole model's), bars turned on the Fork
     r.tilt.quaternion.identity();
     r.fork.quaternion.copy(r.forkRest).multiply(_q.setFromAxisAngle(Y_AXIS, this.bars)); // +Y on the Fork bone turns the bars right
