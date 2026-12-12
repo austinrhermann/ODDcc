@@ -803,6 +803,17 @@ export class Player {
     if (!this.rigOk) return;
     r.forkRest = r.fork.quaternion.clone();
     r.pelvisRest = r.pelvis.position.clone();
+    // the REF frame's turn of every bone the ride moves: put back each frame before the ride's own
+    // turns go on (the mixer only rewrites a bone when its value changes, and a held pose never does)
+    r.base = [r.spine, r.ribcage, r.neck, r.head, r.thighL, r.thighR, ...r.arms.flatMap((a) => [a.arm, a.fore, a.hand])]
+      .map((b) => [b, b.quaternion.clone()]);
+    // where each hand holds its grip in the REF pose, in the grip's own space, so it can follow the bars
+    r.tilt.quaternion.identity();
+    this.model.updateMatrixWorld(true);
+    for (const a of r.arms) {
+      a.off = a.target.worldToLocal(a.hand.getWorldPosition(new THREE.Vector3()));
+      a.rot = a.target.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(a.hand.getWorldQuaternion(new THREE.Quaternion()));
+    }
   }
 
   /**
@@ -812,7 +823,7 @@ export class Player {
    * inside knee open, folded down at speed, and the hands kept on the grips (two-bone IK).
    */
   pose(dt, F) {
-    this.mixer.update(dt);
+    // (the rider's pose is the one REF frame the mixer set up at build; ride() moves it from there)
     // in first person the camera sits in the rider's head: collapse it so it doesn't block the view
     if (this.headBone) {
       if (!this.headScale) this.headScale = this.headBone.scale.clone();
@@ -884,13 +895,7 @@ export class Player {
   /** Pose the bike's bars and the rider's body for this lean (rad) and the bars (this.bars). */
   ride(roll) {
     const r = this.rig;
-    // where each hand holds its grip, before anything moves (the REF pose has them on the bars)
-    this.model.updateMatrixWorld(true);
-    for (const a of r.arms) {
-      a.off = (a.off || new THREE.Vector3()).copy(a.hand.getWorldPosition(_v));
-      a.target.worldToLocal(a.off);
-      a.rot = (a.rot || new THREE.Quaternion()).copy(a.target.getWorldQuaternion(_q)).invert().multiply(a.hand.getWorldQuaternion(_q2));
-    }
+    for (const [b, q] of r.base) b.quaternion.copy(q);
     // the bike: upright on its Tilt bone (the lean is the whole model's), bars turned on the Fork
     r.tilt.quaternion.identity();
     r.fork.quaternion.copy(r.forkRest).multiply(_q.setFromAxisAngle(Y_AXIS, this.bars)); // +Y on the Fork bone turns the bars right
