@@ -895,6 +895,13 @@ const STATIC_W = 160, STATIC_H = 90; // px of snow (scaled up to the screen)
 const STATIC_STEP = 0.16; // s between frames
 const STATIC_ROLL = 0.14; // s the refresh band takes to wipe down
 const STATIC_FADE = 0.12; // s the last frame glows on
+// now and then the CRT glitches: the picture tears sideways, shears and splits into red and blue
+const GLITCH_EVERY = [1.2, 4]; // s between glitches
+const GLITCH_LEN = [0.06, 0.24]; // s a glitch lasts
+const GLITCH_JUMP = 0.045; // s between its jolts
+const GLITCH_SHIFT = 10; // px it tears sideways, at most
+const GLITCH_SHEAR = 3; // deg
+const GLITCH_SPLIT = [3, 8]; // px between the red and blue images
 function menuStatic() {
   const c = document.createElement('canvas');
   c.id = 'crt-static';
@@ -924,9 +931,12 @@ function menuStatic() {
     requestAnimationFrame(tick);
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    const up = !!document.querySelector('.screen:not(.hidden)');
+    const scr = document.querySelector('.screen:not(.hidden)');
+    const up = !!scr;
     c.style.display = up ? 'block' : 'none';
+    if (glitchOn && glitchOn !== scr) { glitchOn.classList.remove('glitch'); glitchOn.style.removeProperty('--ca'); c.style.opacity = ''; glitchOn = null; gLeft = 0; }
     if (!up) return;
+    glitch(scr, dt);
     t += dt;
     if (t >= STATIC_STEP) { t = 0; prev = cur; cur = frames[(Math.random() * frames.length) | 0]; }
     const k = Math.min(1, t / STATIC_ROLL), y = Math.round(k * STATIC_H);
@@ -942,6 +952,34 @@ function menuStatic() {
       g.fillStyle = '#cfe3ff';
       g.fillRect(0, Math.max(0, y - 2), STATIC_W, 2); // the refresh band
     }
+  };
+  let glitchOn = null, gWait = 1, gLeft = 0, gJump = 0;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const glitch = (scr, dt) => {
+    if (gLeft > 0) {
+      gLeft -= dt;
+      gJump -= dt;
+      if (gLeft <= 0) {
+        scr.classList.remove('glitch');
+        scr.style.removeProperty('--ca');
+        c.style.opacity = '';
+        glitchOn = null;
+        gWait = rnd(...GLITCH_EVERY);
+      } else if (gJump <= 0) { // a new jolt
+        gJump = GLITCH_JUMP;
+        scr.style.setProperty('--gx', `${rnd(-1, 1) * GLITCH_SHIFT}px`);
+        scr.style.setProperty('--gs', `${rnd(-1, 1) * GLITCH_SHEAR}deg`);
+        scr.style.setProperty('--gy', `${rnd(0.97, 1.03)}`);
+        scr.style.setProperty('--ca', `${rnd(...GLITCH_SPLIT)}px`);
+        c.style.opacity = `${rnd(0.12, 0.2)}`;
+      }
+      return;
+    }
+    if ((gWait -= dt) > 0) return;
+    gLeft = rnd(...GLITCH_LEN);
+    gJump = 0;
+    scr.classList.add('glitch');
+    glitchOn = scr;
   };
   requestAnimationFrame(tick);
 }

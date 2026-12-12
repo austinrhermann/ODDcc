@@ -94,7 +94,15 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
 .screen::after { content: ''; position: absolute; inset: 0; z-index: 51; pointer-events: none;
   background: linear-gradient(to bottom, rgba(255,255,255,0) 0%, rgba(210,230,255,.06) 45%, rgba(255,255,255,0) 55%) 0 0 / 100% 300% no-repeat;
   animation: crt-roll 7s linear infinite, crt-flicker .16s steps(2) infinite; }
-.screen > * { filter: drop-shadow(1px 0 0 rgba(255,40,60,.45)) drop-shadow(-1px 0 0 rgba(40,170,255,.45)); }
+/* chromatic fringe: red one way, blue the other, wider in a glitch (menuStatic sets --ca). Never on a
+   box that scrolls or anything round one: iOS Safari blanks a scrolled box under a filter and then
+   its taps miss, so on a scrolling panel it goes on what's inside instead */
+.screen { --ca: 1px; --gx: 0px; --gs: 0deg; --gy: 1; }
+.screen > *:not(.panel), .screen > .panel > * {
+  filter: drop-shadow(var(--ca) 0 0 rgba(255,40,60,.5)) drop-shadow(calc(-1 * var(--ca)) 0 0 rgba(40,170,255,.5)); }
+/* a glitch: the picture tears sideways, shears and stretches for a moment */
+.screen.glitch > * { transform: translateX(var(--gx)) skewX(var(--gs)) scaleY(var(--gy)); }
+.screen.glitch::before { filter: brightness(1.6); }
 /* the menus' CRT snow (menuStatic in main.js): over every screen, lightening only, never taking taps */
 #crt-static { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 60; pointer-events: none; display: none;
   image-rendering: pixelated; mix-blend-mode: screen; opacity: .078; }
@@ -154,7 +162,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
 @media (orientation: portrait) { .gps { height: 100dvh; } }
 .bg-highway { background-image: linear-gradient(rgba(20,18,14,.25), rgba(20,18,14,.6)), var(--img-highway); }
 .bg-death { background-color: #000; background-image: var(--img-death); }
-.bg-dim { background: rgba(14,13,11,.82); backdrop-filter: blur(3px); }
+.bg-dim { background: rgba(14,13,11,.88); } /* no backdrop blur: iOS loses scrolled boxes under it */
 
 .center { text-align: center; width: min(520px, 86vw); }
 #load-fill { height: 100%; width: 0; background: var(--acid); transition: width .2s; }
@@ -284,4 +292,42 @@ button:hover { filter: brightness(1.1); }
   .lobby .route-card .stat { font-size: clamp(10px, 3.4dvh, 15px); }
   .lobby .gps-foot { grid-column: 1 / -1; grid-row: 6; }
   .lobby .gps-foot .gps-btn { font-size: clamp(16px, 6dvh, 26px); }
+}
+
+/* lighting & settings on the 0-MEGA GPS screen, like the route pick: black glass, blue frames,
+   acid-yellow strokes. On a phone held sideways it splits into two columns so it fits with little
+   scrolling, and it scrolls inside the panel only (no filters on it: see the fringe above) */
+.gps-screen { background: rgba(0,0,0,.9); }
+.gps-panel { width: min(640px, 94vw); max-height: calc(100dvh - 24px); background: #000; color: var(--ylw);
+  border: 2px solid var(--blue); border-left: 2px solid var(--blue); padding: 18px 22px;
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; scrollbar-color: var(--blue) #000; }
+.gps-panel h2 { color: var(--ylw); font-size: 30px; padding-bottom: 10px; border-bottom: 2px solid var(--blue); }
+.gps-panel h3 { color: var(--ylw); opacity: 1; font-size: 16px; margin: 14px 0 8px; padding-top: 10px; border-top: 1px solid rgba(26,95,208,.6); }
+.gps-panel label { color: var(--ylw); font-size: 14px; margin: 10px 0; }
+.gps-panel label > span:not(.mega-run) { color: #fff7a0; }
+.gps-panel .presets button { min-width: 0; padding: 7px 11px; font-size: 14px; border-radius: 0; border: 2px solid var(--blue); background: transparent; color: var(--ylw); }
+.gps-panel .presets button.on { border-color: var(--ylw); background: var(--ylw); color: #000; }
+.gps-panel input[type=range] { -webkit-appearance: none; appearance: none; height: 22px; margin: 4px 0 0; background: transparent; }
+.gps-panel input[type=range]::-webkit-slider-runnable-track { height: 4px; background: var(--blue); }
+.gps-panel input[type=range]::-moz-range-track { height: 4px; background: var(--blue); }
+.gps-panel input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 20px; margin-top: -8px; background: var(--ylw); border: 0; border-radius: 0; }
+.gps-panel input[type=range]::-moz-range-thumb { width: 16px; height: 20px; background: var(--ylw); border: 0; border-radius: 0; }
+.gps-panel input[type=checkbox] { -webkit-appearance: none; appearance: none; width: 20px; height: 20px; margin: 0; border: 2px solid var(--blue); background: #000; flex: none; }
+.gps-panel input[type=checkbox]:checked { border-color: var(--ylw); background: var(--ylw); box-shadow: inset 0 0 0 3px #000; }
+.set-buttons { display: flex; gap: 10px; margin-top: 14px; }
+.gps-panel .set-buttons button { flex: 1; min-width: 0; padding: 11px 8px; font-size: 16px; border-radius: 0; border: 2px solid var(--blue); background: transparent; color: var(--ylw); }
+.gps-panel .set-buttons button.go { border-color: var(--ylw); }
+/* a phone on its side: two columns, tighter */
+@media (orientation: landscape) and (max-height: 520px) {
+  .gps-panel { width: min(900px, 98vw); max-height: calc(100dvh - 12px); padding: 10px 16px; display: grid; grid-template-columns: 1fr 1fr; column-gap: 26px; align-content: start; }
+  .gps-panel > h2, .gps-panel > .set-buttons { grid-column: 1 / -1; }
+  .gps-panel .set-col > h3:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+  .gps-panel h2 { font-size: 22px; margin: 0 0 4px; padding-bottom: 6px; }
+  .gps-panel h3 { margin: 6px 0 4px; padding-top: 6px; font-size: 13px; }
+  .gps-panel label { margin: 2px 0; font-size: 12px; }
+  .gps-panel input[type=range] { height: 16px; margin-top: 1px; }
+  .gps-panel label.row { margin: 6px 0; }
+  .gps-panel .presets button { padding: 6px 9px; font-size: 12px; }
+  .set-buttons { margin-top: 8px; }
+  .gps-panel .set-buttons button { padding: 8px; font-size: 14px; }
 }

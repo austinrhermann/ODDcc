@@ -27,17 +27,17 @@ export const STORMS = {
   squall: {
     label: 'Squall',
     light: [0.38, 0.43, 0.52], fog: [0.42, 0.48, 0.56], sky: [0.32, 0.37, 0.46],
-    wind: 14, fall: 24, rain: 0.8, fog_: 0.008, bolts: 0.12, wetRate: 0.018, gust: 0.5, len: 2.6, dark: 0.5,
+    wind: 28, fall: 24, rain: 0.8, fog_: 0.008, bolts: 0.12, wetRate: 0.018, gust: 0.5, len: 2.6, dark: 0.5,
   },
   thunder: {
     label: 'Thunderstorm',
     light: [0.2, 0.23, 0.32], fog: [0.18, 0.2, 0.28], sky: [0.12, 0.13, 0.2],
-    wind: 10, fall: 26, rain: 1, fog_: 0.012, bolts: 0.45, wetRate: 0.016, gust: 0.4, len: 2.2, dark: 0.75,
+    wind: 20, fall: 26, rain: 1, fog_: 0.012, bolts: 0.45, wetRate: 0.016, gust: 0.4, len: 2.2, dark: 0.75,
   },
   monsoon: {
     label: 'Monsoon',
     light: [0.42, 0.45, 0.36], fog: [0.55, 0.58, 0.48], sky: [0.45, 0.48, 0.38],
-    wind: 7, fall: 20, rain: 1, fog_: 0.024, bolts: 0.1, wetRate: 0.025, gust: 0.35, len: 3.2, dark: 0.55,
+    wind: 14, fall: 20, rain: 1, fog_: 0.024, bolts: 0.1, wetRate: 0.025, gust: 0.35, len: 3.2, dark: 0.55,
   },
 };
 
@@ -52,7 +52,7 @@ const CYCLE = [
   [30, 'monsoon', 0.3, 1], [30, 'monsoon', 1, 1, true], [30, 'monsoon', 1, 0], [120, 'monsoon', 0, 0],
 ];
 const CYCLE_T = CYCLE.reduce((a, r) => a + r[0], 0);
-const RAIN_MAX = 5000; // streaks at full rain (phones draw half)
+const RAIN_MAX = 7000; // streaks at full rain (phones draw half)
 const RAIN_BOX = [36, 24, 44]; // m: the block of rain kept around the view
 const RAIN_FAR = 45; // m from the camera where streaks have faded out
 const RAIN_OPACITY = 0.6; // share of the old streak strength: rain you see through, not a curtain
@@ -74,6 +74,13 @@ const BOLT_H = 90; // m from cloud to ground
 const DOUBLE = 0.5; // share of strikes that flash twice
 const BOLT_EDGE = [0.55, 0.42, 1.0];
 const BOLT_CORE = [1, 1, 1];
+// Debris blown along the road by the storm: leaves, scraps of paper and grit, as hard-edged pixel
+// sprites that tumble (they flatten and widen as they turn) and skim low over the deck.
+const DEBRIS_MAX = 900; // pieces at full wind (phones draw half)
+const DEBRIS_BOX = [60, 7, 70]; // m: the block they're kept in round the view (low: they skim the road)
+const DEBRIS_CARRY = 0.7; // share of the wind's speed they travel at
+const DEBRIS_WIND = [5, 22]; // m/s: they start to blow at the first, all of them by the second
+const DEBRIS_SIZE = [0.25, 0.65]; // m
 const RAIN_TINT = new THREE.Color(0.55, 0.72, 1.0); // rain, splashes and spray lean blue
 const EASE = 0.3; // how fast a newly picked state settles in, per second
 
@@ -108,6 +115,8 @@ export class Weather {
     this.v2 = new THREE.Vector3();
     this.R = mulberry32(1);
     this.buildRain(scene);
+    this.debrisN = phone ? DEBRIS_MAX / 2 : DEBRIS_MAX;
+    this.buildDebris(scene);
     this.splash = new PixelDrops(scene, SPLASH_MAX, 'splash');
     this.splat = new PixelDrops(scene, SPLAT_MAX, 'splat');
     this.onBike = new PixelDrops(scene, 90, 'splat'); // moves to the courier's bike once there is one, so its splats ride along
@@ -223,11 +232,103 @@ export class Weather {
     U.uRain.value = this.rain;
     U.uCloud.value = THREE.MathUtils.smoothstep(this.w, 0.04, 0.3) * (1 - 0.55 * THREE.MathUtils.smoothstep(this.w, 0.6, 1));
     U.uCloudOff.value.copy(this.cloudOff);
-    U.uWind.value = 0.15 + wind * 0.09;
+    U.uWind.value = 0.15 + wind * 0.055; // plants sway about as they did before the wind was doubled
     U.uWindDir.value.copy(this.windDir);
 
     this.updateRain(o, wind);
+    this.updateDebris(o, wind);
     this.updateDrops(dt, o);
+  }
+
+  // ---- debris: one draw of points, moved and wrapped in the vertex shader like the rain ----
+  buildDebris(scene) {
+    const n = this.debrisN, R = mulberry32(77);
+    const seed = new Float32Array(n * 4), pos = new Float32Array(n * 3);
+    for (let i = 0; i < n * 4; i++) seed[i] = R();
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('seed', new THREE.BufferAttribute(seed, 4));
+    this.debrisMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uCenter: { value: new THREE.Vector3() }, uSize: { value: new THREE.Vector3(...DEBRIS_BOX) },
+        uDrift: { value: new THREE.Vector3() }, uTime: { value: 0 }, uScale: { value: 500 },
+        uAmount: { value: 0 }, uLight: { value: new THREE.Color(1, 1, 1) }, uFar: { value: RAIN_FAR * 1.3 },
+      },
+      vertexShader: /* glsl */ `
+        uniform vec3 uCenter; uniform vec3 uSize; uniform vec3 uDrift; uniform float uTime; uniform float uScale;
+        uniform float uAmount; uniform float uFar;
+        attribute vec4 seed;
+        varying vec4 vSeed; varying float vA; varying float vTurn;
+        void main() {
+          vSeed = seed;
+          float k = 0.7 + 0.6 * seed.w; // light scraps fly faster than heavy ones
+          vec3 p = seed.xyz * uSize + uDrift * k;
+          p.xz = mod(p.xz - uCenter.xz + uSize.xz * 0.5, uSize.xz) + uCenter.xz - uSize.xz * 0.5;
+          // they skim low, lifted by the gusts and dropping back, fluttering side to side
+          float t = uTime * (1.5 + 2.0 * seed.w) + seed.x * 40.0;
+          p.y = uCenter.y + 0.15 + pow(seed.y, 2.2) * uSize.y + 0.5 * sin(t * 0.7) * seed.y;
+          p.x += 0.4 * sin(t * 1.3 + seed.z * 9.0);
+          p.z += 0.4 * cos(t * 1.1 + seed.x * 7.0);
+          vTurn = sin(t * 2.6); // tumbling
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          float d = -mv.z;
+          float g = 1.0 - clamp((d - ${RAIN_NEAR.toFixed(1)}) / (uFar - ${RAIN_NEAR.toFixed(1)}), 0.0, 1.0);
+          // the windier, the more of them are out
+          vA = step(seed.w, uAmount) * g * smoothstep(1.0, 3.0, d);
+          float size = mix(${DEBRIS_SIZE[0]}, ${DEBRIS_SIZE[1]}, fract(seed.x * 13.7));
+          gl_PointSize = vA > 0.0 ? max(2.0, floor(size * uScale / max(d, 0.1))) : 0.0;
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uLight; varying vec4 vSeed; varying float vA; varying float vTurn;
+        void main() {
+          // 6x6 pixel art, squashed across as it turns edge-on
+          vec2 q = (floor(gl_PointCoord * 6.0) + 0.5) / 6.0 - 0.5;
+          float w = max(0.17, abs(vTurn));
+          q.x /= w;
+          float kind = fract(vSeed.z * 7.3);
+          float m;
+          vec3 c;
+          if (kind < 0.55) { // a leaf: a diamond in moss green to dead brown
+            m = step(abs(q.x) + abs(q.y), 0.42);
+            c = mix(vec3(0.34, 0.36, 0.14), vec3(0.42, 0.28, 0.14), fract(vSeed.y * 5.1));
+          } else if (kind < 0.8) { // a scrap of paper or plastic
+            m = step(max(abs(q.x), abs(q.y)), 0.36);
+            c = mix(vec3(0.78, 0.76, 0.68), vec3(0.6, 0.64, 0.66), fract(vSeed.x * 3.7));
+            if (q.x + q.y > 0.3) c *= 0.75; // a folded corner
+          } else { // grit and grime
+            m = step(max(abs(q.x), abs(q.y)), 0.2);
+            c = vec3(0.3, 0.29, 0.26);
+          }
+          if (m < 0.5 || vA <= 0.0) discard;
+          gl_FragColor = vec4(c * uLight, min(1.0, vA * 1.4));
+        }`,
+      transparent: true, depthWrite: false,
+    });
+    this.debris = new THREE.Points(geo, this.debrisMat);
+    this.debris.frustumCulled = false;
+    this.debris.renderOrder = 4;
+    const v2 = new THREE.Vector2();
+    this.debris.onBeforeRender = (renderer, sc, cam) => {
+      const b = renderer.psxPass ? renderer.psxPass.bufferSize(v2) : renderer.getDrawingBufferSize(v2);
+      this.debrisMat.uniforms.uScale.value = b.y / 2 / Math.tan((cam.fov || 60) * Math.PI / 360);
+    };
+    scene.add(this.debris);
+  }
+
+  updateDebris(o, wind) {
+    const u = this.debrisMat.uniforms, dt = this.dt || 0;
+    const amount = THREE.MathUtils.smoothstep(wind, DEBRIS_WIND[0], DEBRIS_WIND[1]) * (1 - (o.tunnel || 0));
+    u.uAmount.value = amount;
+    // stays visible, so its shader is compiled on the loading screen: with no wind every point is 0 px
+    if (amount < 0.01 || !o.cam) return;
+    u.uTime.value = this.time;
+    u.uDrift.value.x += this.windDir.x * wind * DEBRIS_CARRY * dt;
+    u.uDrift.value.z += this.windDir.y * wind * DEBRIS_CARRY * dt;
+    // the block sits on the road between the camera and where it looks
+    u.uCenter.value.copy(o.cam.position).lerp(o.look, 0.6);
+    u.uCenter.value.y = o.look.y - 0.5;
+    u.uLight.value.copy(toonUniforms.uLightTint.value).multiplyScalar(1.2);
   }
 
   // ---- rain: one draw of 1-pixel streaks, each falling and wrapping inside a box kept around the view ----

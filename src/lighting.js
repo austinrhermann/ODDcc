@@ -36,6 +36,7 @@ const OLD_KEY = 'oddcc.settings.v1'; // its shadow depth meant something softer:
 // shadow depth: 0 = soft (the lit colour, dimmed), SHADOW_KNEE = the preset's painted shadow tint,
 // 1 = pure black, so at night nothing reads in the shadows
 const SHADOW_KNEE = 0.6;
+const TUNNEL_FOG_CUT = 0.5; // share of the fog taken away inside a tunnel
 const TUNNEL_DARK = new THREE.Color(0.05, 0.05, 0.06);
 const TUNNEL_LIGHT = new THREE.Color(0.75, 0.68, 0.55);
 
@@ -171,7 +172,8 @@ export class Lighting {
     toonUniforms.uLightTint.value.copy(w.light).lerp(TUNNEL_LIGHT, k * 0.5);
     toonUniforms.uShadowTint.value.copy(w.shadow).lerp(dark, k * 0.6);
     this.scene.fog.color.copy(w.fog).lerp(dark, k);
-    this.fogNow = w.density + k * 0.02;
+    // inside, half the fog it had, so the tunnel's far end still shows
+    this.fogNow = (w.density + k * 0.02) * (1 - TUNNEL_FOG_CUT * k);
     this.scene.fog.density = this.fogNow;
     this.scene.background.copy(w.sky).lerp(dark, k);
     toonUniforms.uSkyCol.value.copy(this.scene.background);

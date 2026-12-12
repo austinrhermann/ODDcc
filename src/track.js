@@ -13,6 +13,7 @@ const EXIT_Y = -8.5;
 const EXIT_LOOP = 120; // metres of the ~270° loop
 export const BARRIER_H = 0.95;
 export const WRECK_SCALE = 1.15425; // every wrecked vehicle is built this much over the REF photos' real size (1.35, then 5% and 10% smaller)
+const TUNNEL_CAR_SKIP = 0.5; // share of tunnel wreck spots left empty
 export const KICK_HW = 1.3; // m from an up-ramp's centre to the barrier it's pushed against
 export const BARRIER_W = 0.45;
 // Side decks: other freeways you jump onto from a kicker ramp, and which lead back to the route.
@@ -237,6 +238,8 @@ export function generateLevel(level, seed, tier = 0) {
       pair: L >= 3 && !winding ? 10 : 0, scatter: open ? 30 : L === 3 && !winding ? 8 : 0,
     });
     if (sec === SEC.TUNNEL && (kind === 'row' || kind === 'ramp')) kind = 'car';
+    // half the wrecks in tunnels: in the dark there is less room to see them coming
+    if (sec === SEC.TUNNEL && rng.chance(TUNNEL_CAR_SKIP)) { hs += Math.round(D.spacing * ROOM[L] * 1.4 * rng.range(0.75, 1.35)); continue; }
     const lane = rng.int(0, L - 1);
     const lx = laneX(L, lane);
     if (kind === 'gap') {
