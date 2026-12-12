@@ -266,6 +266,24 @@ export class PsxPass {
     return PSX.enabled ? v.copy(this.size) : this.renderer.getDrawingBufferSize(v);
   }
 
+  /**
+   * Meshes drawn a second time over the finished picture at full resolution, when `overlayOn`: the
+   * handlebar phone's screen, which is unreadable at 312 lines. Stand-ins share the meshes' geometry
+   * and material and copy their place each frame.
+   */
+  setOverlay(meshes) {
+    this.over = new THREE.Scene();
+    this.overSrc = meshes;
+    this.overMesh = meshes.map((m) => {
+      const o = new THREE.Mesh(m.geometry, m.material);
+      o.matrixAutoUpdate = false;
+      o.frustumCulled = false;
+      this.over.add(o);
+      return o;
+    });
+    this.overlayOn = false;
+  }
+
   render(scene, cam) {
     const r = this.renderer;
     if (!PSX.enabled) { r.render(scene, cam); return; }
@@ -276,5 +294,17 @@ export class PsxPass {
     r.render(scene, cam);
     r.setRenderTarget(prev);
     r.render(this.qscene, this.qcam);
+    if (this.over && this.overlayOn) this.renderOverlay(cam);
+  }
+
+  renderOverlay(cam) {
+    const r = this.renderer;
+    // the stand-ins sit at the scene root, so their own matrix is the phone's world one
+    this.overSrc.forEach((m, i) => { this.overMesh[i].matrix.copy(m.matrixWorld); this.overMesh[i].visible = m.visible; });
+    const ac = r.autoClear;
+    r.autoClear = false;
+    r.clearDepth(); // nothing sits between the eye and the phone in the handlebar view
+    r.render(this.over, cam);
+    r.autoClear = ac;
   }
 }

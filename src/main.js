@@ -99,11 +99,16 @@ resize();
   race.onResults = () => { if (state === 'podium') showPodium(); };
   hud = new Hud(assets);
   // the handlebar phone shows the live 0-MEGA HUD
+  const screens = [];
   player.model.traverse((o) => {
     if (o.isMesh && [].concat(o.material).some((m) => m.name === 'UI')) {
       o.material = new THREE.MeshBasicMaterial({ map: hud.texture, toneMapped: false, fog: false });
+      screens.push(o);
     }
   });
+  growPhone(screens[0]);
+  // with the PS1 look its screen is drawn again at full resolution, so it stays readable (psx.js)
+  psx.setOverlay(screens);
   lighting.apply(settings);
   for (const m of MATERIALS) psxMaterialTextures(m);
   await warmShaders();
@@ -279,7 +284,9 @@ async function warmShaders() {
   renderer.setRenderTarget(null);
   renderer.render(scene, rig.cam);
   renderer.compile(psx.qscene, psx.qcam); // and the PS1 pass
+  psx.overlayOn = true; // and the full-resolution phone over it
   psx.render(scene, rig.cam);
+  psx.overlayOn = false;
   scene.remove(g);
   for (const b of riders) { scene.remove(b.root); if (b.pkgGlow) scene.remove(b.pkgGlow); }
   g.traverse((o) => (o.isInstancedMesh || o.isBatchedMesh) && o.dispose());
@@ -411,6 +418,7 @@ function loop(now) {
     racers: raceMode ? [...race.ghosts.entries()].map(([id, g]) => ({ s: g.bike.s, x: g.bike.x, hex: RIDER_HEX[race.colorOf(id)] })) : null,
     meHex: raceMode ? RIDER_HEX[rider.color] : null,
   });
+  psx.overlayOn = rig.k > 0.6; // the phone sharp only when it is big in the handlebar view
   psx.render(scene, rig.cam);
 }
 
@@ -936,6 +944,20 @@ function menuStatic() {
     }
   };
   requestAnimationFrame(tick);
+}
+
+/** The handlebar phone (screen and case, REF courier_bike Cube004) a little larger, about its own middle. */
+const PHONE_GROW = 1.15;
+function growPhone(screen) {
+  if (!screen) return;
+  const parts = screen.parent.children.filter((o) => o.isMesh && o.name.startsWith('Cube004'));
+  const box = new THREE.Box3();
+  for (const o of parts) { o.geometry.computeBoundingBox(); box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrix)); }
+  const p = box.getCenter(new THREE.Vector3());
+  for (const o of parts) {
+    o.position.sub(p).multiplyScalar(PHONE_GROW).add(p);
+    o.scale.multiplyScalar(PHONE_GROW);
+  }
 }
 
 function makeGrain() {

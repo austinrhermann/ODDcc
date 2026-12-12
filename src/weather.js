@@ -27,33 +27,36 @@ export const STORMS = {
   squall: {
     label: 'Squall',
     light: [0.38, 0.43, 0.52], fog: [0.42, 0.48, 0.56], sky: [0.32, 0.37, 0.46],
-    wind: 11, fall: 24, rain: 0.8, fog_: 0.008, bolts: 0.12, wetRate: 0.018, gust: 0.35, len: 2.6, dark: 0.5,
+    wind: 14, fall: 24, rain: 0.8, fog_: 0.008, bolts: 0.12, wetRate: 0.018, gust: 0.5, len: 2.6, dark: 0.5,
   },
   thunder: {
     label: 'Thunderstorm',
     light: [0.2, 0.23, 0.32], fog: [0.18, 0.2, 0.28], sky: [0.12, 0.13, 0.2],
-    wind: 6, fall: 26, rain: 1, fog_: 0.012, bolts: 0.45, wetRate: 0.016, gust: 0.2, len: 2.2, dark: 0.75,
+    wind: 10, fall: 26, rain: 1, fog_: 0.012, bolts: 0.45, wetRate: 0.016, gust: 0.4, len: 2.2, dark: 0.75,
   },
   monsoon: {
     label: 'Monsoon',
     light: [0.42, 0.45, 0.36], fog: [0.55, 0.58, 0.48], sky: [0.45, 0.48, 0.38],
-    wind: 2.5, fall: 20, rain: 1, fog_: 0.024, bolts: 0.1, wetRate: 0.025, gust: 0.1, len: 3.2, dark: 0.55,
+    wind: 7, fall: 20, rain: 1, fog_: 0.024, bolts: 0.1, wetRate: 0.025, gust: 0.35, len: 3.2, dark: 0.55,
   },
 };
 
 // the storm-passes cycle: every storm style in turn, each worse than the last, with a lull between
 // them (where one style blends into the next), then the sun. Rows: seconds, style, storm strength
 // at the start and end of the stretch, and whether the peak comes in waves.
+// [s, storm, strength from, to, peak comes in waves]: each storm builds over 25-30 s, the lulls
+// between them last, and after the monsoon the sky stays clear for two minutes
 const CYCLE = [
-  [6, 'squall', 0, 0], [10, 'squall', 0, 0.78], [16, 'squall', 0.78, 0.78, true], [8, 'squall', 0.78, 0.3],
-  [12, 'thunder', 0.3, 1], [24, 'thunder', 1, 1, true], [8, 'thunder', 1, 0.3],
-  [14, 'monsoon', 0.3, 1], [30, 'monsoon', 1, 1, true], [16, 'monsoon', 1, 0], [30, 'monsoon', 0, 0],
+  [24, 'squall', 0, 0], [26, 'squall', 0, 0.78], [18, 'squall', 0.78, 0.78, true], [18, 'squall', 0.78, 0.3], [14, 'squall', 0.3, 0.3],
+  [26, 'thunder', 0.3, 1], [24, 'thunder', 1, 1, true], [18, 'thunder', 1, 0.3], [14, 'thunder', 0.3, 0.3],
+  [30, 'monsoon', 0.3, 1], [30, 'monsoon', 1, 1, true], [30, 'monsoon', 1, 0], [120, 'monsoon', 0, 0],
 ];
 const CYCLE_T = CYCLE.reduce((a, r) => a + r[0], 0);
 const RAIN_MAX = 5000; // streaks at full rain (phones draw half)
 const RAIN_BOX = [36, 24, 44]; // m: the block of rain kept around the view
 const RAIN_FAR = 45; // m from the camera where streaks have faded out
 const RAIN_OPACITY = 0.6; // share of the old streak strength: rain you see through, not a curtain
+const WIND_VEER = 0.9, WIND_SWING = 0.45; // rad: the wind's slow veer, and how far a gust swings it
 const RAIN_NEAR = 4; // m: streaks are strongest here and thin out evenly toward RAIN_FAR
 const SPLASH_MAX = 900;
 const SPLAT_MAX = 200; // splats on the wrecks
@@ -119,6 +122,7 @@ export class Weather {
     const R = mulberry32((seed * 7919) >>> 0);
     const a = R() * Math.PI * 2;
     this.windDir.set(Math.cos(a), Math.sin(a));
+    this.windBase = a;
     this.clock = 0;
     this.offset = R() * 6; // s: how far into the calm the ride starts
     this.R = R;
@@ -185,9 +189,15 @@ export class Weather {
       else this.wet = Math.max(0, this.wet - dt * DRY_RATE);
     }
     this.time = (this.time + dt) % 600;
+    this.dt = dt;
 
     // wind: steady with gusts, stronger as the storm builds
     this.gust = 1 + st.gust * (Math.sin(this.time * 0.9) * 0.6 + Math.sin(this.time * 2.3 + 1) * 0.4);
+    // and it swings round: a slow veer over a minute or two, and each gust pushes it further
+    this.windT = (this.windT || 0) + dt;
+    const veer = WIND_VEER * Math.sin(this.windT * 0.07) + WIND_SWING * Math.sin(this.windT * 0.31 + 1.3) * this.gust;
+    const wa = (this.windBase || 0) + veer;
+    this.windDir.set(Math.cos(wa), Math.sin(wa));
     const wind = st.wind * THREE.MathUtils.smoothstep(this.w, 0.2, 0.9) * this.gust;
     this.cloudOff.x += this.windDir.x * dt * (0.004 + wind * 0.0012);
     this.cloudOff.y += this.windDir.y * dt * (0.004 + wind * 0.0012);
@@ -240,18 +250,18 @@ export class Weather {
     this.rainMat = new THREE.ShaderMaterial({
       uniforms: {
         uCenter: { value: new THREE.Vector3() }, uSize: { value: new THREE.Vector3(...RAIN_BOX) },
-        uTime: { value: 0 }, uVel: { value: new THREE.Vector3(0, -24, 0) }, uLen: { value: 2 },
+        uTime: { value: 0 }, uDrift: { value: new THREE.Vector3() }, uVel: { value: new THREE.Vector3(0, -24, 0) }, uLen: { value: 2 },
         uCol: { value: new THREE.Color(0.8, 0.86, 0.94) }, uAlpha: { value: 0.5 }, uFar: { value: RAIN_FAR },
         uRes: { value: new THREE.Vector2(1, 1) }, uWidth: { value: 2 },
       },
       vertexShader: /* glsl */ `
         #define RAIN_NEAR ${RAIN_NEAR.toFixed(1)}
-        uniform vec3 uCenter; uniform vec3 uSize; uniform float uTime; uniform vec3 uVel; uniform float uLen;
+        uniform vec3 uCenter; uniform vec3 uSize; uniform float uTime; uniform vec3 uDrift; uniform vec3 uVel; uniform float uLen;
         uniform float uAlpha; uniform float uFar; uniform vec2 uRes; uniform float uWidth;
         attribute vec4 seed; attribute vec2 corner;
         varying float vA;
         void main() {
-          vec3 p = seed.xyz * uSize + uVel * uTime * (0.85 + 0.3 * seed.w);
+          vec3 p = seed.xyz * uSize + uDrift * (0.85 + 0.3 * seed.w);
           p = mod(p - uCenter + uSize * 0.5, uSize) + uCenter - uSize * 0.5;
           vec3 q = p - normalize(uVel) * uLen * (0.5 + seed.w);
           vec4 a = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
@@ -301,6 +311,7 @@ export class Weather {
     u.uCenter.value.copy(o.cam.position).lerp(o.look, 0.55);
     u.uTime.value = this.time;
     u.uVel.value.set(this.windDir.x * wind, -st.fall, this.windDir.y * wind);
+    u.uDrift.value.addScaledVector(u.uVel.value, this.dt || 0);
     u.uLen.value = st.len;
     u.uAlpha.value = ((0.3 + 0.25 * this.rain) * (1 - 0.5 * this.flash) + this.flash * 0.4) * RAIN_OPACITY;
   }
@@ -513,8 +524,11 @@ class PixelDrops {
     const splash = kind === 'splash';
     const mat = new THREE.ShaderMaterial({
       uniforms: { scale: { value: 500 }, uCol: { value: new THREE.Color(0.82, 0.87, 0.94) } },
-      vertexShader: /* glsl */ `uniform float scale; attribute float psize; attribute float age; varying float vAge;
+      vertexShader: /* glsl */ `uniform float scale; attribute float psize; attribute float age; varying float vAge; varying float vFade;
         void main() { vAge = age; vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          // like the falling streaks: strongest close by, thinning out evenly down the road
+          float g = 1.0 - clamp((-mv.z - ${RAIN_NEAR.toFixed(1)}) / ${(RAIN_FAR - RAIN_NEAR).toFixed(1)}, 0.0, 1.0);
+          vFade = g * g;
           gl_PointSize = psize > 0.0 ? max(1.0, floor(psize * scale / -mv.z)) : 0.0;
           gl_Position = projectionMatrix * mv; }`,
       fragmentShader: kind === 'splat' ? /* glsl */ `uniform vec3 uCol; varying float vAge;
@@ -527,7 +541,7 @@ class PixelDrops {
           float drops = step(abs(r - out_), 0.07) * step(0.6, cos(a * 5.0 + 1.3));
           if (max(blob, drops) < 0.5) discard;
           gl_FragColor = vec4(uCol * 1.1, 0.8 * (1.0 - vAge * 0.7));
-        }` : splash ? /* glsl */ `uniform vec3 uCol; varying float vAge;
+        }` : splash ? /* glsl */ `uniform vec3 uCol; varying float vAge; varying float vFade;
         void main() {
           // 8x8 pixel art: a squashed ring opening out, and a drop thrown up from the middle
           vec2 q = (floor(gl_PointCoord * 8.0) + 0.5) / 8.0 - 0.5;
@@ -537,7 +551,7 @@ class PixelDrops {
           float drop = step(abs(q.x), 0.07) * step(abs(q.y + 0.05 + 0.25 * sin(vAge * 3.1)), 0.07) * step(vAge, 0.7);
           float a = max(ring * (1.0 - vAge), drop);
           if (a < 0.5) discard;
-          gl_FragColor = vec4(uCol, 0.75 * (1.0 - vAge * 0.6));
+          gl_FragColor = vec4(uCol, 0.75 * (1.0 - vAge * 0.6) * vFade * ${RAIN_OPACITY.toFixed(2)});
         }` : /* glsl */ `uniform vec3 uCol; varying float vAge;
         void main() { gl_FragColor = vec4(uCol * 0.92, 0.7 * (1.0 - vAge)); }`,
       transparent: true, depthWrite: false,
