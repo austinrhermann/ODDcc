@@ -62,6 +62,7 @@ const BODY_IN = 0.32; // share of the bike's lean the upper body adds, into the 
 const HEAD_LEVEL = 0.62; // share of the lean the head takes back out, toward the horizon
 const LOOK_IN = 0.55; // how far the head turns to look through the bend
 const KNEE_OUT = 0.22; // rad the inside knee opens at full lean
+const KNEE_GAP = 0.04; // m the outside knee keeps out past where it sits upright, at full lean
 const TUCK = 0.16; // rad the rider folds down over the tank at top speed (more boosting)
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const _lw = new THREE.Vector3(), _ld = new THREE.Vector3(), _lr = new THREE.Vector3();
@@ -966,6 +967,8 @@ export class Player {
     _v.set(-L * HANG, -aL * 0.05, aL * HANG_FWD + (this.braking ? 0.03 : 0));
     r.pelvis.position.copy(r.pelvisRest);
     r.pelvis.updateWorldMatrix(true, false);
+    // where each knee sits upright, before the hips move (the thighs are back at their base pose)
+    const kneeL = aL > 0 ? this.kneeX(r.thighL) : 0, kneeR = aL > 0 ? this.kneeX(r.thighR) : 0;
     const pw = r.pelvis.getWorldPosition(_v2).add(this.dirOut(_v));
     r.pelvis.position.copy(r.pelvis.parent.worldToLocal(pw));
     // upper body: into the turn, folded down at speed and on the boost, braced back on the brakes
@@ -983,9 +986,10 @@ export class Player {
     this.turnBone(r.head, Z_AXIS, level * 0.6);
     this.turnBone(r.head, Y_AXIS, look * 0.6);
     this.turnBone(r.head, X_AXIS, -tuck * 0.7); // eyes stay on the road when folded down
-    // the inside knee opens toward the road
-    if (L > 0) this.turnBone(r.thighR, Y_AXIS, -aL * KNEE_OUT);
-    else if (L < 0) this.turnBone(r.thighL, Y_AXIS, aL * KNEE_OUT);
+    // the inside knee opens toward the road; the outside one is dragged in with the hips, so it swings
+    // back out to where it sat, clear of the tank and frame
+    if (L > 0) { this.turnBone(r.thighR, Y_AXIS, -aL * KNEE_OUT); this.clearKnee(r.thighL, 1, kneeL + KNEE_GAP * aL); }
+    else if (L < 0) { this.turnBone(r.thighL, Y_AXIS, aL * KNEE_OUT); this.clearKnee(r.thighR, -1, kneeR - KNEE_GAP * aL); }
     // hands back on the grips wherever the bars and shoulders went
     this.model.updateMatrixWorld(true);
     for (const a of r.arms) {
@@ -999,6 +1003,29 @@ export class Player {
 
   /** A direction in the bike's own space (x left, y up, z forward) as a world-space vector. */
   dirOut(v) { return v.applyQuaternion(this.lean.getWorldQuaternion(_q)); }
+
+  /** The knee (the thigh's end) across the bike, m in its own space (x to the left). */
+  kneeX(thigh) {
+    const knee = thigh.children.find((c) => c.isBone);
+    if (!knee) return 0;
+    thigh.updateWorldMatrix(true, true);
+    return this.lean.worldToLocal(knee.getWorldPosition(_lw)).x;
+  }
+
+  /** Swing a thigh about the bike's upright axis until its knee is at least out to `x` on its side (1 left, -1 right). */
+  clearKnee(thigh, side, x) {
+    const knee = thigh.children.find((c) => c.isBone);
+    if (!knee) return;
+    for (let i = 0; i < 2; i++) { // a second pass takes up what the small-angle step left
+      thigh.updateWorldMatrix(true, true);
+      const k = this.lean.worldToLocal(knee.getWorldPosition(_lw));
+      const need = side * (x - k.x);
+      if (need <= 0.002) return;
+      const h = this.lean.worldToLocal(thigh.getWorldPosition(_ld));
+      // the knee sits ahead of the hip, so a turn about the upright axis carries it sideways
+      this.turnBone(thigh, Y_AXIS, side * need / Math.max(0.12, k.z - h.z));
+    }
+  }
 
   /** Turn a bone by `angle` about an axis given in the bike's own space. */
   turnBone(bone, axis, angle) {

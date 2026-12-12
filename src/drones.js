@@ -9,13 +9,18 @@ import { toonMaterial, glowMaterial, glowSprite, glowTexture } from './materials
 import { BoostFlame } from './fires.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-const CRASHER_TOP = 1.05; // a crashing drone keeps pace with the bike only up to this share of its top speed
 const FPS = 24;
 const DRONE_SIZE = 0.7; // every drone is drawn this much of its old size (0.72 model scale), lights, shadow and wreck too
 const SCALE = 0.72 * DRONE_SIZE;
 // a share of crashing drones overshoot and come down well up the road, a wreck to steer round
-const CRASH_AHEAD = 0.4; // chance
-const CRASH_AHEAD_REL = [38, 62]; // m ahead of the courier where they land
+// A crashing drone comes head-on, from down the road the courier rides: it shows far ahead with its
+// red strobe, flies back toward them losing height, and tumbles onto the road in front of them
+const CRASH_DUR = 4.2; // s from appearing to hitting the road
+const CRASH_FLY = 14; // m/s it flies back toward the courier
+const CRASH_HIT = [32, 55]; // m ahead of the courier where it lands (judged at their speed when it shows)
+const CRASH_MIN_AHEAD = 16; // m: if they speed up it lands further on, never on top of them
+const CRASH_ALT = 9; // m up when it shows
+const CRASH_IN_LANE = 0.55; // chance it comes down in the courier's lane
 const GRAB_T = 0.85; // s under the claw to take the package (was 1.23)
 const THIEF_TOP = 0.78; // its top speed as a share of the bike's: riding faster than this shakes it
 const THIEF_SWOOP = 1.3; // it dives in this much faster than its top speed, then has to hold on at that speed
@@ -457,7 +462,7 @@ export class Drones {
     const active = this.list.filter((d) => d.kind === 'crasher' && d.state !== 'gone').length;
     if (this.nextSpawn <= 0 && onRoute && !sheltered && active < 1 && P.v > 8) {
       this.nextSpawn = L.D.droneEvery * ATTACK_GAP * this.rng.range(0.7, 1.3);
-      const reach = P.v * 4.4 + CRASH_AHEAD_REL[1] + 10;
+      const reach = (P.v + CRASH_FLY) * CRASH_DUR + CRASH_HIT[1] + 10;
       let clear = P.s + reach < L.rampDownS - 60;
       for (let a = 20; a < reach; a += 15) { const sc = sectionAt(L, P.s + a); if (sc && sc.type !== SEC.ROAD) clear = false; }
       // never under an overpass: the fall would pass through its deck
@@ -778,26 +783,19 @@ export class Drones {
     events.push({ type: 'thief' });
   }
 
-  /** A failing drone drifts in from the right of the screen, smoking, and crashes onto the left of the road ahead. */
+  /** A failing drone comes head-on from down the road, smoking, and crashes onto the road ahead of the courier. */
   spawnCrasher(P, events) {
     const R = this.rng;
-    const half = frameAt(this.L, P.s + 15, this.F).half;
-    // aim the fall in screen space so it reads on any screen shape: in low from just past the
-    // right edge, down onto the left half of the road a little ahead of the courier
-    const ALT0 = 5.5;
-    const start = this.screenToRoad(P, 1.12, R.range(0.35, 0.55), ALT0) || { rel: 4, x: half + 11 };
-    const hit = this.screenToRoad(P, R.range(-0.85, -0.45), R.range(0.15, 0.35), 0) || { rel: 16, x: -half / 2 };
+    const v = Math.max(P.v, 10);
+    const hit = P.s + v * CRASH_DUR + R.range(...CRASH_HIT); // where on the road it comes down
+    const half = frameAt(this.L, hit, this.F).half;
     const edge = Math.max(0.5, half - 1.1);
-    // the overshooters land anywhere across the road, often right in the courier's lane
-    const ahead = R.chance(CRASH_AHEAD);
     const d = {
-      ...this.makeDrone(false), kind: 'crasher', state: 'fall', t: 0, dur: 4.4,
-      rel0: start.rel, x0: start.x, alt0: ALT0,
-      rel1: ahead ? R.range(CRASH_AHEAD_REL[0], CRASH_AHEAD_REL[1]) : THREE.MathUtils.clamp(hit.rel, 10, 24),
-      impactX: ahead ? THREE.MathUtils.clamp(R.chance(0.5) ? P.x + R.range(-1, 1) : R.range(-edge, edge), -edge, edge)
-        : THREE.MathUtils.clamp(hit.x, -edge, -0.4),
+      ...this.makeDrone(false), kind: 'crasher', state: 'fall', t: 0, dur: CRASH_DUR,
+      s0: hit + CRASH_FLY * CRASH_DUR, x0: R.range(-half, half) * 0.8, alt0: CRASH_ALT, hitS: hit,
+      impactX: THREE.MathUtils.clamp(R.chance(CRASH_IN_LANE) ? P.x + R.range(-1, 1) : R.range(-edge, edge), -edge, edge),
     };
-    d.base = P.s; d.s = P.s + d.rel0; d.x = d.x0; d.alt = d.alt0;
+    d.s = d.s0; d.x = d.x0; d.alt = d.alt0;
     // its only lights are the red strobe
     for (const l of d.lamps) l.visible = false;
     d.dark = true;
@@ -811,24 +809,6 @@ export class Drones {
     d.tumble = [R.range(2.2, 3.4) * (R.chance(0.5) ? 1 : -1), R.range(3.2, 4.6) * (R.chance(0.5) ? 1 : -1), R.range(1.2, 2.4)];
     this.list.push(d);
     events.push({ type: 'crasher' });
-  }
-
-  /** Where a screen point (NDC) meets the height `alt` above the deck, as (metres ahead of the courier, lateral x). */
-  screenToRoad(P, nx, ny, alt) {
-    const cam = this.cam;
-    if (!cam) return null;
-    const L = this.L;
-    const o = cam.position;
-    const dir = new THREE.Vector3(nx, ny, 0.5).unproject(cam).sub(o).normalize();
-    if (dir.y > -0.02) return null;
-    const p = o.clone().addScaledVector(dir, (frameAt(L, P.s, this.F).pos.y + alt - o.y) / dir.y);
-    let s = P.s;
-    for (let i = 0; i < 3; i++) {
-      const F = frameAt(L, THREE.MathUtils.clamp(s, 0, L.n - 1), this.F);
-      s += this.v3.copy(p).sub(F.pos).dot(F.fwd);
-    }
-    const F = frameAt(L, THREE.MathUtils.clamp(s, 0, L.n - 1), this.F);
-    return { rel: s - P.s, x: this.v3.copy(p).sub(F.pos).dot(F.right) };
   }
 
   updateThief(d, dt, P, events, sheltered) {
@@ -1059,17 +1039,17 @@ export class Drones {
     d.t += dt;
     const k = Math.min(1, d.t / d.dur);
     const e = k * k * (3 - 2 * k);
-    // flies along ahead of the courier so the whole fall stays on screen, but no faster than a
-    // little over cruising top speed: boosting outruns it, and it comes down behind you
-    d.base += Math.min(Math.max(0, P.v), this.L.D.vmax * CRASHER_TOP) * dt;
-    d.s = d.base + d.rel0 + (d.rel1 - d.rel0) * k;
+    // flies back down the road toward the courier, but always comes down in front of them: if they
+    // speed up, where it lands slides on ahead
+    d.hitS = Math.max(d.hitS, P.s + CRASH_MIN_AHEAD + Math.max(0, P.v) * (d.dur - d.t));
+    d.s = d.s0 + (d.hitS - d.s0) * k;
     d.x = d.x0 + (d.impactX - d.x0) * e;
     d.alt = d.alt0 * (1 - Math.pow(k, 1.8)) + Math.sin(d.t * 3.1) * 0.7 * (1 - k);
     // out of control: it tumbles end over end and rolls, faster as it drops
     const spinT = d.t * (0.35 + 0.65 * k);
     d.pitch = -0.2 + spinT * d.tumble[0];
     d.roll = Math.sin(d.t * 2.4) * 0.45 + spinT * d.tumble[1];
-    d.yaw = d.t * d.tumble[2];
+    d.yaw = Math.PI + d.t * d.tumble[2]; // nose toward the courier, slewing as it spins
     const hz = 3 + 9 * k; // flashes per second
     const ph = (d.t * hz) % 1;
     d.strobe.visible = ph < 0.45;
