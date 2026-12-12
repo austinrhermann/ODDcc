@@ -83,6 +83,21 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
 
 /* ---------- screens ---------- */
 .screen { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background-size: cover; background-position: center; }
+/* every menu is shown on a CRT, like the PS1 it came from: scanlines, a dark curved-glass rim, a
+   faint colour fringe on what's drawn, a slow rolling band and a little flicker */
+#gl { image-rendering: pixelated; }
+.screen::before { content: ''; position: absolute; inset: 0; z-index: 50; pointer-events: none;
+  background:
+    repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,.32) 2px 3px),
+    radial-gradient(ellipse 120% 110% at 50% 50%, rgba(0,0,0,0) 55%, rgba(0,0,0,.5) 88%, rgba(0,0,0,.85) 100%);
+  box-shadow: inset 0 0 6vmin rgba(0,0,0,.7); border-radius: 3vmin; }
+.screen::after { content: ''; position: absolute; inset: 0; z-index: 51; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(255,255,255,0) 0%, rgba(210,230,255,.06) 45%, rgba(255,255,255,0) 55%) 0 0 / 100% 300% no-repeat;
+  animation: crt-roll 7s linear infinite, crt-flicker .16s steps(2) infinite; }
+.screen > * { filter: drop-shadow(1px 0 0 rgba(255,40,60,.45)) drop-shadow(-1px 0 0 rgba(40,170,255,.45)); }
+@keyframes crt-roll { from { background-position: 0 100%; } to { background-position: 0 0%; } }
+@keyframes crt-flicker { 50% { opacity: .82; } }
+@media (prefers-reduced-motion: reduce) { .screen::after { animation: none; } }
 :root { --blue: #1a5fd0; --ylw: #d4e21c; }
 /* painted screens: the whole 4:3 painting fits the screen on black, with its buttons over it */
 .black { background: #000; }

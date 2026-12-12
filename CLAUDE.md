@@ -62,6 +62,7 @@ URL parameters:
 | `vehicles.js` | Abandoned wrecks built in code after REF/cars_Highway: extruded profiles, one painted atlas, overgrowth |
 | `litter.js` | Bones, trash and rubble heaps: one BatchedMesh, stacked up to 4 high, scatter when hit, never slow the bike |
 | `weather.js` | Storms: `w` (0 clear..1 worst) held for the ride (in one of the `STORMS` styles: squall, thunderstorm, monsoon) or run through `CYCLE` (a squall, a thunderstorm, a monsoon, each worse, styles blending in the lulls, then sun), and `wet`, which gathers slowly in the rain and dries soon after. Lightning often comes as a double strike (`DOUBLE`). PS1-style screen-space rain streaks, pixel splashes on the road, pixel splats on the wrecks and the courier (`BIKE_SPOTS`, carried on the bike), wheel spray, a jagged two-tone lightning bolt and flash. Puddles (round and oval pools, `PUD_*` in materials.js), ripples and cloud shadows are in the toon shader (`uWet`, `uRain`, `uCloud`), plant sway in the foliage shader (`uWind`); `Lighting.setWeather` darkens the preset; a soaked road costs grip (`WET_GRIP` in main.js) |
+| `psx.js` | The PS1 look (after the owner's PSX_STYLE_SPEC.md): the `PSX` config, `PsxPass` (the scene draws into a 240-line half-float target, then one pass upscales it in hard pixels through 15-bit colour and the PS1 4x4 dither), `psxUniforms` shared by every toon material (vertex snap, affine textures) and the PSX water (waves, scrolling texture and caustics, foam rings round pillars and sunk wrecks fed by `World.updateFoam`), `waveHeight`, and `psxTexture` (nearest, no mipmaps, capped at `maxTextureSize`). The ` key or PS1 in the settings switches it all off. Kept on purpose: shadows, the REF fog and the toon ramp |
 | `fires.js` | Burning wrecks (pixel flame sprites, light pool, halo) and the boost flame |
 | `megafont.js` | The 0-MEGA lettering as a stroke font after the REF logo: inline SVG for HTML (`megaize`, `setMega`, `megaSvg`, `data-mega`) and `megaCanvas` for the HUD |
 | `hud.js` | The 0-MEGA phone, drawn on a canvas used both as the 2D HUD and on the 3D handlebar phone. Its turn arrow is painted in code after REF ui_arrow (`paintArrow`: graded bends, tight elbows, S-bends, a stem that shortens as the bend nears) and the whole screen refreshes like a slow CRT, every `CRT_STEP` m ridden (`phosphor` bakes glow and scanlines into each frame, `composite` adds the afterglow and roll), the arrow one frame per refresh |
@@ -167,6 +168,7 @@ These are already in place; keep them working.
     every paint, and uploads the effect textures. Set a material's `side` before boot, never when a
     chunk builds: changing it recompiles the shader mid-ride. A bot race start should compile 0 new
     programs (`renderer.info.programs.length` before and after `#btn-race-go`).
+  - With the PS1 look the scene draws into a linear target, a separate shader variant: `warmShaders` compiles both (screen and target), so switching it never compiles mid-ride. Anything that sizes itself in screen pixels (the cut-out, rain streaks, point sprites) asks `renderer.psxPass.bufferSize` for the size the scene is drawn at.
   - Shadows use `PCFShadowMap`. three r187 removed `PCFSoftShadowMap` and swaps it at the first
     shadow render, which recompiles every shader.
 - **Typical cost.** Level 6, seed 1234, desktop at 2560×1440: ~310 draw calls, ~350k triangles
@@ -186,6 +188,7 @@ These are already in place; keep them working.
 - **Teleport.** Set `oddcc.player.s` and `oddcc.player.x`; `player.invuln = 99` rides through
   anything.
 - **Quiet the drones** with `oddcc.drones.nextSpawn = 999`.
+- **PS1 look:** the ` key toggles it; tune live through the `PSX` object in psx.js, then `applyPsx()`.
 - **Weather:** `oddcc.weather.set('thunder', 'monsoon')` (state, style); set `.w` and `.wet` to jump; `.strike(oddcc.player, oddcc.rig.cam, oddcc.rig.look)` throws a bolt.
 - **Change the light** with `oddcc.settings.preset = 'night'` (or `dusk`, `sunset`, `overcast`),
   then `oddcc.lighting.apply(oddcc.settings)`.

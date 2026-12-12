@@ -4,6 +4,7 @@
 // the freeway, flood water, vegetation (instanced, with lighter far versions), wrecks
 // (vehicles.js) and their fires (fires.js), plus the litter (litter.js) and set pieces.
 import * as THREE from 'three';
+import { psxUniforms, FOAM_MAX } from './psx.js';
 import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite, deckShape, BLOCK_LEAD, KICK_HW, WRECK_SCALE } from './track.js';
 import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
@@ -42,6 +43,8 @@ const EDGE = SHOULDER + BW; // deck beyond the outer lane edge
 const TUNNEL_H = 6.2;
 const NARROW_H = 2.5;
 const WATER_W = 115; // flood water reaches this far either side of the route
+const WATER_CELL = 4; // m between the flood water's vertices (the PSX waves move them)
+const FOAM_PILLAR = 1.3, FOAM_WRECK = 2.2; // m: foam rings round what stands in the flood
 const MOSS_BANDS = 5; // strands in hanging_moss.png
 const PALM_H = 7.8; // REF palm height at scale 1
 // Vegetation further up the road than this swaps to its light far version (ferns go altogether).
@@ -260,10 +263,33 @@ export class World {
   }
 
   /** Stream chunks and crossings around s. Builds at most one piece per call to avoid frame spikes. */
+  /** Mark a foam ring on the flood water round something standing in it (psx.js water). */
+  addFoam(group, x, z, r) {
+    (group.userData.foam || (group.userData.foam = [])).push(x, z, r);
+  }
+
+  /** Hand the water the foam rings nearest the bike (it draws FOAM_MAX at once). */
+  updateFoam(p) {
+    const all = [];
+    const take = (g) => {
+      const f = g && g.userData.foam;
+      if (f) for (let i = 0; i < f.length; i += 3) all.push([(f[i] - p.x) ** 2 + (f[i + 1] - p.z) ** 2, f[i], f[i + 1], f[i + 2]]);
+    };
+    for (const c of this.chunks.values()) take(c.group);
+    for (const g of this.crossObjs.values()) take(g);
+    all.sort((a, b) => a[0] - b[0]);
+    const U = psxUniforms.uFoam.value;
+    for (let i = 0; i < FOAM_MAX; i++) {
+      const f = all[i];
+      if (f) U[i].set(f[1], f[2], f[3]); else U[i].set(0, 0, -1);
+    }
+  }
+
   update(s, playerPos) {
     const L = this.L;
     if (!L) return;
     toonUniforms.uTime.value = performance.now() / 1000;
+    if (playerPos && (this.foamTick = (this.foamTick || 0) + 1) % 10 === 0) this.updateFoam(playerPos);
     let first = Math.max(0, Math.floor((s - 70) / CHUNK));
     // the closing shot looks back over the whole off-ramp: keep it standing behind the courier
     if (s > L.rampDownS - 60) first = Math.min(first, Math.floor((L.rampDownS - 200) / CHUNK));
@@ -755,6 +781,8 @@ export class World {
       if ((s > this.L.rampDownS || s < this.L.rampUpS + 40) && this.overExitTail(F.pos.x, F.pos.z, F.pos.y)) continue;
       const xs = F.half > 6 ? [-F.half * 0.55, F.half * 0.55] : [0];
       for (const x of xs) list.push({ x: F.pos.x + F.right.x * x, z: F.pos.z + F.right.z * x, h, yaw: F.heading, top: F.pos.y - DECK_T });
+      // where they stand in the flood, the PSX water foams round them
+      if (districtAt(this.L, s).wet && F.pos.y - DECK_T - h < WATER_Y) for (const x of xs) this.addFoam(group, F.pos.x + F.right.x * x, F.pos.z + F.right.z * x, FOAM_PILLAR);
       list.push({ x: F.pos.x, z: F.pos.z, h: 1.1, yaw: F.heading, top: F.pos.y - DECK_T, beam: F.half * 2 + 1 });
     }
     if (list.length) group.add(this.pillarMesh(list, this.mats.pillar));
@@ -1024,14 +1052,25 @@ export class World {
     const L = this.L;
     const F = this.tmp;
     const P = [], N = [], I = [];
+    // a grid every WATER_CELL m (not one quad across), so the PSX waves can heave it vertex by vertex
+    const cols = Math.round((2 * WATER_W) / WATER_CELL), nc = cols + 1;
     let prevWet = false, r = 0;
-    for (let s = s0; s <= s1 + 0.001; s += 4) {
+    for (let s = s0; s <= s1 + 0.001; s += WATER_CELL) {
       const ss = Math.min(s, s1);
       frameAt(L, ss, F);
       // no water where the deck runs down to street level (on-ramp, off-ramp, exit)
       const wet = districtAt(L, ss).wet && F.pos.y > WATER_Y + 3 && ss < L.rampDownS - 40;
-      for (const x of [-WATER_W, WATER_W]) { P.push(F.pos.x + F.right.x * x, WATER_Y, F.pos.z + F.right.z * x); N.push(0, 1, 0); }
-      if (r > 0 && wet && prevWet) { const a = (r - 1) * 2; I.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+      for (let c = 0; c <= cols; c++) {
+        const x = -WATER_W + (c / cols) * 2 * WATER_W;
+        P.push(F.pos.x + F.right.x * x, WATER_Y, F.pos.z + F.right.z * x);
+        N.push(0, 1, 0);
+      }
+      if (r > 0 && wet && prevWet) {
+        for (let c = 0; c < cols; c++) {
+          const a = (r - 1) * nc + c, b = r * nc + c;
+          I.push(a, b, a + 1, a + 1, b, b + 1);
+        }
+      }
       prevWet = wet;
       r++;
     }
@@ -1196,6 +1235,7 @@ export class World {
       const model = rng.weighted({ car_sedan: 5, car_suv: 3, truck: D.wet ? 1 : 0.5 });
       const sunk = D.wet && model !== 'truck' ? rng.range(0.3, 1.2) : 0;
       const y = D.wet ? WATER_Y - sunk - (model === 'truck' ? 1.8 : 0) : GROUND_Y;
+      if (D.wet) this.addFoam(group, p.x, p.z, FOAM_WRECK);
       const tilt = D.wet ? 0.4 : 0.12;
       const yaw = rng.range(0, 6.28);
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rng.range(-tilt, tilt), yaw, rng.range(-tilt, tilt), 'YXZ'));

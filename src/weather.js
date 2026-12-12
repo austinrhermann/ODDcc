@@ -58,12 +58,12 @@ const SPLAT_MAX = 200; // splats on the wrecks
 const SPLAT_LIFE = 0.28; // s
 const SPLAT_BRIGHT = 1.9; // splashes and splats drawn this much brighter than the rain
 const SPLASH_LIFE = 0.32; // s
-const SPRAY_MAX = 1100;
+const SPRAY_MAX = 1500;
 // Water kicked up where each tyre meets a wet road, packed tight round the contact patch: drops a
 // second from each tyre on a soaked road at speed, how far round the patch they start (m), how fast
 // they fly out and up (m/s), the share of the bike's speed they keep so they stay with the wheel,
 // their size (m) and life (s), and the chance each one also leaves a ring on the road
-const TYRE = { rate: 700, r0: 0.16, out: 0.45, up: 1.8, carry: 0.99, size: 0.045, life: 0.24, rings: 0.3 };
+const TYRE = { rate: 1200, r0: 0.16, out: 0.45, up: 1.8, carry: 0.99, size: 0.045, life: 0.24, rings: 0.3 };
 const DRY_RATE = 0.06; // wetness lost per second once it stops (soaked to dry in about 15 s)
 const BOLT_H = 90; // m from cloud to ground
 const DOUBLE = 0.5; // share of strikes that flash twice
@@ -272,9 +272,11 @@ export class Weather {
     this.rainLines.renderOrder = 5;
     const v2 = new THREE.Vector2();
     this.rainLines.onBeforeRender = (renderer) => {
-      renderer.getDrawingBufferSize(v2);
+      const psx = renderer.psxPass && renderer.getRenderTarget() === renderer.psxPass.rt;
+      (renderer.psxPass ? renderer.psxPass.bufferSize(v2) : renderer.getDrawingBufferSize(v2));
       this.rainMat.uniforms.uRes.value.set(v2.x / 2, v2.y / 2);
-      this.rainMat.uniforms.uWidth.value = Math.max(0.5, renderer.getPixelRatio() * 0.75); // half width, px
+      // half width, px: one target pixel at the PS1's 240 lines
+      this.rainMat.uniforms.uWidth.value = psx ? 0.5 : Math.max(0.5, renderer.getPixelRatio() * 0.75);
     };
     geo.setDrawRange(0, 0);
     scene.add(this.rainLines);
@@ -541,7 +543,7 @@ class PixelDrops {
     this.points.renderOrder = 4;
     const v2 = new THREE.Vector2();
     this.points.onBeforeRender = (renderer, sc, cam) => {
-      mat.uniforms.scale.value = renderer.getDrawingBufferSize(v2).y / 2 / Math.tan((cam.fov || 60) * Math.PI / 360);
+      mat.uniforms.scale.value = (renderer.psxPass ? renderer.psxPass.bufferSize(v2) : renderer.getDrawingBufferSize(v2)).y / 2 / Math.tan((cam.fov || 60) * Math.PI / 360);
     };
     scene.add(this.points);
   }

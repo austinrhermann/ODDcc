@@ -17,6 +17,7 @@ import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { megaSvg, megaize, megaWords, setMega } from './megafont.js';
 import { toonUniforms, MATERIALS } from './materials.js';
+import { PSX, PsxPass, applyPsx, psxMaterialTextures } from './psx.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { Net, COLORS, cleanName } from './net.js';
 import { Race, paintRider, startSpot, RIDER_HEX, COUNTDOWN, BOT_NAMES } from './race.js';
@@ -41,6 +42,10 @@ renderer.shadowMap.enabled = true;
 // recompiles every shader (a ~1 s freeze at the start of a route) and keeps both sets of programs
 renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene();
+// the PS1 look: the scene draws at 240 lines and comes up in hard, dithered pixels (psx.js)
+const psx = new PsxPass(renderer);
+renderer.psxPass = psx;
+if (settings.psx === false) PSX.enabled = false;
 const lighting = new Lighting(scene, renderer);
 const rig = new CameraRig(innerWidth / innerHeight);
 const input = new Input();
@@ -70,6 +75,7 @@ function resize() {
   const pr = settings.hq ? Math.min(devicePixelRatio, 2) : Math.min(devicePixelRatio, 1.25);
   renderer.setPixelRatio(pr);
   renderer.setSize(innerWidth, innerHeight, false);
+  psx.resize(innerWidth, innerHeight);
   rig.resize(innerWidth / innerHeight);
 }
 addEventListener('resize', resize);
@@ -98,6 +104,7 @@ resize();
     }
   });
   lighting.apply(settings);
+  for (const m of MATERIALS) psxMaterialTextures(m);
   await warmShaders();
   buildSettingsUI();
   wireButtons();
@@ -262,8 +269,16 @@ async function warmShaders() {
   scene.add(g);
   // and every effect texture goes up to the GPU now, not the first time it's drawn
   for (const t of Object.values(drones.tex)) renderer.initTexture(t);
+  // twice: for the screen, and for the PS1 look's low-res target (which takes linear colour, its own
+  // shader variant), so switching it never compiles mid-ride
+  await renderer.compileAsync(scene, rig.cam);
+  renderer.setRenderTarget(psx.rt);
   await renderer.compileAsync(scene, rig.cam);
   renderer.render(scene, rig.cam);
+  renderer.setRenderTarget(null);
+  renderer.render(scene, rig.cam);
+  renderer.compile(psx.qscene, psx.qcam); // and the PS1 pass
+  psx.render(scene, rig.cam);
   scene.remove(g);
   for (const b of riders) { scene.remove(b.root); if (b.pkgGlow) scene.remove(b.pkgGlow); }
   g.traverse((o) => (o.isInstancedMesh || o.isBatchedMesh) && o.dispose());
@@ -395,7 +410,7 @@ function loop(now) {
     racers: raceMode ? [...race.ghosts.entries()].map(([id, g]) => ({ s: g.bike.s, x: g.bike.x, hex: RIDER_HEX[race.colorOf(id)] })) : null,
     meHex: raceMode ? RIDER_HEX[rider.color] : null,
   });
-  renderer.render(scene, rig.cam);
+  psx.render(scene, rig.cam);
 }
 
 /** Open a see-through hole in buildings and overpasses that stand between the camera and the courier. */
@@ -405,7 +420,7 @@ function updateCutout(e) {
   U.uCutOn.value = e < 0.5 && !rig.outro ? 1 : 0;
   if (!U.uCutOn.value) return;
   rig.cam.updateMatrixWorld();
-  renderer.getDrawingBufferSize(bufSize);
+  psx.bufferSize(bufSize); // the cut-out works in the pixels the scene is drawn at
   // project a point to the drawing buffer; returns its depth in front of the camera
   const toScreen = (p, out) => {
     cutV.copy(p).applyMatrix4(rig.cam.matrixWorldInverse);
@@ -782,6 +797,18 @@ function wireButtons() {
 }
 let settingsBack = 'title';
 
+/** Switch the whole PS1 look on or off (the ` key, or PS1 in the settings), for a before and after. */
+function setPsx(on) {
+  PSX.enabled = on;
+  applyPsx();
+  for (const m of MATERIALS) psxMaterialTextures(m);
+  settings.psx = on;
+  saveSettings(settings);
+  if ($('s-psx')) $('s-psx').checked = on;
+  resize();
+}
+addEventListener('keydown', (e) => { if (e.key === '`' && !e.repeat) setPsx(!PSX.enabled); });
+
 function buildSettingsUI() {
   const pre = $('presets');
   const fields = [['az', 'v-az', (v) => `${v}°`], ['el', 'v-el', (v) => `${v}°`], ['int', 'v-int', (v) => (+v).toFixed(2)],
@@ -790,6 +817,7 @@ function buildSettingsUI() {
     for (const [k, lab, f] of fields) { $(`s-${k}`).value = settings[k]; setMega($(lab), f(settings[k])); }
     $('s-shadows').checked = settings.shadows;
     $('s-hq').checked = settings.hq;
+    $('s-psx').checked = PSX.enabled;
     pre.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.p === settings.preset));
     $('wx-states').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.w === settings.weather));
     $('wx-storms').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.s === settings.storm));
@@ -816,6 +844,7 @@ function buildSettingsUI() {
   for (const [k] of fields) $(`s-${k}`).oninput = (e) => { settings[k] = parseFloat(e.target.value); commit(); };
   $('s-shadows').onchange = (e) => { settings.shadows = e.target.checked; commit(); };
   $('s-hq').onchange = (e) => { settings.hq = e.target.checked; commit(); resize(); };
+  $('s-psx').onchange = (e) => setPsx(e.target.checked);
   sync();
   buildCameraUI();
 }

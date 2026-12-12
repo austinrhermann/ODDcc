@@ -224,7 +224,7 @@ class Sparks {
     const v2 = new THREE.Vector2();
     // pixels per metre at 1 m away, so a spark's size is in metres like everything else
     this.points.onBeforeRender = (renderer, sc, cam) => {
-      mat.uniforms.scale.value = renderer.getDrawingBufferSize(v2).y / 2 / Math.tan((cam.fov || 60) * Math.PI / 360);
+      mat.uniforms.scale.value = (renderer.psxPass ? renderer.psxPass.bufferSize(v2) : renderer.getDrawingBufferSize(v2)).y / 2 / Math.tan((cam.fov || 60) * Math.PI / 360);
     };
     scene.add(this.points);
   }

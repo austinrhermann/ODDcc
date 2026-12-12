@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
+import { psxUniforms, psxMaterialTextures, WAVE_GLSL, FOAM_MAX } from './psx.js';
 
 /**
  * Port of the REF "Illustration_Sunset" Blender shader group:
@@ -234,12 +235,75 @@ const WATER_PARS = /* glsl */ `
     return mix(mix(_h(i), _h(i + vec2(1.0, 0.0)), f.x), mix(_h(i + vec2(0.0, 1.0)), _h(i + vec2(1.0, 1.0)), f.x), f.y);
   }
 `;
+// PSX water (psx.js, after Soundy777's PSX Water Shader): two scrolling layers in snapped texels, the
+// REF water colour shaded by a blotchy texture with a caustic net on top, stepped foam round the
+// pillars and sunk wrecks standing in it, all in a few colour bands. Without PSX, the old streaks.
+const WATER_PSX_PARS = /* glsl */ `
+  #define FOAM_MAX ${FOAM_MAX}
+  uniform sampler2D uWaterTex; uniform sampler2D uCausticTex;
+  uniform vec2 uWTiling; uniform vec2 uWScroll; uniform vec2 uWScroll2; uniform float uWInt;
+  uniform vec3 uCausticCol; uniform float uWPix; uniform float uWBands;
+  uniform vec3 uFoamCol; uniform float uFoamDist; uniform float uFoamSteps; uniform vec3 uFoam[FOAM_MAX];
+  uniform float uPsxWater;
+`;
 const WATER_COLOR = /* glsl */ `
   #include <color_fragment>
-  vec2 _wp = vWPos.xz + vec2(uTime * 0.6, 0.0);
-  float _st = _vn(vec2(_wp.x * 0.03, _wp.y * 0.5)) * 0.65 + _vn(vec2(_wp.x * 0.12, _wp.y * 1.7)) * 0.35;
-  float _streak = smoothstep(0.6, 0.78, _st);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.58, 0.7, 0.76), _streak * 0.75);
+  if (uPsxWater > 0.5) {
+    vec2 _w = vWPos.xz;
+    vec2 _uA = _w / uWTiling + uWScroll * uTime;
+    vec2 _uB = _w / uWTiling * 1.3 + uWScroll2 * uTime;
+    _uA = floor(_uA * uWPix) / uWPix;
+    _uB = floor(_uB * uWPix) / uWPix;
+    // the bands step the shading, not the colour: dark water banded in raw colour jumps a third of its value
+    float _sh = texture2D(uWaterTex, _uA).r * 1.22 * uWInt;
+    _sh = floor(_sh * uWBands + 0.5) / uWBands;
+    vec3 _c = diffuseColor.rgb * _sh + texture2D(uCausticTex, _uB).rgb * uCausticCol * 0.22;
+    float _f = 0.0;
+    for (int i = 0; i < FOAM_MAX; i++) {
+      vec3 _fp = uFoam[i];
+      if (_fp.z < 0.0) continue;
+      _f = max(_f, 1.0 - clamp((length(_w - _fp.xy) - _fp.z) / uFoamDist, 0.0, 1.0));
+    }
+    _f = ceil(_f * uFoamSteps - 0.001) / uFoamSteps;
+    diffuseColor.rgb = mix(_c, uFoamCol, _f * 0.85);
+  } else {
+    vec2 _wp = vWPos.xz + vec2(uTime * 0.6, 0.0);
+    float _st = _vn(vec2(_wp.x * 0.03, _wp.y * 0.5)) * 0.65 + _vn(vec2(_wp.x * 0.12, _wp.y * 1.7)) * 0.35;
+    float _streak = smoothstep(0.6, 0.78, _st);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.58, 0.7, 0.76), _streak * 0.75);
+  }
+`;
+// PS1 traits on every toon material (psx.js): vertices snap to the low-res pixel grid, and textures
+// are mapped affinely (interpolated in screen space, so they swim and warp on big polygons)
+const PSX_VERT_PARS = /* glsl */ `
+  uniform vec2 uSnapRes; uniform float uSnapOn; uniform float uAffine;
+  #ifdef USE_MAP
+    varying vec3 vAffine;
+  #endif
+`;
+const PSX_VERT = /* glsl */ `
+  #ifdef USE_MAP
+    vAffine = vec3(vMapUv * gl_Position.w, gl_Position.w);
+  #endif
+  if (uSnapOn > 0.5) {
+    vec4 _sp = gl_Position;
+    _sp.xyz /= _sp.w;
+    _sp.xy = floor(_sp.xy * uSnapRes) / uSnapRes;
+    _sp.xyz *= _sp.w;
+    gl_Position = _sp;
+  }
+`;
+const PSX_FRAG_PARS = /* glsl */ `
+  uniform float uAffine;
+  #ifdef USE_MAP
+    varying vec3 vAffine;
+  #endif
+`;
+const PSX_MAP = /* glsl */ `
+  #ifdef USE_MAP
+    vec4 sampledDiffuseColor = texture2D( map, mix( vMapUv, vAffine.xy / vAffine.z, uAffine ) );
+    diffuseColor *= sampledDiffuseColor;
+  #endif
 `;
 
 const FOLIAGE_GLSL = /* glsl */ `
@@ -304,11 +368,12 @@ export function toonify(mat, { road = false, foliage = false, water = false, wea
   if (mat.userData.toon) return mat;
   mat.userData.toon = true;
   MATERIALS.add(mat);
+  psxMaterialTextures(mat);
   const wx = weather && !foliage && !water && (mat.isMeshLambertMaterial || mat.isMeshStandardMaterial || mat.isMeshPhongMaterial);
   const prev = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
     if (prev) prev(shader, renderer);
-    Object.assign(shader.uniforms, toonUniforms);
+    Object.assign(shader.uniforms, toonUniforms, psxUniforms);
     const cut = !!mat.userData.cutout;
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -351,11 +416,14 @@ export function toonify(mat, { road = false, foliage = false, water = false, wea
         }`);
     }
     if (water) {
+      // the surface heaves on the shared wave (psx.js), so anything floating can ride the same swell
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+        .replace('#include <common>', `#include <common>\nvarying vec3 vWPos;\nuniform float uTime; uniform float uWaveSpeed; uniform float uWaveStrength; uniform float uWaveLength; uniform float uPsxWater;\n${WAVE_GLSL}`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+        { vec3 _ww = (modelMatrix * vec4(transformed, 1.0)).xyz; transformed.y += psxWave(_ww.xz, uTime) * uPsxWater; }`)
         .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${WATER_PARS}`)
+        .replace('#include <common>', `#include <common>\n${WATER_PARS}${WATER_PSX_PARS}`)
         .replace('#include <color_fragment>', WATER_COLOR);
     }
     if (road) {
@@ -367,6 +435,15 @@ export function toonify(mat, { road = false, foliage = false, water = false, wea
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\n${ROAD_FRAG_PARS}`)
         .replace('#include <map_fragment>', ROAD_MAP);
+    }
+    // last, so it sees the final gl_Position (the road keeps its own lane mapping, unwarped)
+    if (shader.vertexShader.includes('#include <fog_vertex>')) {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\n${PSX_VERT_PARS}`)
+        .replace('#include <fog_vertex>', `#include <fog_vertex>\n${PSX_VERT}`);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\n${PSX_FRAG_PARS}`)
+        .replace('#include <map_fragment>', PSX_MAP);
     }
   };
   mat.customProgramCacheKey = () =>
