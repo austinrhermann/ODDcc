@@ -35,6 +35,14 @@ export const toonUniforms = {
   uMossLit: { value: new THREE.Color('#7a6b32') },
   uMossDk: { value: new THREE.Color('#3f3f24') },
   uGrime: { value: new THREE.Color(0.42, 0.4, 0.35) },
+  // weather (weather.js): soaked ground and puddles, rain rippling them, drifting cloud shadows, wind in the plants
+  uWet: { value: 0 },
+  uRain: { value: 0 },
+  uCloud: { value: 0 },
+  uCloudOff: { value: new THREE.Vector2() },
+  uWind: { value: 0.15 },
+  uWindDir: { value: new THREE.Vector2(1, 0) },
+  uSkyCol: { value: new THREE.Color(0.6, 0.6, 0.6) },
 };
 
 /**
@@ -153,6 +161,31 @@ const weatherFrag = (road) => /* glsl */ `
     vec3 _moss = mix(uMossDk, uMossLit, smoothstep(0.2, 0.9, _m2.r * 0.6 + _m1.g * 0.5)) * (0.88 + 0.22 * _m2.b);
     diffuseColor.rgb *= mix(vec3(1.0), uGrime, _drip * 0.6 * _amt);
     diffuseColor.rgb = mix(diffuseColor.rgb, _moss, clamp(max(_top, _wall), 0.0, 1.0));
+    // cloud shadows drifting over everything on the wind (big soft patches of the same brush mask)
+    float _cl = texture2D(uWeatherTex, vWxP.xz * 0.0045 + uCloudOff).r;
+    diffuseColor.rgb *= 1.0 - 0.38 * uCloud * smoothstep(0.25, 0.55, _cl);
+    // rain: soaked surfaces go dark, flat ground most; puddles gather in the patches the moss leaves
+    // bare (and along the kerbs) and show the sky, broken by pixel rings where the drops land
+    if (uWet > 0.001) {
+      float _flat = smoothstep(0.7, 0.95, _up);
+      diffuseColor.rgb *= 1.0 - uWet * (0.12 + 0.22 * _flat);
+      float _pm = texture2D(uWeatherTex, vWxP.zx * 0.045 + vec2(0.41, 0.17)).r * 0.8 + _m2.b * 0.3;
+      ${road ? '_pm += 0.25 * (1.0 - smoothstep(0.3, 1.6, _edge));' : ''}
+      // hard edges, no blending, like a PS1 texture; a dark wet rim around each puddle
+      float _lvl = 1.06 - 0.4 * uWet;
+      float _dry = _flat * (1.0 - _top);
+      float _pud = _dry * step(_lvl, _pm);
+      diffuseColor.rgb *= 1.0 - 0.35 * _dry * (step(_lvl - 0.05, _pm) - _pud);
+      vec2 _rc = floor(vWxP.xz * 8.0) / 8.0; // ripples drawn in 12 cm pixels
+      vec2 _cell = floor(_rc * 0.9);
+      float _h1 = fract(sin(dot(_cell, vec2(12.9898, 78.233))) * 43758.5453);
+      float _ph = fract(uTime * 1.3 + _h1);
+      float _rr = length(_rc * 0.9 - _cell - 0.5 - (_h1 - 0.5) * 0.3);
+      float _rip = step(abs(_rr - _ph * 0.45), 0.06) * (1.0 - _ph) * step(_h1, uRain * 0.9);
+      // the sky they show isn't lit by the sun, so it goes in as glow: puddles read in any light
+      diffuseColor.rgb = mix(diffuseColor.rgb, uSkyCol * 0.5, _pud * 0.85);
+      totalEmissiveRadiance += _pud * (uSkyCol * 0.55 + 0.03) * (1.0 + 0.7 * _rip);
+    }
   }
 `;
 
@@ -283,8 +316,23 @@ export function toonify(mat, { road = false, foliage = false, water = false, wea
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
         varying vec3 vWxP; varying vec3 vWxN;
-        uniform sampler2D uWeatherTex; uniform float uWeather; uniform vec3 uMossLit; uniform vec3 uMossDk; uniform vec3 uGrime;`)
+        uniform sampler2D uWeatherTex; uniform float uWeather; uniform vec3 uMossLit; uniform vec3 uMossDk; uniform vec3 uGrime;
+        uniform float uWet; uniform float uRain; uniform float uCloud; uniform vec2 uCloudOff; uniform vec3 uSkyCol;`)
         .replace('#include <color_fragment>', `#include <color_fragment>\n${weatherFrag(road)}`);
+    }
+    if (foliage) {
+      // plants lean and shiver in the wind, more toward their tops
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime; uniform float uWind; uniform vec2 uWindDir;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+        {
+          vec3 _o = modelMatrix[3].xyz;
+          #ifdef USE_INSTANCING
+            _o += instanceMatrix[3].xyz;
+          #endif
+          float _sw = sin(uTime * 1.6 + _o.x * 0.21 + _o.z * 0.17) * 0.6 + sin(uTime * 3.7 + _o.z * 0.43) * 0.4;
+          transformed.xz += uWindDir * (0.55 + 0.45 * _sw) * uWind * max(position.y, 0.0) * 0.05;
+        }`);
     }
     if (water) {
       shader.vertexShader = shader.vertexShader

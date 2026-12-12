@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { loadAssets, screenUrls } from './assets.js';
 import { Lighting, PRESETS, loadSettings, saveSettings } from './lighting.js';
+import { Weather, WEATHER, STORMS } from './weather.js';
 import { generateLevel, SEC, frameAt } from './track.js';
 import { World } from './world.js';
 import { Player } from './player.js';
@@ -47,7 +48,9 @@ const input = new Input();
 const save = JSON.parse(localStorage.getItem('oddcc.save.v1') || '{"credits":0,"best":0}');
 const persist = () => localStorage.setItem('oddcc.save.v1', JSON.stringify(save));
 
-let assets, world, player, drones, hud, boostFlame, race;
+let assets, world, player, drones, hud, boostFlame, race, weather;
+let tunnelDark = 0; // 0 open sky .. 1 inside a tunnel or the handlebar view
+const WET_GRIP = 0.16; // share of cornering grip lost on a soaked road
 let state = 'loading';
 let L = null;
 let level = 1;
@@ -83,6 +86,8 @@ resize();
   drones = new Drones(scene, assets.gltf.drone);
   drones.cam = rig.cam;
   boostFlame = new BoostFlame(scene);
+  weather = new Weather(scene, { phone: input.isTouch });
+  weather.set(settings.weather, settings.storm);
   race = new Race(scene, riderTemplate, assets.gltf.courier_bike.animations, drones);
   race.onResults = () => { if (state === 'podium') showPodium(); };
   hud = new Hud(assets);
@@ -181,6 +186,7 @@ function prepareLevel(Lp, racing = false) {
   world.setLevel(L);
   player.setLevel(L);
   drones.setLevel(L, L.seed, racing);
+  weather.setLevel(L, L.seed);
   paintRider(player.model, racing ? rider.color : 'yellow');
   if (racing) {
     const st = startSpot(L, Math.max(0, net.players.findIndex((p) => p.id === net.id)));
@@ -365,12 +371,19 @@ function loop(now) {
   if (!L || !['play', 'paused', 'dead', 'done'].includes(state)) return;
 
   if (state === 'play') step(dt);
+  // weather, then the light: the storm over the preset, darkened again in tunnels
+  weather.update(state === 'dead' || state === 'done' ? 0 : dt, state === 'play', { cam: rig.cam, look: rig.look, player, tunnel: tunnelDark });
+  lighting.setWeather(THREE.MathUtils.smoothstep(weather.w, 0, 0.85), weather.flash, weather.style);
+  lighting.setTunnel(tunnelDark);
+  // thin the fog for the closing shot so the whole off-ramp reads from up high
+  scene.fog.density = lighting.fogNow * (1 - 0.7 * rig.o);
+  player.setLights(Math.max(lighting.darkNow, tunnelDark));
   world.update(player.s, player.root.position);
-  world.fires.update(performance.now() / 1000, Math.max(lighting.dark ?? 0.3, lighting.tunnelDim || 0, THREE.MathUtils.clamp(settings.fog, 0, 1)));
+  world.fires.update(performance.now() / 1000, Math.max(lighting.darkNow, lighting.tunnelDim || 0, THREE.MathUtils.clamp(settings.fog, 0, 1)));
   const e = rig.update(state === 'play' ? dt : 0.0001, L, player);
   boostFlame.update(state === 'play' ? dt : 0, performance.now() / 1000, state === 'play' && player.boosting,
-    player.exhaustPos, player.exhaustDir, player.v, rig.cam, Math.max(lighting.dark ?? 0.3, lighting.tunnelDim || 0));
-  drones.updateFlame(state === 'play' ? dt : 0, performance.now() / 1000, rig.cam, Math.max(lighting.dark ?? 0.3, lighting.tunnelDim || 0));
+    player.exhaustPos, player.exhaustDir, player.v, rig.cam, Math.max(lighting.darkNow, lighting.tunnelDim || 0));
+  drones.updateFlame(state === 'play' ? dt : 0, performance.now() / 1000, rig.cam, Math.max(lighting.darkNow, lighting.tunnelDim || 0));
   // center the shadow map between the courier and the stretch of road the camera looks down
   lighting.follow(shadowFocus.lerpVectors(player.root.position, rig.look, 0.6));
   updateCutout(e);
@@ -493,11 +506,8 @@ function step(dt) {
   rig.setMode(fpv ? 'fpv' : 'iso');
   // whenever the view is in first person the world goes tunnel-dark, sky included, so the
   // portals and the way out never show open sky; it brightens as the camera lifts back out
-  const dark = Math.max(tunnelK, fpvK);
-  lighting.setTunnel(dark);
-  // thin the fog for the closing shot so the whole off-ramp reads from up high
-  scene.fog.density = (lighting.baseFog + dark * 0.02) * (1 - 0.7 * rig.o);
-  player.setLights(Math.max(lighting.dark ?? 0.3, dark));
+  tunnelDark = Math.max(tunnelK, fpvK); // applied with the weather in loop()
+  player.grip = 1 - WET_GRIP * weather.wet;
 
   if (!pendingEnd) {
     if (t >= L.timeLimit && !raceMode) endRun('time');
@@ -781,7 +791,19 @@ function buildSettingsUI() {
     $('s-shadows').checked = settings.shadows;
     $('s-hq').checked = settings.hq;
     pre.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.p === settings.preset));
+    $('wx-states').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.w === settings.weather));
+    $('wx-storms').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.s === settings.storm));
   };
+  // weather: hold one state for the whole ride, or let a storm roll through; and the storm's style
+  const wxButton = (row, label, key, val) => {
+    const b = document.createElement('button');
+    setMega(b, label);
+    b.dataset[key] = val;
+    b.onclick = () => { settings[key === 'w' ? 'weather' : 'storm'] = val; weather.set(settings.weather, settings.storm); saveSettings(settings); sync(); };
+    $(row).appendChild(b);
+  };
+  for (const [k, w] of Object.entries(WEATHER)) wxButton('wx-states', w.label, 'w', k);
+  for (const [k, st] of Object.entries(STORMS)) wxButton('wx-storms', st.label, 's', k);
   for (const [key, p] of Object.entries(PRESETS)) {
     const b = document.createElement('button');
     setMega(b, p.label);
@@ -839,4 +861,4 @@ function makeGrain() {
 }
 
 // debug handle
-window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, get world() { return world; }, toonUniforms, scene, rig, settings, lighting, get hud() { return hud; }, get race() { return race; }, get net() { return net; } };
+window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, get world() { return world; }, toonUniforms, scene, rig, settings, lighting, get weather() { return weather; }, get hud() { return hud; }, get race() { return race; }, get net() { return net; } };

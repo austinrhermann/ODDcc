@@ -77,6 +77,7 @@ export class Player {
     this.skids = remote ? null : new Skids(scene);
     this.skid = { rear: 0, front: 0 };
     this.rearPos = new THREE.Vector3();
+    this.grip = 1;
     this.frontPos = new THREE.Vector3();
     this.model = gltf.scene;
     this.lean.add(this.model);
@@ -322,7 +323,7 @@ export class Player {
     // centrifugal drift through curves (heading increases to the left)
     const curv = (L.hd[Math.min(L.n - 1, Math.floor(this.s) + 1)] - L.hd[Math.floor(this.s)]) || 0;
     // too fast for the bend: the tyres let go and the bike runs wide (the ramp autopilot is exempt)
-    const over = Math.abs(curv) * this.v * this.v - CORNER_GRIP;
+    const over = Math.abs(curv) * this.v * this.v - CORNER_GRIP * this.grip; // grip: less on wet roads (weather)
     this.slide = !input.auto && !air && over > 0 ? Math.sign(curv) * over * CORNER_SLIDE : 0;
     this.x += (this.xdot + curv * this.v * this.v * 0.035 + this.slide) * dt;
     this.x += this.kick * dt;

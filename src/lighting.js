@@ -36,9 +36,11 @@ const OLD_KEY = 'oddcc.settings.v1'; // its shadow depth meant something softer:
 // shadow depth: 0 = soft (the lit colour, dimmed), SHADOW_KNEE = the preset's painted shadow tint,
 // 1 = pure black, so at night nothing reads in the shadows
 const SHADOW_KNEE = 0.6;
+const TUNNEL_DARK = new THREE.Color(0.05, 0.05, 0.06);
+const TUNNEL_LIGHT = new THREE.Color(0.75, 0.68, 0.55);
 
 export function loadSettings() {
-  const base = { preset: 'dusk', ...PRESETS.dusk, shadows: true, hq: !matchMedia('(pointer: coarse)').matches };
+  const base = { preset: 'dusk', ...PRESETS.dusk, weather: 'cycle', storm: 'thunder', shadows: true, hq: !matchMedia('(pointer: coarse)').matches };
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (s) return { ...base, ...s };
@@ -52,8 +54,8 @@ export function loadSettings() {
 }
 
 export function saveSettings(s) {
-  const { preset, az, el, int, warm, shadow, fog, shadows, hq, cam } = s;
-  localStorage.setItem(KEY, JSON.stringify({ preset, az, el, int, warm, shadow, fog, shadows, hq, cam }));
+  const { preset, az, el, int, warm, shadow, fog, shadows, hq, cam, weather, storm } = s;
+  localStorage.setItem(KEY, JSON.stringify({ preset, az, el, int, warm, shadow, fog, shadows, hq, cam, weather, storm }));
 }
 
 export class Lighting {
@@ -73,6 +75,12 @@ export class Lighting {
     scene.fog = new THREE.FogExp2(0x777777, 0.006);
     this.dir = new THREE.Vector3();
     this.tunnelDim = 0; // 0 outside, 1 inside a tunnel
+    // the weather's take on the preset (setWeather), which the tunnel then darkens
+    this.wx = { light: new THREE.Color(), shadow: new THREE.Color(), fog: new THREE.Color(), sky: new THREE.Color(), density: 0 };
+    this.darkNow = 0.3;
+    this.storm = 0;
+    this._c = new THREE.Color();
+    this._t = new THREE.Color();
   }
 
   apply(s) {
@@ -115,6 +123,39 @@ export class Lighting {
     this.sun.shadow.mapSize.set(s.hq ? 2048 : 1024, s.hq ? 2048 : 1024);
     if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
     this.scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => (m.needsUpdate = true)); });
+    this.baseSun = this.sun.intensity;
+    this.setWeather(this.storm, 0, this.stormStyle);
+    this.setTunnel(this.tunnelDim, true);
+  }
+
+  /**
+   * Storm over the preset: k 0..1 how far the storm has come in, flash 0..1 lightning, st the
+   * storm style (weather.js STORMS). Storm colours multiply the preset's own, so a storm at night
+   * stays night. The flash is a bluish white that washes out every shadow for an instant.
+   */
+  setWeather(k, flash = 0, st = null) {
+    this.storm = k;
+    this.stormStyle = st;
+    if (!this.baseLight) return;
+    const w = this.wx, g = (c) => { const l = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; return this._c.setRGB(l, l, l); };
+    const tint = (a, f) => (st ? this._c.multiply(this._t.setRGB(a[0], a[1], a[2])) : this._c.multiplyScalar(f));
+    w.light.copy(this.baseLight);
+    if (k > 0) { this._c.copy(this.baseLight); tint(st ? st.light : null, 0.65); w.light.lerp(this._c, k); }
+    w.shadow.copy(this.baseShadow).lerp(this._c.copy(w.light).multiplyScalar(0.62), 0.8 * k); // overcast: no hard shadows
+    g(this.fogColor); tint(st ? st.fog : null, 0.6);
+    w.fog.copy(this.fogColor).lerp(this._c, k);
+    g(this.skyColor); tint(st ? st.sky : null, 0.5);
+    w.sky.copy(this.skyColor).lerp(this._c, k);
+    w.density = this.baseFog * (1 - 0.3 * k) + k * (st ? st.fog_ : 0.01);
+    if (flash > 0) {
+      const f = this._c.setRGB(1.25, 1.32, 1.55);
+      w.light.lerp(f, flash * 0.7);
+      w.shadow.lerp(w.light, flash * 0.8);
+      w.sky.lerp(f.setRGB(0.82, 0.86, 1), flash * 0.75);
+      w.fog.lerp(f, flash * 0.5);
+    }
+    this.sun.intensity = (this.baseSun ?? this.sun.intensity) * (1 - 0.7 * k);
+    this.darkNow = Math.max(this.dark ?? 0.3, k * (st ? st.dark : 0.5));
   }
 
   follow(target) {
@@ -123,15 +164,16 @@ export class Lighting {
     this.sun.target.updateMatrixWorld();
   }
 
-  /** Darken toward a tunnel interior (k: 0..1). */
+  /** Darken toward a tunnel interior (k: 0..1), from the weathered preset. Call setWeather first. */
   setTunnel(k) {
-    if (Math.abs(k - this.tunnelDim) < 0.001) return;
     this.tunnelDim = k;
-    const dark = new THREE.Color(0.05, 0.05, 0.06);
-    toonUniforms.uLightTint.value.copy(this.baseLight).lerp(new THREE.Color(0.75, 0.68, 0.55), k * 0.5);
-    toonUniforms.uShadowTint.value.copy(this.baseShadow).lerp(dark, k * 0.6);
-    this.scene.fog.color.copy(this.fogColor).lerp(dark, k);
-    this.scene.fog.density = this.baseFog + k * 0.02;
-    this.scene.background.copy(this.skyColor).lerp(dark, k);
+    const dark = TUNNEL_DARK, w = this.wx;
+    toonUniforms.uLightTint.value.copy(w.light).lerp(TUNNEL_LIGHT, k * 0.5);
+    toonUniforms.uShadowTint.value.copy(w.shadow).lerp(dark, k * 0.6);
+    this.scene.fog.color.copy(w.fog).lerp(dark, k);
+    this.fogNow = w.density + k * 0.02;
+    this.scene.fog.density = this.fogNow;
+    this.scene.background.copy(w.sky).lerp(dark, k);
+    toonUniforms.uSkyCol.value.copy(this.scene.background);
   }
 }

@@ -166,6 +166,7 @@ button:hover { filter: brightness(1.1); }
 .card { background: rgba(230,220,196,.94); color: var(--ink); border-left-color: var(--olive); }
 .card.dark { background: rgba(10,10,10,.8); color: var(--cream); border-left-color: var(--acid); }
 .card h2, .panel h2 { margin: 4px 0 12px; font-size: 30px; letter-spacing: .08em; text-transform: uppercase; }
+.panel h3 { margin: 12px 0 6px; font-size: 17px; letter-spacing: .08em; text-transform: uppercase; opacity: .8; }
 .card p { line-height: 1.5; }
 .card button { margin-top: 10px; margin-right: 8px; }
 .card .small { color: inherit; }

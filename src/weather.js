@@ -1,0 +1,456 @@
+// Weather: storms that roll in over a ride and blow away again, or one state held for the whole ride.
+// Drawn the PS1 way: rain is hard 1-pixel streaks, splashes and wheel spray are fat square pixels,
+// lightning is one jagged flat polygon, and the ground's puddles and cloud shadows are painted in
+// the toon shader (materials.js) from the same low-res brush texture as the moss.
+// One number, `w` (0 clear .. 1 the worst of it), drives everything; `wet` lags behind it, so the
+// puddles gather while it rains and dry off after the sun is back.
+import * as THREE from 'three';
+import { toonUniforms } from './materials.js';
+import { frameAt } from './track.js';
+import { mulberry32 } from './rng.js';
+
+// the states you can hold for a whole ride, as storm strength (`w`)
+export const WEATHER = {
+  clear: { label: 'Clear', w: 0 },
+  clouds: { label: 'Clouds', w: 0.32 },
+  rain: { label: 'Rain', w: 0.62 },
+  downpour: { label: 'Downpour', w: 0.84 },
+  thunder: { label: 'Thunder', w: 1 },
+  cycle: { label: 'Storm passes', w: null }, // rolls in, peaks, blows away, sun returns
+};
+
+// storm styles: how a storm looks and how it moves through a ride
+//   phases (s): calm, build, peak, clear-out, sun (then it comes round again)
+//   light/fog/sky: what the storm multiplies the preset's colours by (linear light: 0.5 only looks about a quarter darker)
+//   wind m/s across the rain; fall m/s; rain = how many streaks; fog = extra fog density;
+//   bolts = lightning strikes per second at the peak; wetRate = how fast the puddles gather
+export const STORMS = {
+  squall: {
+    label: 'Squall', phases: [10, 16, 26, 14, 40],
+    light: [0.38, 0.43, 0.52], fog: [0.42, 0.48, 0.56], sky: [0.32, 0.37, 0.46],
+    wind: 11, fall: 24, rain: 0.8, fog_: 0.008, bolts: 0.05, wetRate: 0.05, gust: 0.35, len: 2.6, dark: 0.5,
+  },
+  thunder: {
+    label: 'Thunderstorm', phases: [16, 26, 44, 22, 40],
+    light: [0.2, 0.23, 0.32], fog: [0.18, 0.2, 0.28], sky: [0.12, 0.13, 0.2],
+    wind: 6, fall: 26, rain: 1, fog_: 0.012, bolts: 0.16, wetRate: 0.04, gust: 0.2, len: 2.2, dark: 0.75,
+  },
+  monsoon: {
+    label: 'Monsoon', phases: [8, 30, 70, 28, 36],
+    light: [0.42, 0.45, 0.36], fog: [0.55, 0.58, 0.48], sky: [0.45, 0.48, 0.38],
+    wind: 2.5, fall: 20, rain: 1, fog_: 0.024, bolts: 0.03, wetRate: 0.07, gust: 0.1, len: 3.2, dark: 0.55,
+  },
+};
+
+const RAIN_MAX = 5000; // streaks at full rain (phones draw half)
+const RAIN_BOX = [36, 24, 44]; // m: the block of rain kept around the view
+const RAIN_FAR = 45; // m from the camera where streaks have faded out
+const SPLASH_MAX = 240;
+const SPLASH_LIFE = 0.32; // s
+const SPRAY_MAX = 320;
+const DRY_RATE = 0.011; // wetness lost per second once it stops (about 90 s from soaked to dry)
+const BOLT_H = 90; // m from cloud to ground
+const BOLT_EDGE = [0.55, 0.42, 1.0];
+const BOLT_CORE = [1, 1, 1];
+const RAIN_TINT = new THREE.Color(0.75, 0.82, 0.95);
+const EASE = 0.3; // how fast a newly picked state settles in, per second
+
+const C = (a) => new THREE.Color(a[0], a[1], a[2]);
+
+export class Weather {
+  constructor(scene, { phone = false } = {}) {
+    this.scene = scene;
+    this.mode = 'clear';
+    this.style = STORMS.thunder;
+    this.w = 0; // storm strength now, 0..1
+    this.rain = 0; // 0..1 of the streaks falling
+    this.wet = 0; // 0..1 puddles and soaked ground
+    this.flash = 0; // lightning, 0..1
+    this.clock = 0; // s ridden, for the storm cycle
+    this.time = 0; // s, for the rain's fall
+    this.windDir = new THREE.Vector2(1, 0);
+    this.gust = 0;
+    this.nextBolt = 3;
+    this.boltT = 0;
+    this.offset = 0;
+    this.cloudOff = new THREE.Vector2();
+    this.rainN = phone ? RAIN_MAX / 2 : RAIN_MAX;
+    this.f = {};
+    this.v = new THREE.Vector3();
+    this.R = mulberry32(1);
+    this.buildRain(scene);
+    this.splash = new PixelDrops(scene, SPLASH_MAX, 'splash');
+    this.spray = new PixelDrops(scene, SPRAY_MAX, 'spray');
+    this.buildBolt(scene);
+  }
+
+  /** A fresh ride: the storm's clock starts over (seeded, so a route's storm is the same each time). */
+  setLevel(L, seed = 1) {
+    this.L = L;
+    const R = mulberry32((seed * 7919) >>> 0);
+    const a = R() * Math.PI * 2;
+    this.windDir.set(Math.cos(a), Math.sin(a));
+    this.clock = 0;
+    this.offset = R() * 6; // s: how far into the calm the ride starts
+    this.R = R;
+    this.splash.clear();
+    this.spray.clear();
+    // a held state is already in place when the ride starts, puddles and all
+    const st = WEATHER[this.mode];
+    if (st && st.w !== null) { this.w = st.w; this.wet = this.rainOf(st.w); }
+    else { this.w = 0; this.wet = 0; }
+  }
+
+  set(mode, style) {
+    if (WEATHER[mode]) this.mode = mode;
+    if (STORMS[style]) this.style = STORMS[style];
+  }
+
+  rainOf(w) { return THREE.MathUtils.smoothstep(w, 0.4, 0.9); }
+
+  /** Storm strength along the cycle at `t` s into the ride. */
+  cycleAt(t) {
+    const [c, b, p, d, s] = this.style.phases;
+    const T = c + b + p + d + s;
+    const u = (t + this.offset) % T;
+    if (u < c) return 0;
+    if (u < c + b) return THREE.MathUtils.smootherstep((u - c) / b, 0, 1);
+    if (u < c + b + p) return 0.9 + 0.1 * Math.sin((u - c - b) * 0.7) * Math.sin((u - c - b) * 0.23); // it comes in waves
+    if (u < c + b + p + d) return 1 - THREE.MathUtils.smootherstep((u - c - b - p) / d, 0, 1);
+    return 0;
+  }
+
+  /**
+   * dt: real seconds (rain keeps falling under the pause menu, so settings can be previewed);
+   * ride: whether the storm's clock runs. o: { cam, look, player, tunnel }.
+   */
+  update(dt, ride, o) {
+    const st = this.style;
+    if (ride) this.clock += dt;
+    const held = WEATHER[this.mode].w;
+    const target = held !== null ? held : this.cycleAt(this.clock);
+    // a cycle is smooth already; a new pick eases in
+    this.w += (target - this.w) * (held !== null ? Math.min(1, dt * EASE * 3) : 1);
+    if (Math.abs(target - this.w) < 0.002) this.w = target;
+    this.rain = this.rainOf(this.w) * st.rain;
+    // puddles gather while it rains, and dry slowly once it stops
+    if (ride || held !== null) {
+      if (this.rain > 0.05) this.wet = Math.min(1, this.wet + dt * st.wetRate * this.rain * (held !== null ? 4 : 1));
+      else this.wet = Math.max(0, this.wet - dt * DRY_RATE);
+    }
+    if (held !== null && this.rain > 0.05) this.wet = Math.max(this.wet, Math.min(1, this.rain)); // held rain: already soaked
+    this.time = (this.time + dt) % 600;
+
+    // wind: steady with gusts, stronger as the storm builds
+    this.gust = 1 + st.gust * (Math.sin(this.time * 0.9) * 0.6 + Math.sin(this.time * 2.3 + 1) * 0.4);
+    const wind = st.wind * THREE.MathUtils.smoothstep(this.w, 0.2, 0.9) * this.gust;
+    this.cloudOff.x += this.windDir.x * dt * (0.004 + wind * 0.0012);
+    this.cloudOff.y += this.windDir.y * dt * (0.004 + wind * 0.0012);
+
+    // lightning near the peak
+    this.boltT -= dt;
+    const storming = THREE.MathUtils.smoothstep(this.w, 0.82, 0.97);
+    if (storming > 0 && (this.nextBolt -= dt * storming) <= 0) {
+      this.nextBolt = (0.4 + this.R() * 1.6) / Math.max(0.01, st.bolts);
+      if (o.player) this.strike(o.player, o.cam, o.look);
+    }
+    const k = 0.45 - this.boltT; // s since the strike
+    this.flash = this.boltT > 0 ? (k < 0.06 ? 1 : k < 0.13 ? 0.15 : k < 0.2 ? 0.8 : Math.max(0, 0.8 * (0.45 - k) / 0.25)) : 0;
+    this.flash *= 1 - (o.tunnel || 0);
+    this.bolt.visible = this.boltT > 0.2 && (o.tunnel || 0) < 0.5;
+
+    // the shader side: puddles, ripples, cloud shadows, swaying plants
+    const U = toonUniforms;
+    U.uWet.value = this.wet;
+    U.uRain.value = this.rain;
+    U.uCloud.value = THREE.MathUtils.smoothstep(this.w, 0.04, 0.3) * (1 - 0.55 * THREE.MathUtils.smoothstep(this.w, 0.6, 1));
+    U.uCloudOff.value.copy(this.cloudOff);
+    U.uWind.value = 0.15 + wind * 0.09;
+    U.uWindDir.value.copy(this.windDir);
+
+    this.updateRain(o, wind);
+    this.updateDrops(dt, o);
+  }
+
+  // ---- rain: one draw of 1-pixel streaks, each falling and wrapping inside a box kept around the view ----
+  buildRain(scene) {
+    // each streak is a quad two pixels wide whatever its distance, built in the vertex shader from
+    // its two ends: hard-edged and unfiltered, like the PS1's
+    const n = this.rainN;
+    const R = mulberry32(99);
+    const seed = new Float32Array(n * 6 * 4);
+    const corner = new Float32Array(n * 6 * 2);
+    const CORNERS = [[0, -1], [0, 1], [1, 1], [0, -1], [1, 1], [1, -1]];
+    for (let i = 0; i < n; i++) {
+      const s4 = [R(), R(), R(), R()];
+      for (let k = 0; k < 6; k++) { seed.set(s4, (i * 6 + k) * 4); corner.set(CORNERS[k], (i * 6 + k) * 2); }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 6 * 3), 3));
+    geo.setAttribute('seed', new THREE.BufferAttribute(seed, 4));
+    geo.setAttribute('corner', new THREE.BufferAttribute(corner, 2));
+    this.rainMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uCenter: { value: new THREE.Vector3() }, uSize: { value: new THREE.Vector3(...RAIN_BOX) },
+        uTime: { value: 0 }, uVel: { value: new THREE.Vector3(0, -24, 0) }, uLen: { value: 2 },
+        uCol: { value: new THREE.Color(0.8, 0.86, 0.94) }, uAlpha: { value: 0.5 }, uFar: { value: RAIN_FAR },
+        uRes: { value: new THREE.Vector2(1, 1) }, uWidth: { value: 2 },
+      },
+      vertexShader: /* glsl */ `
+        uniform vec3 uCenter; uniform vec3 uSize; uniform float uTime; uniform vec3 uVel; uniform float uLen;
+        uniform float uAlpha; uniform float uFar; uniform vec2 uRes; uniform float uWidth;
+        attribute vec4 seed; attribute vec2 corner;
+        varying float vA;
+        void main() {
+          vec3 p = seed.xyz * uSize + uVel * uTime * (0.85 + 0.3 * seed.w);
+          p = mod(p - uCenter + uSize * 0.5, uSize) + uCenter - uSize * 0.5;
+          vec3 q = p - normalize(uVel) * uLen * (0.5 + seed.w);
+          vec4 a = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+          vec4 b = projectionMatrix * modelViewMatrix * vec4(q, 1.0);
+          vec2 sa = a.xy / max(a.w, 0.01) * uRes, sb = b.xy / max(b.w, 0.01) * uRes;
+          vec2 dir = sb - sa;
+          vec2 perp = normalize(vec2(-dir.y, dir.x) + 1e-5);
+          vec4 c = corner.x > 0.5 ? b : a;
+          c.xy += perp * corner.y * uWidth / uRes * c.w;
+          float d = a.w;
+          vA = uAlpha * (0.5 + 0.5 * seed.w) * (1.0 - smoothstep(uFar * 0.5, uFar, d)) * smoothstep(1.5, 6.0, d) * (a.w > 0.0 && b.w > 0.0 ? 1.0 : 0.0);
+          gl_Position = c;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uCol; varying float vA;
+        void main() { gl_FragColor = vec4(uCol, vA); }`,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, // a quad's winding flips with the streak's slant on screen
+    });
+    this.rainLines = new THREE.Mesh(geo, this.rainMat);
+    this.rainLines.frustumCulled = false;
+    this.rainLines.renderOrder = 5;
+    const v2 = new THREE.Vector2();
+    this.rainLines.onBeforeRender = (renderer) => {
+      renderer.getDrawingBufferSize(v2);
+      this.rainMat.uniforms.uRes.value.set(v2.x / 2, v2.y / 2);
+      this.rainMat.uniforms.uWidth.value = Math.max(0.5, renderer.getPixelRatio() * 0.75); // half width, px
+    };
+    geo.setDrawRange(0, 0);
+    scene.add(this.rainLines);
+  }
+
+  updateRain(o, wind) {
+    const st = this.style, u = this.rainMat.uniforms;
+    const n = Math.floor(this.rainN * this.rain * (1 - (o.tunnel || 0)));
+    this.rainLines.geometry.setDrawRange(0, n * 6);
+    // streaks catch the light there is: dim grey in a dark storm, white in a lightning flash
+    u.uCol.value.copy(toonUniforms.uLightTint.value).multiplyScalar(1.15).lerp(RAIN_TINT, 0.25);
+    for (const pd of [this.splash, this.spray]) pd.mat.uniforms.uCol.value.copy(u.uCol.value);
+    if (!n || !o.cam) return;
+    // the box sits between the camera and the road it looks at, so both ends of the view are in it
+    u.uCenter.value.copy(o.cam.position).lerp(o.look, 0.55);
+    u.uTime.value = this.time;
+    u.uVel.value.set(this.windDir.x * wind, -st.fall, this.windDir.y * wind);
+    u.uLen.value = st.len;
+    u.uAlpha.value = (0.3 + 0.25 * this.rain) * (1 - 0.5 * this.flash) + this.flash * 0.4;
+  }
+
+  // ---- splashes on the road ahead, and spray thrown up by the back wheel ----
+  updateDrops(dt, o) {
+    const P = o.player, L = this.L;
+    if (P && L && this.rain > 0.02 && !(o.tunnel > 0.5)) {
+      // keep about `want` splashes going, scattered on the road just behind to well ahead of the bike
+      const want = SPLASH_MAX * this.rain;
+      let born = want / SPLASH_LIFE * dt;
+      while (born > 0 && (born >= 1 || this.R() < born)) {
+        born -= 1;
+        const s = P.s - 8 + this.R() * 62;
+        const F = frameAt(L, s, this.f);
+        const x = (this.R() * 2 - 1) * (F.half + 1);
+        if (L.gaps.some((g) => s > g.s0 && s < g.s1 && Math.abs(x - g.xc) < g.hw)) continue;
+        this.v.copy(F.pos).addScaledVector(F.right, x);
+        this.v.y += 0.04;
+        if (P.deck && Math.abs(s - P.s) < 18) { this.v.copy(P.root.position); this.v.x += (this.R() - 0.5) * 8; this.v.z += (this.R() - 0.5) * 8; }
+        this.splash.add(this.v, 0, 0, 0, 0.18 + this.R() * 0.12, SPLASH_LIFE * (0.7 + this.R() * 0.6), 0);
+      }
+    }
+    // the back wheel throws up a rooster tail on wet ground
+    if (P && this.wet > 0.12 && P.v > 7 && (P.yAir || 0) < 0.05 && !(o.tunnel > 0.5)) {
+      let n = P.v * this.wet * dt * 4;
+      const F = P.F;
+      while (n > 0 && (n >= 1 || this.R() < n)) {
+        n -= 1;
+        const back = -(2 + P.v * 0.18) * (0.6 + this.R() * 0.6);
+        const side = (this.R() - 0.5) * 3.5;
+        this.spray.add(P.rearPos,
+          F.fwd.x * back + F.right.x * side, 1.5 + this.R() * 3, F.fwd.z * back + F.right.z * side,
+          0.05 + this.R() * 0.05, 0.35 + this.R() * 0.3, 12);
+      }
+    }
+    this.splash.update(dt);
+    this.spray.update(dt);
+  }
+
+  // ---- lightning: one jagged flat bolt, somewhere ahead and off to a side ----
+  buildBolt(scene) {
+    const geo = new THREE.BufferGeometry();
+    this.boltPos = new Float32Array(128 * 6 * 3);
+    geo.setAttribute('position', new THREE.BufferAttribute(this.boltPos, 3).setUsage(THREE.DynamicDrawUsage));
+    // vertex colours: a violet outer stroke round a white core, so it reads against the flash too
+    this.boltCol = new Float32Array(128 * 6 * 3);
+    geo.setAttribute('color', new THREE.BufferAttribute(this.boltCol, 3).setUsage(THREE.DynamicDrawUsage));
+    this.bolt = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide, toneMapped: false, depthWrite: false }));
+    this.bolt.frustumCulled = false;
+    this.bolt.renderOrder = 3;
+    this.bolt.visible = true; // drawn once at boot so its shader compiles with the rest; hidden after
+    geo.setDrawRange(0, 0);
+    scene.add(this.bolt);
+  }
+
+  strike(P, cam, look) {
+    this.boltT = 0.45;
+    const L = this.L;
+    if (!L || !cam) return;
+    const R = this.R;
+    // in the chase view (which looks down, so a strike has to land on the ground in front of it): past the road the camera looks at
+    const at = look || P.root.position;
+    const fwd = at.clone().sub(cam.position).setY(0).normalize();
+    const side = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    const base = at.clone().addScaledVector(fwd, 6 + R() * 22).addScaledVector(side, (R() * 2 - 1) * 12);
+    const pts = [];
+    let p = base.clone().setY(base.y + BOLT_H);
+    const main = [];
+    for (let i = 0; i <= 12; i++) {
+      main.push(p.clone());
+      p = p.clone().add(new THREE.Vector3((R() - 0.5) * 12, -BOLT_H / 12, (R() - 0.5) * 12));
+    }
+    main[12].copy(base);
+    const cols = [];
+    const ribbon = (line, w0, col) => {
+      for (let i = 0; i < line.length - 1; i++) {
+        const a = line[i], b = line[i + 1];
+        const wa = w0 * (1 - i / line.length * 0.5), wb = w0 * (1 - (i + 1) / line.length * 0.5);
+        const q = [a.clone().addScaledVector(side, -wa), a.clone().addScaledVector(side, wa), b.clone().addScaledVector(side, wb), b.clone().addScaledVector(side, -wb)];
+        for (const v of [q[0], q[1], q[2], q[0], q[2], q[3]]) { pts.push(v.x, v.y, v.z); cols.push(...col); }
+      }
+    };
+    const forks = [];
+    for (let f = 0; f < 2; f++) {
+      const i0 = 2 + Math.floor(R() * 6);
+      const fork = [main[i0].clone()];
+      const dir = new THREE.Vector3((R() - 0.5) * 2, -1, (R() - 0.5) * 2).normalize();
+      for (let i = 0; i < 4; i++) fork.push(fork[i].clone().addScaledVector(dir, 8 + R() * 8).add(new THREE.Vector3((R() - 0.5) * 6, 0, (R() - 0.5) * 6)));
+      forks.push(fork);
+    }
+    // outer strokes first, the white cores drawn over them
+    ribbon(main, 3.4, BOLT_EDGE);
+    for (const f of forks) ribbon(f, 1.5, BOLT_EDGE);
+    ribbon(main, 1.2, BOLT_CORE);
+    for (const f of forks) ribbon(f, 0.5, BOLT_CORE);
+    // where it lands: a ring of splashes and a burst of spray
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2, r = 1 + R() * 4;
+      this.v.set(base.x + Math.cos(a) * r, base.y + 0.05, base.z + Math.sin(a) * r);
+      this.splash.add(this.v, 0, 0, 0, 0.5 + R() * 0.4, 0.4 + R() * 0.3, 0);
+      this.spray.add(base, Math.cos(a) * (3 + R() * 5), 4 + R() * 6, Math.sin(a) * (3 + R() * 5), 0.12, 0.6 + R() * 0.4, 12);
+    }
+    this.boltPos.fill(0);
+    this.boltPos.set(pts.slice(0, this.boltPos.length));
+    this.boltCol.set(cols.slice(0, this.boltCol.length));
+    const g = this.bolt.geometry;
+    g.attributes.position.needsUpdate = g.attributes.color.needsUpdate = true;
+    g.setDrawRange(0, Math.min(pts.length, this.boltPos.length) / 3);
+  }
+
+  /** Under the pause menu and on the title screen, nothing new is born, so it all clears away. */
+  idle(dt) { this.splash.update(dt); this.spray.update(dt); }
+}
+
+/**
+ * Fat square pixels on the ground or in the air: splashes (a pixel ring that opens out, with a
+ * drop kicked up in the middle) and spray (single drops). Sizes in metres, like the sparks.
+ */
+class PixelDrops {
+  constructor(scene, n, kind) {
+    this.n = n;
+    this.next = 0;
+    this.live = 0;
+    this.kind = kind;
+    this.pos = new Float32Array(n * 3).fill(-1e4);
+    this.vel = new Float32Array(n * 3);
+    this.size = new Float32Array(n);
+    this.age = new Float32Array(n); // 0..1 through its life
+    this.max = new Float32Array(n);
+    this.grav = new Float32Array(n);
+    const geo = new THREE.BufferGeometry();
+    this.aPos = new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage);
+    this.aSize = new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage);
+    this.aAge = new THREE.BufferAttribute(this.age, 1).setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', this.aPos);
+    geo.setAttribute('psize', this.aSize);
+    geo.setAttribute('age', this.aAge);
+    const splash = kind === 'splash';
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { scale: { value: 500 }, uCol: { value: new THREE.Color(0.82, 0.87, 0.94) } },
+      vertexShader: /* glsl */ `uniform float scale; attribute float psize; attribute float age; varying float vAge;
+        void main() { vAge = age; vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = psize > 0.0 ? max(1.0, floor(psize * scale / -mv.z)) : 0.0;
+          gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: splash ? /* glsl */ `uniform vec3 uCol; varying float vAge;
+        void main() {
+          // 8x8 pixel art: a squashed ring opening out, and a drop thrown up from the middle
+          vec2 q = (floor(gl_PointCoord * 8.0) + 0.5) / 8.0 - 0.5;
+          vec2 e = vec2(q.x, (q.y - 0.18) * 2.4);
+          float r = length(e), R = 0.08 + 0.36 * vAge;
+          float ring = step(abs(r - R), 0.07);
+          float drop = step(abs(q.x), 0.07) * step(abs(q.y + 0.05 + 0.25 * sin(vAge * 3.1)), 0.07) * step(vAge, 0.7);
+          float a = max(ring * (1.0 - vAge), drop);
+          if (a < 0.5) discard;
+          gl_FragColor = vec4(uCol, 0.75 * (1.0 - vAge * 0.6));
+        }` : /* glsl */ `uniform vec3 uCol; varying float vAge;
+        void main() { gl_FragColor = vec4(uCol * 0.92, 0.7 * (1.0 - vAge)); }`,
+      transparent: true, depthWrite: false,
+    });
+    this.mat = mat;
+    this.points = new THREE.Points(geo, mat);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 4;
+    const v2 = new THREE.Vector2();
+    this.points.onBeforeRender = (renderer, sc, cam) => {
+      mat.uniforms.scale.value = renderer.getDrawingBufferSize(v2).y / 2 / Math.tan((cam.fov || 60) * Math.PI / 360);
+    };
+    scene.add(this.points);
+  }
+
+  add(p, vx, vy, vz, size, max, grav) {
+    const i = this.next;
+    this.next = (i + 1) % this.n;
+    this.pos[i * 3] = p.x; this.pos[i * 3 + 1] = p.y; this.pos[i * 3 + 2] = p.z;
+    this.vel[i * 3] = vx; this.vel[i * 3 + 1] = vy; this.vel[i * 3 + 2] = vz;
+    this.size[i] = size;
+    this.age[i] = 0;
+    this.max[i] = max;
+    this.grav[i] = grav;
+    this.live = this.n;
+  }
+
+  clear() {
+    this.size.fill(0);
+    this.pos.fill(-1e4);
+    this.live = 1;
+    this.update(0);
+  }
+
+  update(dt) {
+    if (!this.live) return;
+    let live = 0;
+    const { pos, vel, size, age, max, grav } = this;
+    for (let i = 0; i < this.n; i++) {
+      if (!size[i]) continue;
+      age[i] += dt / max[i];
+      if (age[i] >= 1) { size[i] = 0; pos[i * 3 + 1] = -1e4; continue; }
+      live++;
+      vel[i * 3 + 1] -= grav[i] * dt;
+      pos[i * 3] += vel[i * 3] * dt;
+      pos[i * 3 + 1] += vel[i * 3 + 1] * dt;
+      pos[i * 3 + 2] += vel[i * 3 + 2] * dt;
+    }
+    this.live = live;
+    this.aPos.needsUpdate = this.aSize.needsUpdate = this.aAge.needsUpdate = true;
+  }
+}

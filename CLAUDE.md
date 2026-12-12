@@ -58,6 +58,7 @@ URL parameters:
 | `lighting.js` | Presets from the REF paintings (dusk, sunset, overcast, night), fog, the shadow map that follows the player, saved settings |
 | `vehicles.js` | Abandoned wrecks built in code after REF/cars_Highway: extruded profiles, one painted atlas, overgrowth |
 | `litter.js` | Bones, trash and rubble heaps: one BatchedMesh, stacked up to 4 high, scatter when hit, never slow the bike |
+| `weather.js` | Storms: `w` (0 clear..1 worst) held for the ride or run through a cycle (calm, build, peak, clear, sun; `STORMS` styles squall, thunderstorm, monsoon), and `wet`, which lags it. PS1-style screen-space rain streaks, pixel splashes and wheel spray, a jagged two-tone lightning bolt and flash. Puddles, ripples and cloud shadows are in the toon shader (`uWet`, `uRain`, `uCloud`), plant sway in the foliage shader (`uWind`); `Lighting.setWeather` darkens the preset; a soaked road costs grip (`WET_GRIP` in main.js) |
 | `fires.js` | Burning wrecks (pixel flame sprites, light pool, halo) and the boost flame |
 | `megafont.js` | The 0-MEGA lettering as a stroke font after the REF logo: inline SVG for HTML (`megaize`, `setMega`, `megaSvg`, `data-mega`) and `megaCanvas` for the HUD |
 | `hud.js` | The 0-MEGA phone, drawn on a canvas used both as the 2D HUD and on the 3D handlebar phone. Its turn arrow is painted in code after REF ui_arrow (`paintArrow`: graded bends, tight elbows, S-bends, a stem that shortens as the bend nears) and the whole screen refreshes like a slow CRT, every `CRT_STEP` m ridden (`phosphor` bakes glow and scanlines into each frame, `composite` adds the afterglow and roll), the arrow one frame per refresh |
@@ -182,6 +183,7 @@ These are already in place; keep them working.
 - **Teleport.** Set `oddcc.player.s` and `oddcc.player.x`; `player.invuln = 99` rides through
   anything.
 - **Quiet the drones** with `oddcc.drones.nextSpawn = 999`.
+- **Weather:** `oddcc.weather.set('thunder', 'monsoon')` (state, style); set `.w` and `.wet` to jump; `.strike(oddcc.player, oddcc.rig.cam, oddcc.rig.look)` throws a bolt.
 - **Change the light** with `oddcc.settings.preset = 'night'` (or `dusk`, `sunset`, `overcast`),
   then `oddcc.lighting.apply(oddcc.settings)`.
 - **Free camera.** Replace `oddcc.rig.update` with a no-op, then place `oddcc.rig.cam` yourself.
