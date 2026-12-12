@@ -1,27 +1,17 @@
 /**
- * Keyboard, and the painted touch controls: lean arrows on the left, gas and brake buttons on the
- * right, and a boost button over the gas. Exposes { steer: -1..1, gas, brake, boost }.
+ * Keyboard, and the painted touch controls: lean arrows on the left, and a throttle stick on the
+ * right (a thumb down is gas, pulled back is brake, slid up is boost). Exposes { steer: -1..1, gas, brake, boost }.
  */
 const DEAD = 0.15; // lean dead zone, as a share of the distance from the middle to an arrow
 const FULL = 0.85; // a thumb this far out (same share) leans all the way
+const STICK_UP = 0.6; // throttle: slide this far up from where the thumb landed to boost, in up-arrow heights
+const STICK_BACK = 0.4; // and pull back this far to brake
 
 export class Input {
   constructor() {
     this.keys = new Set();
     this.state = { steer: 0, gas: false, brake: false, boost: false };
     this.held = { gas: false, brake: false, boost: false };
-    // gas, brake and boost: each holds while its own finger is down on it
-    for (const id of ['gas', 'brake', 'boost']) {
-      const b = document.getElementById(id);
-      if (!b) continue;
-      const down = (e) => { e.preventDefault(); this.held[id] = true; b.classList.add('held'); try { b.setPointerCapture(e.pointerId); } catch { /* gone */ } };
-      const up = () => { this.held[id] = false; b.classList.remove('held'); };
-      b.addEventListener('pointerdown', down);
-      b.addEventListener('pointerup', up);
-      b.addEventListener('pointercancel', up);
-      b.addEventListener('lostpointercapture', up);
-      b.addEventListener('contextmenu', (e) => e.preventDefault());
-    }
     this.onPause = null;
     addEventListener('keydown', (e) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
@@ -62,6 +52,39 @@ export class Input {
       z.addEventListener('lostpointercapture', end);
       z.addEventListener('contextmenu', (e) => e.preventDefault());
     }
+
+    // throttle: measured from where the thumb landed, so it works wherever on the right it comes down
+    this.stick = { id: null, y0: 0 };
+    this.throttleEl = document.getElementById('throttle');
+    if (this.throttleEl) {
+      const z = this.throttleEl, arrow = z.querySelector('.up');
+      const move = (e) => {
+        if (e.pointerId !== this.stick.id) return;
+        e.preventDefault();
+        const dy = (this.stick.y0 - e.clientY) / (arrow.getBoundingClientRect().height || 80);
+        const h = this.held;
+        h.brake = dy < -STICK_BACK;
+        h.gas = !h.brake;
+        h.boost = dy > STICK_UP;
+        z.classList.toggle('go', h.gas);
+        z.classList.toggle('back', h.brake);
+        z.classList.toggle('up', h.boost);
+      };
+      const end = (e) => { if (e.pointerId === this.stick.id) this.releaseThrottle(); };
+      z.addEventListener('pointerdown', (e) => {
+        if (this.stick.id !== null) return;
+        e.preventDefault();
+        try { z.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+        this.stick.id = e.pointerId;
+        this.stick.y0 = e.clientY;
+        move(e);
+      });
+      z.addEventListener('pointermove', move);
+      z.addEventListener('pointerup', end);
+      z.addEventListener('pointercancel', end);
+      z.addEventListener('lostpointercapture', end);
+      z.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
     this.isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
   }
 
@@ -70,11 +93,13 @@ export class Input {
     this.lean.id = null;
     this.lean.x = 0;
     if (this.steerEl) this.steerEl.classList.remove('l', 'r');
-    for (const id of ['gas', 'brake', 'boost']) {
-      this.held[id] = false;
-      const b = document.getElementById(id);
-      if (b) b.classList.remove('held');
-    }
+    this.releaseThrottle();
+  }
+
+  releaseThrottle() {
+    this.stick.id = null;
+    this.held.gas = this.held.brake = this.held.boost = false;
+    if (this.throttleEl) this.throttleEl.classList.remove('go', 'back', 'up');
   }
 
   read() {

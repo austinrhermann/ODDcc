@@ -282,7 +282,6 @@ function endOpening() {
   rig.outro = null; // lifts back down into the chase view
   $('hud').classList.remove('hidden');
   $('touch').classList.toggle('hidden', !input.isTouch);
-  $('boost').classList.remove('hidden');
 }
 
 /** A tap or a key during the opening shot skips to the top of the on-ramp. */
@@ -301,7 +300,6 @@ function endRun(kind) {
   if (kind === 'done') {
     // delivered: hand the bike to the autopilot and lift the camera into the closing shot
     $('touch').classList.add('hidden');
-    $('boost').classList.add('hidden');
     input.releaseStick();
     rig.outro = L.exitView;
   }
@@ -310,7 +308,6 @@ function endRun(kind) {
 function finishEnd() {
   $('hud').classList.add('hidden');
   $('touch').classList.add('hidden');
-  $('boost').classList.add('hidden');
   hud.toastEl.classList.remove('show');
   if (raceMode) {
     countdownEl.classList.add('hidden');
@@ -413,7 +410,7 @@ function updateCutout(e) {
   U.uCutR2.value = m * 0.42;
 }
 
-// the boost button comes up once the tank is full, fades as it's used, and goes when it's empty
+// the red boost arrow comes up once the tank is full, fades as it's used, and goes when it's empty
 let shownCharge = -1, shownState = '', boostUp = false;
 function updateBoostButton() {
   const el = $('boost');
@@ -680,7 +677,7 @@ function leaveRace() {
   race.end();
   raceMode = false;
   countdownEl.classList.add('hidden');
-  for (const id of ['hud', 'touch', 'boost']) $(id).classList.add('hidden');
+  for (const id of ['hud', 'touch']) $(id).classList.add('hidden');
   if (params.has('race')) {
     params.delete('race');
     history.replaceState(null, '', location.pathname + (params.toString() ? `?${params}` : ''));
@@ -765,7 +762,7 @@ function wireButtons() {
   $('btn-pause-camera').onclick = () => show('camera');
   $('cam-done').onclick = () => show('pause');
   $('btn-quit').onclick = () => {
-    $('hud').classList.add('hidden'); $('touch').classList.add('hidden'); $('boost').classList.add('hidden');
+    $('hud').classList.add('hidden'); $('touch').classList.add('hidden');
     if (raceMode) { leaveRace(); return; }
     state = 'title'; show('title');
   };

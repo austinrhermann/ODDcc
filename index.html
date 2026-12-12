@@ -20,17 +20,18 @@
     <div id="countdown" class="hidden"></div>
     <button id="pause-btn" aria-label="Pause">II</button>
   </div>
-  <!-- Touch controls, painted by the owner: lean on the left, gas and brake on the right, and the
-       boost button that comes up over the gas when the tank is full -->
+  <!-- Touch controls, the owner's painted arrows: lean on the left; on the right a throttle stick
+       (hold for gas, pull back to brake, slide up into the red arrow to boost once the tank is full) -->
   <div id="touch" class="hidden">
     <div id="steer" role="application" aria-label="Lean left and right">
       <img class="arr l" src="assets/ui/arrow_left.png" alt="" draggable="false">
       <img class="arr r" src="assets/ui/arrow_right.png" alt="" draggable="false">
     </div>
-    <button id="gas" class="pad" aria-label="Accelerate"><img src="assets/ui/btn_gas.png" alt="" draggable="false"></button>
-    <button id="brake" class="pad" aria-label="Brake"><img src="assets/ui/btn_brake.png" alt="" draggable="false"></button>
+    <div id="throttle" role="application" aria-label="Gas: hold, slide up to boost, pull back to brake">
+      <img id="boost" class="arr boost out" src="assets/ui/arrow_boost.png" alt="" draggable="false">
+      <img class="arr up" src="assets/ui/arrow_up.png" alt="" draggable="false">
+    </div>
   </div>
-  <button id="boost" class="pad hidden" aria-label="Boost (Shift)"><img src="assets/ui/btn_boost.png" alt="" draggable="false"></button>
 
   <!-- Screens -->
   <section id="screen-loading" class="screen black">
@@ -69,7 +70,7 @@
     <div class="panel">
       <h2>How to ride</h2>
       <ul>
-        <li><b>Gas / brake / steer.</b> Keyboard: W/S or &uarr;/&darr; to accelerate and brake, A/D or &larr;/&rarr; to steer, Shift to boost. Phone: lean with the arrows on the left (slide your thumb between them), hold the green button for gas and the red one to brake. When the boost tank is full a flame button comes up over the gas: hold it to boost. It fades as the tank runs down and comes back once it's full again.</li>
+        <li><b>Gas / brake / steer.</b> Keyboard: W/S or &uarr;/&darr; to accelerate and brake, A/D or &larr;/&rarr; to steer, Shift to boost. Phone: lean with the arrows on the left (slide your thumb between them), hold the up arrow on the right for gas and pull your thumb back to brake. When the boost tank is full a red arrow comes up above it: slide your thumb up to boost. It fades as the tank runs down and comes back once it's full again.</li>
         <li><b>Deliver before the window closes.</b> The timer on your 0-MEGA phone hits zero and you're done.</li>
         <li><b>Beat the rival drone</b> (&#9660; on the phone scale) to the off-ramp for a bigger tip.</li>
         <li><b>Crashing costs speed.</b> Potholes, dead cars, parked rows and crashed drones all knock you down to a crawl.</li>

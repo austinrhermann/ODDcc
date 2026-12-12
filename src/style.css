@@ -52,8 +52,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
 }
 
 /* ---------- touch controls: the owner's painted buttons (public/assets/ui) ----------
-   Laid out after the reference sheet: lean arrows bottom left; gas and brake side by side bottom
-   right, and boost over the gas's top right. Everything sits a little see-through over the ride. */
+   Laid out after the reference sheet: lean arrows bottom left; the throttle arrow bottom
+   right, with the boost arrow over it. Everything sits a little see-through over the ride. */
 :root { --B: clamp(64px, 19vmin, 96px);
   --R: max(14px, calc(env(safe-area-inset-right) + 10px)); --Bt: max(18px, calc(env(safe-area-inset-bottom) + 12px));
   --L: max(14px, calc(env(safe-area-inset-left) + 10px)); }
@@ -64,18 +64,17 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
 #steer .arr.l { left: var(--L); }
 #steer .arr.r { left: calc(var(--L) + var(--B) * 1.7); }
 #steer.l .arr.l, #steer.r .arr.r { opacity: .95; transform: scale(1.12); }
-.pad { position: fixed; width: var(--B); height: var(--B); padding: 0; border: none; background: none; border-radius: 50%;
-  opacity: .78; pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
-  transition: transform .07s, opacity .15s; cursor: pointer; }
-.pad img { width: 100%; height: 100%; display: block; pointer-events: none; }
-.pad.held { transform: scale(.92); opacity: .95; }
-#brake { right: var(--R); bottom: var(--Bt); }
-#gas { right: calc(var(--R) + var(--B) * 0.98); bottom: calc(var(--Bt) + var(--B) * 0.05); }
-/* boost: up over the gas when the tank is full; fades with the tank; gone when it's empty */
-#boost { --charge: 1; z-index: 7; right: calc(var(--R) + var(--B) * 0.66); bottom: calc(var(--Bt) + var(--B) * 0.74);
-  opacity: calc(0.22 + var(--charge) * 0.6); }
-#boost.held, #boost.on { transform: scale(.92); }
-#boost.out { opacity: 0; transform: scale(.6); pointer-events: none; }
+/* throttle stick: the up arrow is gas, the red arrow above it boost; pulling back brakes */
+#throttle { position: absolute; right: 0; bottom: 0; width: 50%; height: 55%; pointer-events: auto; touch-action: none; }
+#throttle .arr { position: absolute; transition: opacity .1s, transform .1s; pointer-events: none; user-select: none; -webkit-user-select: none; }
+#throttle .up { right: calc(var(--R) + var(--B) * 0.4); bottom: calc(var(--Bt) + var(--B) * 0.2); height: calc(var(--B) * 0.82); opacity: .55; }
+#throttle.go .up { opacity: .95; transform: scale(1.1); }
+#throttle.back .up { opacity: .4; transform: translateY(calc(var(--B) * 0.2)) scale(.9); }
+/* boost: comes up once the tank is full, fades with the tank, gone when it's empty */
+#throttle .boost { --charge: 1; right: calc(var(--R) + var(--B) * 0.52); bottom: calc(var(--Bt) + var(--B) * 1.2); height: calc(var(--B) * 0.52);
+  opacity: calc(0.3 + var(--charge) * 0.65); }
+#throttle.up .boost, #throttle .boost.on { transform: scale(1.2); }
+#throttle .boost.out { opacity: 0; transform: translateY(calc(var(--B) * 0.3)) scale(.6); }
 
 /* ---------- screens ---------- */
 .screen { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background-size: cover; background-position: center; }
