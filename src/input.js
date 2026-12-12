@@ -5,6 +5,7 @@
  */
 const DEAD = 0.07; // stick dead zone, as a fraction of its radius
 const FULL = 0.65; // the stick this far over is full steer
+const STICK_GAIN = 1.1; // the touch stick turns this much harder than the keys at the same tilt
 const CURVE = 0.6; // < 1: a small tilt already steers hard (steer = share ** CURVE)
 const GAS_Y = -0.3; // push up past this for gas
 const BRAKE_Y = 0.35; // pull down past this to brake
@@ -112,7 +113,7 @@ export class Input {
     const right = k.has('d') || k.has('arrowright');
     let target = (right ? 1 : 0) - (left ? 1 : 0);
     // stick steering is analog, with a dead zone so pushing straight up doesn't drift
-    if (!target && Math.abs(s.x) > DEAD) target = Math.sign(s.x) * Math.min(1, (Math.abs(s.x) - DEAD) / (FULL - DEAD)) ** CURVE;
+    if (!target && Math.abs(s.x) > DEAD) target = Math.sign(s.x) * Math.min(1, (Math.abs(s.x) - DEAD) / (FULL - DEAD)) ** CURVE * STICK_GAIN;
     // ease steering a little so thumbs and key taps aren't twitchy
     this.state.steer += (target - this.state.steer) * 0.5;
     if (Math.abs(this.state.steer) < 0.01) this.state.steer = 0;

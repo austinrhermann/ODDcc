@@ -896,7 +896,7 @@ const STATIC_STEP = 0.16; // s between frames
 const STATIC_ROLL = 0.14; // s the refresh band takes to wipe down
 const STATIC_FADE = 0.12; // s the last frame glows on
 // now and then the CRT glitches: the picture tears sideways, shears and splits into red and blue
-const GLITCH_EVERY = [1.2, 4]; // s between glitches
+const GLITCH_EVERY = [2.4, 8]; // s between glitches
 const GLITCH_LEN = [0.06, 0.24]; // s a glitch lasts
 const GLITCH_JUMP = 0.045; // s between its jolts
 const GLITCH_SHIFT = 10; // px it tears sideways, at most

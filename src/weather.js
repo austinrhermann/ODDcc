@@ -79,7 +79,10 @@ const BOLT_CORE = [1, 1, 1];
 const DEBRIS_MAX = 900; // pieces at full wind (phones draw half)
 const DEBRIS_BOX = [60, 7, 70]; // m: the block they're kept in round the view (low: they skim the road)
 const DEBRIS_CARRY = 0.7; // share of the wind's speed they travel at
-const DEBRIS_WIND = [5, 22]; // m/s: they start to blow at the first, all of them by the second
+const DEBRIS_WIND = [5, 22]; // m/s: more of them blow from the first, all of them by the second
+const DEBRIS_CALM = 0.3; // share of them out even on a still day
+const DEBRIS_BREEZE = 3; // m/s they drift at with no storm
+const DEBRIS_OPACITY = 0.6; // see-through, like the rain
 const DEBRIS_SIZE = [0.25, 0.65]; // m
 const RAIN_TINT = new THREE.Color(0.55, 0.72, 1.0); // rain, splashes and spray lean blue
 const EASE = 0.3; // how fast a newly picked state settles in, per second
@@ -301,7 +304,7 @@ export class Weather {
             c = vec3(0.3, 0.29, 0.26);
           }
           if (m < 0.5 || vA <= 0.0) discard;
-          gl_FragColor = vec4(c * uLight, min(1.0, vA * 1.4));
+          gl_FragColor = vec4(c * uLight, min(1.0, vA * 1.4) * ${DEBRIS_OPACITY.toFixed(2)});
         }`,
       transparent: true, depthWrite: false,
     });
@@ -318,7 +321,9 @@ export class Weather {
 
   updateDebris(o, wind) {
     const u = this.debrisMat.uniforms, dt = this.dt || 0;
-    const amount = THREE.MathUtils.smoothstep(wind, DEBRIS_WIND[0], DEBRIS_WIND[1]) * (1 - (o.tunnel || 0));
+    // a few always about, the gusts bring the rest
+    const amount = (DEBRIS_CALM + (1 - DEBRIS_CALM) * THREE.MathUtils.smoothstep(wind, DEBRIS_WIND[0], DEBRIS_WIND[1])) * (1 - (o.tunnel || 0));
+    wind = Math.max(wind, DEBRIS_BREEZE);
     u.uAmount.value = amount;
     // stays visible, so its shader is compiled on the loading screen: with no wind every point is 0 px
     if (amount < 0.01 || !o.cam) return;
