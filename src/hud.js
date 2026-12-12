@@ -390,6 +390,11 @@ export class Hud {
     g.strokeRect(W - 108, 380, 86, 14);
     g.fillStyle = YELLOW;
     g.fillRect(W - 108, 380, 86 * sk, 14);
+    // boost tank under it, a thinner red bar
+    g.strokeStyle = RED; g.lineWidth = 2;
+    g.strokeRect(W - 108, 400, 86, 8);
+    g.fillStyle = RED;
+    g.fillRect(W - 108, 400, 86 * THREE.MathUtils.clamp(P.nitro || 0, 0, 1), 8);
     // stolen package: the time left to catch the thief drains in red
     if (chase) {
       g.fillStyle = RED;

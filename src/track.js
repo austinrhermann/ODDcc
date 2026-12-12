@@ -13,6 +13,7 @@ const EXIT_Y = -8.5;
 const EXIT_LOOP = 120; // metres of the ~270° loop
 export const BARRIER_H = 0.95;
 export const WRECK_SCALE = 1.15425; // every wrecked vehicle is built this much over the REF photos' real size (1.35, then 5% and 10% smaller)
+const CROSS_EVERY = 110; // m of district per crossing highway, at most
 const TUNNEL_CAR_SKIP = 0.5; // share of tunnel wreck spots left empty
 export const KICK_HW = 1.3; // m from an up-ramp's centre to the barrier it's pushed against
 export const BARRIER_W = 0.45;
@@ -321,15 +322,18 @@ export function generateLevel(level, seed, tier = 0) {
   // ---- 5) crossing highways, perpendicular, over and under the route ----
   const crossings = [];
   for (const d of districts) {
-    let want = { stack: rng.int(2, 3), canyon: 1, flooded: rng.chance(0.6) ? 1 : 0, jungle: rng.chance(0.4) ? 1 : 0 }[d.kind];
-    for (let tries = 0; tries < 24 && want > 0; tries++) {
+    // how many cross each district (about twice what it was), over and under in turn
+    let want = { stack: rng.int(4, 5), canyon: rng.int(2, 3), flooded: rng.int(1, 2), jungle: rng.int(1, 2) }[d.kind];
+    want = Math.min(want, Math.floor((d.s1 - d.s0) / CROSS_EVERY));
+    let flip = rng.chance(0.5);
+    for (let tries = 0; tries < 60 && want > 0; tries++) {
       // halfway between the route's pillar bents (every 36 m) so the decks never meet a pillar
       const cs = Math.round((rng.range(d.s0 + 25, d.s1 - 25) - 18) / 36) * 36 + 18;
       if (cs < rampUpS + 250 || cs > rampDownS - 140 || cs + 30 >= n) continue;
       if (sections.some((sc) => cs > sc.s0 - 45 && cs < sc.s1 + 45)) continue;
       if (Math.abs(hd[cs + 30] - hd[cs - 30]) > 0.1) continue;
       if (crossings.some((x) => Math.abs(x.s - cs) < 60)) continue;
-      const over = d.kind === 'stack' ? crossings.filter((x) => x.s >= d.s0).length % 2 === 0 : rng.chance(0.55);
+      const over = (flip = !flip);
       const short = () => (rng.chance(0.22) ? rng.range(30, 70) : 170);
       crossings.push({
         s: cs, over, dy: over ? rng.range(8.5, 11) : -rng.range(8, 9),

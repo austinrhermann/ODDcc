@@ -114,6 +114,7 @@ URL parameters:
   - Weathering (moss and drips) is on by default. It's off for foliage, water, the bike, drones and
     litter.
   - `enableCutout` makes a material see-through around the courier.
+  - `toonify(mat, { still: true })` leaves out the PS1 vertex snap and texture warp: the buildings use it, since their walls are single big panels the warp swam across.
   - Every toon material registers in `MATERIALS` so it can be compiled up front (see Performance).
 - **Rival pacing** lives in `drones.js` (`RIVAL_*` constants, `paceRival`).
   - It's tuned with a scratch Node sim: extract `paceRival` plus the constants from the source and

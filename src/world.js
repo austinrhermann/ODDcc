@@ -67,29 +67,37 @@ const DRESS = {
 // the blocks packed around the on- and off-ramp loops (buildRampBlocks)
 const RAMP_CITY_R = 190; // m from the loop's middle
 const RAMP_CITY_STEP = 21; // m between blocks on the street grid
+const RAMP_CLEAR = 450; // m from either end of the route where buildings also keep clear of the whole ramp loop
+const RAMP_PAD = 1.5; // m more room buildings leave the ramp roads
 
+// tower rows (tower: true) stand far back on the right, slender to broad, some stepped in near the top
+const TOWER_SETBACK = 0.45; // chance a tower has a narrower upper section
 const ROWS = {
   canyon: [
     { side: 1, gap: [1.2, 4], w: [14, 28], d: [14, 24], h: [12, 30], alley: [1, 4], p: 0.95, mats: [1, 0, 3, 2] },
     { side: 1, gap: [26, 40], w: [16, 30], d: [16, 26], h: [26, 52], alley: [2, 8], p: 0.8, mats: [1, 3, 2] },
     { side: -1, gap: [1.5, 5], w: [12, 24], d: [12, 20], h: [5, 10], alley: [1, 5], p: 0.9, mats: [0, 2, 3] },
     { side: -1, gap: [20, 32], w: [14, 28], d: [14, 24], h: [9, 19], alley: [2, 9], p: 0.8, mats: [1, 3, 0] },
+    { side: 1, gap: [48, 90], w: [9, 34], d: [9, 30], h: [42, 96], alley: [8, 34], p: 0.75, mats: [0, 1, 2, 3], tower: true },
   ],
   stack: [
     { side: 1, gap: [4, 12], w: [14, 26], d: [12, 22], h: [10, 26], alley: [4, 14], p: 0.7, mats: [0, 2, 1] },
     { side: 1, gap: [30, 46], w: [16, 28], d: [14, 24], h: [24, 46], alley: [4, 12], p: 0.6, mats: [1, 3] },
     { side: -1, gap: [3, 8], w: [10, 20], d: [10, 18], h: [4, 9], alley: [4, 12], p: 0.6, mats: [0, 2, 3] },
     { side: -1, gap: [24, 38], w: [12, 24], d: [12, 22], h: [8, 18], alley: [4, 12], p: 0.6, mats: [0, 1, 2] },
+    { side: 1, gap: [48, 90], w: [9, 34], d: [9, 30], h: [42, 96], alley: [8, 34], p: 0.65, mats: [0, 1, 2, 3], tower: true },
   ],
   flooded: [
     { side: 1, gap: [5, 14], w: [12, 24], d: [10, 20], h: [10, 26], alley: [6, 20], p: 0.6, mats: [0, 1, 2, 3] },
     { side: -1, gap: [5, 14], w: [10, 18], d: [8, 16], h: [4, 8], alley: [6, 18], p: 0.5, mats: [0, 2, 3] },
     { side: -1, gap: [26, 40], w: [12, 24], d: [12, 22], h: [7, 17], alley: [6, 18], p: 0.5, mats: [1, 3] },
+    { side: 1, gap: [48, 90], w: [9, 34], d: [9, 30], h: [42, 96], alley: [8, 34], p: 0.55, mats: [0, 1, 2, 3], tower: true },
   ],
   jungle: [
     { side: 1, gap: [8, 24], w: [10, 20], d: [8, 16], h: [6, 18], alley: [10, 30], p: 0.4, mats: [0, 2, 3] },
     { side: -1, gap: [6, 20], w: [8, 16], d: [8, 14], h: [3, 7], alley: [10, 30], p: 0.35, mats: [0, 2] },
     { side: -1, gap: [26, 44], w: [12, 22], d: [12, 20], h: [6, 15], alley: [10, 26], p: 0.3, mats: [1, 3] },
+    { side: 1, gap: [48, 90], w: [9, 34], d: [9, 30], h: [42, 96], alley: [8, 34], p: 0.3, mats: [0, 1, 2, 3], tower: true },
   ],
 };
 
@@ -127,8 +135,9 @@ export class World {
     const road = toonMaterial({ map: rep(T.road, 1, 1) }, { road: true });
     const road2 = toonMaterial({ map: rep(T.road2, 1, 1) }, { road: true });
     const dbl = { side: THREE.DoubleSide };
-    const facades = ['facade_a', 'facade_b', 'facade_c'].map((k) => enableCutout(toonMaterial({ map: rep(T[k], 1, 1) })));
-    const plain = enableCutout(toonMaterial({ map: rep(T.facade_plain, 1, 1), color: 0xc9c0ad }));
+    // buildings hold still under the PS1 look (see toonify's still)
+    const facades = ['facade_a', 'facade_b', 'facade_c'].map((k) => enableCutout(toonMaterial({ map: rep(T[k], 1, 1) }, { still: true })));
+    const plain = enableCutout(toonMaterial({ map: rep(T.facade_plain, 1, 1), color: 0xc9c0ad }, { still: true }));
     const crossRoad = (t) => enableCutout(toonMaterial({ map: rep(t, 1, 1), ...dbl }, { road: true }));
     return {
       road, road2,
@@ -149,7 +158,7 @@ export class World {
       portal: toonMaterial({ map: rep(T.concrete_side, 1, 1), color: 0xcfc8b8, side: THREE.DoubleSide }),
       lamp: new THREE.MeshBasicMaterial({ color: 0xffe7a8, fog: true }),
       blds: [...facades, plain],
-      roofTop: enableCutout(toonMaterial({ map: rep(T.ground, 1, 1), color: 0x8a8274 })),
+      roofTop: enableCutout(toonMaterial({ map: rep(T.ground, 1, 1), color: 0x8a8274 }, { still: true })),
       antenna: toonMaterial({ color: 0x1b1b1d }),
       wood: toonMaterial({ map: rep(T.wood, 1, 1) }),
       tankRoof: toonMaterial({ map: T.tank_roof }),
@@ -905,12 +914,22 @@ export class World {
 
   clearOfRoute(x, z, r, sHint, skip = null) {
     const L = this.L;
-    const a = Math.max(0, Math.floor(sHint - 170)), b = Math.min(L.n - 1, Math.ceil(sHint + 170));
-    for (let i = a; i <= b; i += 3) {
-      const lim = L.lanes[i] * LANE_W / 2 + EDGE + r;
-      const dx = x - L.px[i], dz = z - L.pz[i];
-      if (dx * dx + dz * dz < lim * lim) return false;
-    }
+    // near the ramps a box's corners (out past the circle r stands for) must clear the loop too
+    const nearRamp = sHint < L.rampUpS + RAMP_CLEAR || sHint > L.rampDownS - RAMP_CLEAR;
+    const pad = nearRamp ? RAMP_PAD + r * 0.15 : 0;
+    const hits = (a, b) => {
+      for (let i = Math.max(0, a); i <= Math.min(L.n - 1, b); i += 3) {
+        const lim = L.lanes[i] * LANE_W / 2 + EDGE + r + pad;
+        const dx = x - L.px[i], dz = z - L.pz[i];
+        if (dx * dx + dz * dz < lim * lim) return true;
+      }
+      return false;
+    };
+    if (hits(Math.floor(sHint - 170), Math.ceil(sHint + 170))) return false;
+    // the on- and off-ramps loop back on themselves, well outside that window: near either end of
+    // the route, keep clear of the whole loop (a block used to stand through the off-ramp)
+    if (sHint < L.rampUpS + RAMP_CLEAR && hits(0, L.rampUpS + 40)) return false;
+    if (sHint > L.rampDownS - RAMP_CLEAR && hits(L.rampDownS - 40, L.n - 1)) return false;
     return this.clearOfPar(x, z, r, sHint) && !this.inCrossing(x, z, r, sHint, skip);
   }
 
@@ -968,9 +987,15 @@ export class World {
           if (!this.clearOfRoute(p.x, p.z, r * 0.92, sc)) continue;
           const h = rr.range(...row.h);
           const yaw = F.heading + rr.range(-0.12, 0.12);
-          addBox(buckets[rr.pick(row.mats)], roofB, p, GROUND_Y, w, h, d, yaw);
+          const mat = buckets[rr.pick(row.mats)];
+          if (row.tower && rr.chance(TOWER_SETBACK)) {
+            // a stepped tower: a broad base and a narrower shaft on top
+            const h0 = h * rr.range(0.45, 0.7), k = rr.range(0.55, 0.8);
+            addBox(mat, roofB, p, GROUND_Y, w, h0, d, yaw);
+            addBox(mat, roofB, p, GROUND_Y + h0, w * k, h - h0 + rr.range(6, 22), d * k, yaw);
+          } else addBox(mat, roofB, p, GROUND_Y, w, h, d, yaw);
           foot.push({ x: p.x, z: p.z, r });
-          roofs.push({ p, y: GROUND_Y + h, w, d, yaw, deck: F.pos.y });
+          if (!row.tower) roofs.push({ p, y: GROUND_Y + h, w, d, yaw, deck: F.pos.y });
         }
       });
     });

@@ -364,7 +364,9 @@ const ROAD_MAP = /* glsl */ `
 /** Every material made for the game's lifetime (toon and glow), for warming shaders up (main.js). */
 export const MATERIALS = new Set();
 
-export function toonify(mat, { road = false, foliage = false, water = false, weather = true } = {}) {
+// still: no PS1 vertex snap or affine warp. For the tall buildings, whose walls are single big
+// panels: the warp swam across them as the camera moved
+export function toonify(mat, { road = false, foliage = false, water = false, weather = true, still = false } = {}) {
   if (mat.userData.toon) return mat;
   mat.userData.toon = true;
   MATERIALS.add(mat);
@@ -437,7 +439,7 @@ export function toonify(mat, { road = false, foliage = false, water = false, wea
         .replace('#include <map_fragment>', ROAD_MAP);
     }
     // last, so it sees the final gl_Position (the road keeps its own lane mapping, unwarped)
-    if (shader.vertexShader.includes('#include <fog_vertex>')) {
+    if (!still && shader.vertexShader.includes('#include <fog_vertex>')) {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>\n${PSX_VERT_PARS}`)
         .replace('#include <fog_vertex>', `#include <fog_vertex>\n${PSX_VERT}`);
@@ -447,7 +449,7 @@ export function toonify(mat, { road = false, foliage = false, water = false, wea
     }
   };
   mat.customProgramCacheKey = () =>
-    ['toon', road && 'road', foliage && 'foliage', water && 'water', wx && 'wx', mat.userData.cutout && 'cut'].filter(Boolean).join('-');
+    ['toon', road && 'road', foliage && 'foliage', water && 'water', wx && 'wx', mat.userData.cutout && 'cut', still && 'still'].filter(Boolean).join('-');
   mat.needsUpdate = true;
   return mat;
 }
