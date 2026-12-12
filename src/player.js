@@ -34,10 +34,12 @@ const POSE = { neutral: 105 };
 // Here the bike leans first, from the real sideways pull (atan(a/g), like a real bike) plus the
 // rider's own input; the bars flick the other way as a lean starts (counter-steer), and only turn
 // properly into the bend once the lean is near its limit or the bike is slow: the hard turns.
-const LEAN_GAIN = 0.9; // share of the physical lean angle in a bend, atan(v²/R / g)
-const LEAN_SWERVE = 0.32; // and for the rider's own swerves across the road
-const LEAN_INPUT = 0.3; // rad of lean from full stick at speed, before the bike even turns
-const LEAN_MAX = 0.8; // rad (46°)
+const CUT_HARD = 0.75; // full stick: this much more sideways speed than a straight-line share of the stick
+const CUT_SNAP = 6; // 1/s quicker response at full stick
+const LEAN_GAIN = 0.55; // share of the physical lean angle in a bend, atan(v²/R / g)
+const LEAN_SWERVE = 0.22; // and for the rider's own swerves across the road
+const LEAN_INPUT = 0.18; // rad of lean from full stick at speed, before the bike even turns
+const LEAN_MAX = 0.48; // rad (27°): more and the bars leave the first-person view
 const LEAN_HZ = 9; // how quick the lean follows (spring rate, rad/s)
 const LEAN_DAMP = 0.8;
 const BARS_MAX = 0.55; // rad of handlebar lock
@@ -393,8 +395,10 @@ export class Player {
     // ---- lateral ----
     const steer = this.crashT > 0 ? 0 : input.steer;
     const latMax = (3.5 + Math.min(this.v, 45) * 0.17) * 1.2;
-    const target = steer * latMax * (air ? 0.45 : 1);
-    this.xdot += (target - this.xdot) * Math.min(1, dt * 10.8);
+    // full stick cuts hard: the last of the stick's travel is worth much more than the first
+    const cut = 1 + CUT_HARD * Math.abs(steer) ** 3;
+    const target = steer * latMax * cut * (air ? 0.45 : 1);
+    this.xdot += (target - this.xdot) * Math.min(1, dt * (10.8 + CUT_SNAP * Math.abs(steer)));
     // centrifugal drift through curves (heading increases to the left)
     const curv = (L.hd[Math.min(L.n - 1, Math.floor(this.s) + 1)] - L.hd[Math.floor(this.s)]) || 0;
     // too fast for the bend: the tyres let go and the bike runs wide (the ramp autopilot is exempt)

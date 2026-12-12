@@ -125,6 +125,8 @@ function weatherTexture() {
 }
 if (typeof document !== 'undefined') toonUniforms.uWeatherTex.value = weatherTexture();
 
+const PUD_CELL = 7; // m: at most one puddle in each square this big
+const PUD_SHARE = 0.4; // of those squares that hold one
 const WEATHER_VERT = /* glsl */ `
   {
     vec4 _wp = vec4(transformed, 1.0);
@@ -169,13 +171,24 @@ const weatherFrag = (road) => /* glsl */ `
     if (uWet > 0.001) {
       float _flat = smoothstep(0.7, 0.95, _up);
       diffuseColor.rgb *= 1.0 - uWet * (0.12 + 0.22 * _flat);
-      float _pm = texture2D(uWeatherTex, vWxP.zx * 0.045 + vec2(0.41, 0.17)).r * 0.8 + _m2.b * 0.3;
-      ${road ? '_pm += 0.25 * (1.0 - smoothstep(0.3, 1.6, _edge));' : ''}
+      // puddles: one round or oval pool in some of the 7 m cells, tilted at random, its edge a little
+      // wobbly; they grow as the rain soaks in (PUD_* below)
+      vec2 _pc = vWxP.xz / ${PUD_CELL.toFixed(1)}; vec2 _pi = floor(_pc);
+      float _ha = fract(sin(dot(_pi, vec2(127.1, 311.7))) * 43758.5453);
+      float _hb = fract(sin(dot(_pi, vec2(269.5, 183.3))) * 43758.5453);
+      float _hc = fract(sin(dot(_pi, vec2(419.2, 371.9))) * 43758.5453);
+      vec2 _po = (_pc - _pi - 0.5 - (vec2(_ha, _hb) - 0.5) * 0.34) * ${PUD_CELL.toFixed(1)};
+      float _an = _hc * 6.2832;
+      vec2 _ro = vec2(cos(_an) * _po.x + sin(_an) * _po.y, cos(_an) * _po.y - sin(_an) * _po.x);
+      float _ra = mix(0.9, 2.2, _hb);
+      float _rb = _ra * mix(0.45, 0.9, _ha);
+      float _pm = 1.0 - length(_ro / vec2(_ra, _rb)) + (texture2D(uWeatherTex, vWxP.zx * 0.12).r - 0.5) * 0.1;
+      _pm -= 2.0 * step(${PUD_SHARE.toFixed(2)}, fract(_ha * 7.13 + _hb * 3.71));
       // hard edges, no blending, like a PS1 texture; a dark wet rim around each puddle
-      float _lvl = 1.06 - 0.4 * uWet;
+      float _lvl = 0.8 - 0.8 * uWet;
       float _dry = _flat * (1.0 - _top);
       float _pud = _dry * step(_lvl, _pm);
-      diffuseColor.rgb *= 1.0 - 0.35 * _dry * (step(_lvl - 0.05, _pm) - _pud);
+      diffuseColor.rgb *= 1.0 - 0.35 * _dry * (step(_lvl - 0.1, _pm) - _pud);
       vec2 _rc = floor(vWxP.xz * 8.0) / 8.0; // ripples drawn in 12 cm pixels
       vec2 _cell = floor(_rc * 0.9);
       float _h1 = fract(sin(dot(_cell, vec2(12.9898, 78.233))) * 43758.5453);

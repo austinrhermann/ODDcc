@@ -424,7 +424,7 @@ function updateCutout(e) {
 }
 
 // the red boost arrow comes up once the tank is full, fades as it's used, and goes when it's empty
-let shownCharge = -1, shownState = '', boostUp = false;
+let shownCharge = -1, shownState = 'out', boostUp = false; // the arrow starts hidden (class out in index.html)
 function updateBoostButton() {
   const el = $('boost');
   if (player.nitro >= 0.999) boostUp = true;

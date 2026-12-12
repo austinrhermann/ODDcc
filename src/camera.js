@@ -11,6 +11,8 @@ export const CAM_DEFAULTS = { dist: 15.5, pull: 0.256, height: 26, swing: 39, fo
 // road runs out to a horizon near the top. eye is in the bike's own space (+z forward).
 // near clips away the rider's own back and neck right under the eye, leaving the arms and bars.
 // Portrait screens tilt up (pitchTall) so the road keeps the top of a tall screen.
+const FPV_ROLL = 0.8; // share of the bike's lean the first-person view rolls with
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const FPV = { eye: new THREE.Vector3(0.17, 1.72, -0.14), pitch: -0.42, pitchTall: -0.26, fov: 64, near: 0.36 };
 const BLEND_TIME = 0.6;
 const BLEND_OUT = 0.45;
@@ -93,6 +95,9 @@ export class CameraRig {
     const body = P.body || P.root;
     body.updateWorldMatrix(true, false);
     this.fpvPos.copy(this.fpv.eye);
+    // and swings out with the lean (about the lean pivot), rolling with it, so the bars stay in view
+    const lean = P.lean ? P.lean.rotation.z * FPV_ROLL : 0;
+    if (P.lean) this.fpvPos.sub(P.lean.position).applyAxisAngle(Z_AXIS, lean).add(P.lean.position);
     body.localToWorld(this.fpvPos);
     // keep the eye inside the barriers when scraping a wall
     const Fp = frameAt(L, P.s, this.Fp || (this.Fp = {}));
@@ -101,7 +106,7 @@ export class CameraRig {
     if (Math.abs(lat) > lim) this.fpvPos.addScaledVector(Fp.right, Math.sign(lat) * lim - lat);
     // aim from the bike frame so the view doesn't swing with the bars; roll a little with the lean
     const bikeYaw = P.root.rotation.y;
-    const roll = P.lean ? P.lean.rotation.z * 0.35 : 0;
+    const roll = lean;
     const tall = THREE.MathUtils.clamp(1.5 - (this.cam.aspect || 1.6), 0, 1);
     const pitch = THREE.MathUtils.lerp(this.fpv.pitch, this.fpv.pitchTall, tall) + (P.wheelie || 0);
     this.fpvQ.setFromEuler(new THREE.Euler(pitch, bikeYaw + Math.PI, -roll, 'YXZ'));
