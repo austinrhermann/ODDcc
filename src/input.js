@@ -3,7 +3,9 @@
  * down to brake, left and right to steer), and the owner's red boost arrow on the right.
  * Exposes { steer: -1..1, gas, brake, boost }.
  */
-const DEAD = 0.14; // stick dead zone, as a fraction of its radius
+const DEAD = 0.07; // stick dead zone, as a fraction of its radius
+const FULL = 0.65; // the stick this far over is full steer
+const CURVE = 0.6; // < 1: a small tilt already steers hard (steer = share ** CURVE)
 const GAS_Y = -0.3; // push up past this for gas
 const BRAKE_Y = 0.35; // pull down past this to brake
 
@@ -110,9 +112,9 @@ export class Input {
     const right = k.has('d') || k.has('arrowright');
     let target = (right ? 1 : 0) - (left ? 1 : 0);
     // stick steering is analog, with a dead zone so pushing straight up doesn't drift
-    if (!target && Math.abs(s.x) > DEAD) target = Math.sign(s.x) * Math.min(1, (Math.abs(s.x) - DEAD) / (0.85 - DEAD));
+    if (!target && Math.abs(s.x) > DEAD) target = Math.sign(s.x) * Math.min(1, (Math.abs(s.x) - DEAD) / (FULL - DEAD)) ** CURVE;
     // ease steering a little so thumbs and key taps aren't twitchy
-    this.state.steer += (target - this.state.steer) * 0.35;
+    this.state.steer += (target - this.state.steer) * 0.5;
     if (Math.abs(this.state.steer) < 0.01) this.state.steer = 0;
     this.state.gas = k.has('w') || k.has('arrowup') || s.y < GAS_Y;
     this.state.brake = k.has('s') || k.has('arrowdown') || k.has(' ') || s.y > BRAKE_Y;
