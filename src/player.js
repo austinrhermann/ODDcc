@@ -61,6 +61,7 @@ const LOOK_IN = 0.55; // how far the head turns to look through the bend
 const KNEE_OUT = 0.22; // rad the inside knee opens at full lean
 const TUCK = 0.16; // rad the rider folds down over the tank at top speed (more boosting)
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const _lw = new THREE.Vector3(), _ld = new THREE.Vector3(), _lr = new THREE.Vector3();
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const _q = new THREE.Quaternion();
@@ -193,6 +194,12 @@ export class Player {
     this.tailGlow = glowSprite(glowMaterial('#ff3b2a', 0.85), 0.55);
     this.tailGlow.position.set(0.12, 0.8, -1.14);
     this.lean.add(this.headGlow, this.tailGlow);
+    // the headlight box rides on the fork (REF rig: it turns with the bars): where the lamp sits and
+    // which way it shines, in the Fork bone's own space, so the light can follow it every frame
+    this.model.updateMatrixWorld(true);
+    this.lampLocal = this.rig.fork.worldToLocal(this.headGlow.getWorldPosition(new THREE.Vector3()));
+    this.lampDir = new THREE.Vector3(0, 0, 1).applyQuaternion(this.lean.getWorldQuaternion(new THREE.Quaternion()))
+      .applyQuaternion(this.rig.fork.getWorldQuaternion(new THREE.Quaternion()).invert());
     this.beam = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 16 * BEAM_REACH), new THREE.MeshBasicMaterial({
       map: beamTexture(), color: '#ffe2a8', transparent: true, opacity: 0.3, depthWrite: false,
       blending: THREE.AdditiveBlending, fog: false, toneMapped: false,
@@ -1039,20 +1046,34 @@ export class Player {
   place(F) {
     this.root.position.copy(F.pos).addScaledVector(F.right, this.x);
     this.root.position.y += this.yAir + (this.deckY || 0);
-    // The light pool stays on the road under a jump and goes out with a fall. The lamp is bolted
-    // to the headlight box in front of the bars, so it points where the bike points (the bike's own
-    // yaw), never where the bars turn: a lean tips it over with the bike, so its beam, aimed down
-    // the bike's centre plane, still lands ahead on the bike's line. A wheelie lifts the beam off
-    // the road, sliding the pool up the road and putting it out once the lamp points at the horizon.
+    // The light pool stays on the road under a jump and goes out with a fall. The lamp is the
+    // headlight box on the fork, so it turns with the bars and tips with the lean, and its pool swings
+    // where the box points. A wheelie lifts the beam off the road, sliding the pool up the road and
+    // putting it out once the lamp points at the horizon.
     const R = this.beamRig;
-    const roll = this.lean.rotation.z;
-    R.position.set(0.16 * Math.cos(roll), 0.06 - Math.max(0, this.yAir), 0.9);
-    R.rotation.y = 0;
-    // the spot light: at the lamp as the lean carries it, aimed down the leaned bike's centre plane
-    if (this.spot) {
-      const c = Math.cos(roll), sn = Math.sin(roll), far = 13.1 * BEAM_REACH;
-      const lp = this.spot.position.set(0.16 * c - 1.05 * sn, RIDE_LIFT + 0.16 * sn + 1.05 * c, 0.9);
-      this.spot.target.position.set(lp.x + 1.05 * sn, lp.y - 1.05 * c, lp.z + far);
+    const yawRel0 = Math.atan2(-this.xdot, Math.max(this.v, 4)) * 0.8;
+    this.root.rotation.y = F.heading + yawRel0;
+    if (this.lampLocal) {
+      this.root.updateMatrixWorld(true);
+      const lw = this.rig.fork.localToWorld(_lw.copy(this.lampLocal));
+      const dw = _ld.copy(this.lampDir).applyQuaternion(this.rig.fork.getWorldQuaternion(_q)).setY(0).normalize();
+      // the pool, in the root's space: under the lamp, turned the way the box faces
+      const lr = this.root.worldToLocal(_lr.copy(lw));
+      const dr = _v.copy(dw).applyQuaternion(this.root.getWorldQuaternion(_q2).invert());
+      R.position.set(lr.x, 0.06 - Math.max(0, this.yAir), lr.z);
+      R.rotation.y = Math.atan2(dr.x, dr.z);
+      this.lean.worldToLocal(this.headGlow.position.copy(lw));
+      if (this.spot) {
+        // the light itself: at the lamp, aimed where its pool lands down the road
+        this.body.worldToLocal(this.spot.position.copy(lw));
+        const tw = _v2.copy(lw).addScaledVector(dw, 13.1 * BEAM_REACH);
+        tw.y -= 1.05;
+        this.body.worldToLocal(this.spot.target.position.copy(tw));
+      }
+    } else {
+      const roll = this.lean.rotation.z;
+      R.position.set(0.16 * Math.cos(roll), 0.06 - Math.max(0, this.yAir), 0.9);
+      R.rotation.y = 0;
     }
     const aim = BEAM_DOWN - this.wheelie; // how far the lamp points below level
     const reach = Math.min(3, Math.tan(BEAM_DOWN) / Math.tan(Math.max(aim, 0.02)));
