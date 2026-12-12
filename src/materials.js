@@ -127,6 +127,7 @@ if (typeof document !== 'undefined') toonUniforms.uWeatherTex.value = weatherTex
 
 const PUD_CELL = 7; // m: at most one puddle in each square this big
 const PUD_SHARE = 0.4; // of those squares that hold one
+const PUD_COVER = '0.38'; // how much of the ground the water's sky covers (the rest shows through)
 const PUD_TINT = 'vec3(0.72, 0.86, 1.2)'; // the sky in a puddle, tinted blue
 const WEATHER_VERT = /* glsl */ `
   {
@@ -197,8 +198,9 @@ const weatherFrag = (road) => /* glsl */ `
       float _rr = length(_rc * 0.9 - _cell - 0.5 - (_h1 - 0.5) * 0.3);
       float _rip = step(abs(_rr - _ph * 0.45), 0.06) * (1.0 - _ph) * step(_h1, uRain * 0.9);
       // the sky they show isn't lit by the sun, so it goes in as glow: puddles read in any light
-      diffuseColor.rgb = mix(diffuseColor.rgb, uSkyCol * ${PUD_TINT} * 0.5, _pud * 0.85);
-      totalEmissiveRadiance += _pud * (uSkyCol * ${PUD_TINT} * 0.55 + vec3(0.02, 0.03, 0.05)) * (1.0 + 0.7 * _rip);
+      // (part see-through: the road, its lines and the moss still show under the water)
+      diffuseColor.rgb = mix(diffuseColor.rgb, uSkyCol * ${PUD_TINT} * 0.5, _pud * ${PUD_COVER});
+      totalEmissiveRadiance += _pud * (uSkyCol * ${PUD_TINT} * 0.55 * ${PUD_COVER} + vec3(0.02, 0.03, 0.05)) * (1.0 + 0.7 * _rip);
     }
   }
 `;

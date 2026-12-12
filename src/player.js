@@ -36,6 +36,7 @@ const POSE = { neutral: 105 };
 // properly into the bend once the lean is near its limit or the bike is slow: the hard turns.
 const CUT_HARD = 0.75; // full stick: this much more sideways speed than a straight-line share of the stick
 const CUT_SNAP = 6; // 1/s quicker response at full stick
+const RAMP_KICK = 5; // m/s added as the bike leaves a ramp jump (the landing adds its own)
 const LEAN_GAIN = 0.55; // share of the physical lean angle in a bend, atan(v²/R / g)
 const LEAN_SWERVE = 0.22; // and for the rider's own swerves across the road
 const LEAN_INPUT = 0.18; // rad of lean from full stick at speed, before the bike even turns
@@ -513,7 +514,7 @@ export class Player {
    */
   hopBack(F, rubble, ramp = null, vx) {
     const side = this.deck.side;
-    if (ramp) this.yAir += ramp.rise * 0.6;
+    if (ramp) { this.yAir += ramp.rise * 0.6; this.rampKick(); }
     this.yAir += this.deckY;
     this.deck = null;
     this.deckY = 0;
@@ -527,6 +528,12 @@ export class Player {
       this.hop.T = (this.vy + Math.sqrt(this.vy * this.vy + 2 * G * this.yAir)) / G;
     } else this.vy = (G * HOP_TIME * HOP_TIME / 2 - this.yAir) / HOP_TIME;
     this.emit(rubble && !ramp ? 'bump' : 'jump', {});
+  }
+
+  /** A ramp jump throws the bike forward: a burst of speed over the top speed, easing off after. */
+  rampKick() {
+    this.boost = Math.max(this.boost, RAMP_KICK * 1.6); // lifts the speed cap for a moment
+    this.v = Math.min(this.v + RAMP_KICK, Math.max(this.v, this.vmax + RAMP_KICK * 1.5));
   }
 
   /** The link of this kind and direction on a side deck that the bike is beside now, if any. */
@@ -715,6 +722,7 @@ export class Player {
             this.vy = 5.2 + Math.min(this.v, 45) * 0.11 + (h.rise || 1.3) * 1.2;
             this.yAir = Math.max(this.yAir, y0);
           }
+          this.rampKick();
           this.emit('jump');
           return false;
         }
