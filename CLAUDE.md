@@ -51,7 +51,7 @@ URL parameters:
 | `main.js` | Renderer, screen flow (start > route pick A/B/C > ride), the frame loop, the settings and camera panels, shader warm-up, and the `window.oddcc` debug handle |
 | `track.js` | `generateLevel(level, seed, tier)` builds the route `L` (`tier` 0–2 is route A–C: tighter turns, S-bends, fewer lanes, closer wrecks; see `TIERS`); `frameAt(L, s)` gives the road's position, heading and width at distance `s` |
 | `world.js` | Streams the route in 80 m chunks: deck, barriers, holes, tunnels, pillars, twin decks, crossings, city, water, vegetation, wrecks and set pieces |
-| `player.js` | The bike: speed, boost tank, lean, wheelies, jumps and falls, crashes, headlight, skids and exhaust |
+| `player.js` | The bike: speed, boost tank, wheelies, jumps and falls, crashes, headlight, skids and exhaust. Riding pose after REF 010_anim (`pose`, `ride`): lean from the road's bend (atan(v²/R / g)) plus swerves and input, bars that counter-steer and turn in only on hard bends or when slow (Fork bone), hips hanging off, upper body in, head level and looking through the bend, inside knee out, tuck at speed, hands kept on the grips by two-bone IK (`ik2`). Tune with the `LEAN_*`, `BARS_*` constants |
 | `drones.js` | The rival (`paceRival`, `steerRival`), package thieves, bombers, and the puff, flash and debris effects |
 | `camera.js` | Chase view, the first-person tunnel view and the blends between them, the closing shot, shake |
 | `materials.js` | The toon shader (a port of the REF Blender "Illustration_Sunset" group), world-space moss and grime, the see-through cutout, glow sprites |

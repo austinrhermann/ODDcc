@@ -24,10 +24,43 @@ const BOOST_DELAY = 0.8;
 const BEAM_DOWN = Math.atan2(1.05, 8.9); // the lamp's aim below level: its pool lands about 9 m ahead
 
 const FPS = 24;
-// Frames of the REF riding animation used as poses (see tools/blender/export_bike.py)
-const POSE = { neutral: 105, leanA: 151, leanB: 175 };
-const LEAN_RIGHT = 'leanB';
-const LEAN_LEFT = 'leanA';
+// The frame of the REF riding animation (REF/010_anim.blend, see tools/blender/export_bike.py) the
+// rider is built on. Its lean (the Tilt bone) and steering (the Fork bone) are set here instead.
+const POSE = { neutral: 105 };
+
+// ---- riding: lean, steering and the rider's body, after the REF 010_anim rig ----
+// In the REF the bars move about half a second ahead of the lean (Fork keys 138/183 lead Tilt keys
+// 149/195), up to ~15° each way, and the rider's pelvis slides ~10 cm forward into the hard lean.
+// Here the bike leans first, from the real sideways pull (atan(a/g), like a real bike) plus the
+// rider's own input; the bars flick the other way as a lean starts (counter-steer), and only turn
+// properly into the bend once the lean is near its limit or the bike is slow: the hard turns.
+const LEAN_GAIN = 0.9; // share of the physical lean angle in a bend, atan(v²/R / g)
+const LEAN_SWERVE = 0.32; // and for the rider's own swerves across the road
+const LEAN_INPUT = 0.3; // rad of lean from full stick at speed, before the bike even turns
+const LEAN_MAX = 0.8; // rad (46°)
+const LEAN_HZ = 9; // how quick the lean follows (spring rate, rad/s)
+const LEAN_DAMP = 0.8;
+const BARS_MAX = 0.55; // rad of handlebar lock
+const BARS_KIN = 2.5; // the true steering angle (wheelbase × path curvature) is tiny at speed: shown this much bigger
+const BARS_SHARP = 0.34; // rad the rider turns in on a hard turn
+const BARS_COUNTER = 0.03; // s: the counter-steer flick, as lean rate pushed into the bars the other way
+const BARS_HZ = 11;
+const BARS_DAMP = 0.7;
+const WHEELBASE = 1.45; // m
+const HANG = 0.17; // m the hips slide to the inside at full lean
+const HANG_FWD = 0.09; // m forward (REF pelvis_CTRL keys 139-149)
+const BODY_IN = 0.32; // share of the bike's lean the upper body adds, into the turn
+const HEAD_LEVEL = 0.62; // share of the lean the head takes back out, toward the horizon
+const LOOK_IN = 0.55; // how far the head turns to look through the bend
+const KNEE_OUT = 0.22; // rad the inside knee opens at full lean
+const TUCK = 0.16; // rad the rider folds down over the tank at top speed (more boosting)
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+const _q = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
+const _v = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
 const WHEEL_R = 0.37;
 // Largest visible wheel turn per frame: faster spin strobes the spokes and tread into a still or backward wheel.
 const WHEEL_MAX_STEP = 0.45;
@@ -52,6 +85,40 @@ function poseClip(clip, name, frame) {
     return new tr.constructor(tr.name, [0], v);
   });
   return new THREE.AnimationClip(name, 1 / FPS, tracks);
+}
+
+/**
+ * Two-bone IK (shoulder > elbow > wrist), keeping the arm's current bend plane: bends the elbow to
+ * the length the reach needs, then swings the whole arm onto the goal (world space).
+ */
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _ax = new THREE.Vector3(), _ax1 = new THREE.Vector3();
+const _gq = new THREE.Quaternion(), _rq = new THREE.Quaternion();
+function ik2(arm, fore, hand, goal) {
+  arm.getWorldPosition(_a); fore.getWorldPosition(_b); hand.getWorldPosition(_c);
+  const lab = _b.distanceTo(_a), lcb = _c.distanceTo(_b);
+  const lat = THREE.MathUtils.clamp(goal.distanceTo(_a), 0.01, (lab + lcb) * 0.999);
+  const ang = (u, w) => Math.acos(THREE.MathUtils.clamp(u.dot(w), -1, 1));
+  const ca = _c.clone().sub(_a).normalize(), ba = _b.clone().sub(_a).normalize();
+  const ab = _a.clone().sub(_b).normalize(), cb = _c.clone().sub(_b).normalize();
+  const ta = goal.clone().sub(_a).normalize();
+  const acab0 = ang(ca, ba), babc0 = ang(ab, cb), acat0 = ang(ca, ta);
+  const acab1 = Math.acos(THREE.MathUtils.clamp((lcb * lcb - lab * lab - lat * lat) / (-2 * lab * lat), -1, 1));
+  const babc1 = Math.acos(THREE.MathUtils.clamp((lat * lat - lab * lab - lcb * lcb) / (-2 * lab * lcb), -1, 1));
+  _ax.crossVectors(ca, ba);
+  if (_ax.lengthSq() < 1e-10) return;
+  _ax.normalize();
+  _ax1.crossVectors(ca, ta);
+  // a rotation about a world axis, applied to a bone's local turn
+  const turn = (bone, axis, a) => {
+    if (!a || !isFinite(a)) return;
+    bone.getWorldQuaternion(_gq).invert();
+    _rq.setFromAxisAngle(axis.clone().applyQuaternion(_gq).normalize(), a);
+    bone.quaternion.multiply(_rq);
+    bone.updateWorldMatrix(false, true);
+  };
+  turn(arm, _ax, acab1 - acab0);
+  turn(fore, _ax, babc1 - babc0);
+  if (_ax1.lengthSq() > 1e-10) turn(arm, _ax1.normalize(), acat0);
 }
 
 export class Player {
@@ -95,6 +162,7 @@ export class Player {
       this.actions[k] = a;
     }
     this.mixer.update(0);
+    this.rigUp();
 
     this.wheels = [];
     this.model.updateMatrixWorld(true);
@@ -231,6 +299,13 @@ export class Player {
     this.v = 0;
     this.xdot = 0;
     this.steerVis = 0;
+    this.steerIn = 0;
+    this.roll = 0; // lean, rad (positive leans right)
+    this.rollV = 0;
+    this.bars = 0; // handlebar turn, rad (positive turns right)
+    this.barsV = 0;
+    this.latA = 0; // sideways pull from swerving across the road, m/s² (positive pulls right)
+    this.yawPrev = null;
     this.yAir = 0;
     this.vy = 0;
     this.boost = 0; // brief top-speed bump after landing a jump
@@ -384,6 +459,7 @@ export class Player {
       else if (Math.abs(this.x) > lim && !open) this.wall(Math.sign(this.x) * lim, dt);
     }
     this.steerVis += (steer * Math.min(1, this.v / 8) - this.steerVis) * Math.min(1, dt * 6);
+    this.steerIn = air ? 0 : steer * Math.min(1, this.v / 8);
 
     // ---- vertical (jumps) ----
     if (this.yAir > 0 || this.vy > 0 || this.hop) {
@@ -713,13 +789,29 @@ export class Player {
     return true;
   }
 
+  /** The bones the riding pose moves, and the bars' and arms' rest, from the neutral REF frame. */
+  rigUp() {
+    const m = this.model, n = (k) => m.getObjectByName(k);
+    this.rig = {
+      tilt: n('Tilt'), fork: n('Fork'),
+      pelvis: n('Pelvis_DEF'), spine: n('spine_DEF'), ribcage: n('ribcage_DEF'), neck: n('neck_DEF'), head: n('head_DEF'),
+      thighL: n('thigh_DEF_L'), thighR: n('thigh_DEF_R'),
+      arms: ['L', 'R'].map((k) => ({ arm: n(`arm_DEF_${k}`), fore: n(`forearm_DEF_${k}`), hand: n(`hand_DEF_${k}`), target: n(`${k === 'L' ? 'Left' : 'Right'}_hand_target`) })),
+    };
+    const r = this.rig;
+    this.rigOk = Object.values(r).every(Boolean) && r.arms.every((a) => a.arm && a.fore && a.hand && a.target);
+    if (!this.rigOk) return;
+    r.forkRest = r.fork.quaternion.clone();
+    r.pelvisRest = r.pelvis.position.clone();
+  }
+
+  /**
+   * The ride, frame by frame: lean from the sideways pull and the rider's input, bars that
+   * counter-steer into a lean and turn in on the hard turns, and the rider moving with it all:
+   * hips to the inside, upper body into the turn, head level and looking through the bend, the
+   * inside knee open, folded down at speed, and the hands kept on the grips (two-bone IK).
+   */
   pose(dt, F) {
-    // blend REF lean poses from steering
-    const sv = this.steerVis;
-    const wR = Math.max(0, sv), wL = Math.max(0, -sv);
-    this.actions[LEAN_RIGHT].setEffectiveWeight(wR);
-    this.actions[LEAN_LEFT].setEffectiveWeight(wL);
-    this.actions.neutral.setEffectiveWeight(1 - wR - wL);
     this.mixer.update(dt);
     // in first person the camera sits in the rider's head: collapse it so it doesn't block the view
     if (this.headBone) {
@@ -728,12 +820,57 @@ export class Player {
       else if (this.headBone.scale.x < 0.01) this.headBone.scale.copy(this.headScale);
     }
 
-    // procedural roll on top of the pose; wobble after a crash
-    const speedK = Math.min(1, this.v / 30);
-    let roll = sv * (0.12 + 0.28 * speedK);
+    // sideways pull from how fast the bike is actually turning (yaw rate × speed)
+    const yaw = this.root.rotation.y;
+    let dy = this.yawPrev === null ? 0 : yaw - this.yawPrev;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    this.yawPrev = yaw;
+    const om = dt > 1e-4 ? dy / dt : 0;
+    const air = this.yAir > 0.05 || !!this.hop || !!this.falling;
+    // the pull splits in two: the road's bend (steady, leans fully) and the rider's own swerves
+    // across it (quick, leans less: a real bike flicks over and straight back up for a lane change)
+    const L = this.L, i = L ? Math.min(L.n - 2, Math.max(0, Math.floor(this.s))) : 0;
+    const curv = L ? (L.hd[i + 1] - L.hd[i]) || 0 : 0;
+    const road = air ? 0 : -this.v * this.v * curv;
+    const swerve = air ? 0 : -this.v * (om - this.v * curv);
+    this.latA += (swerve - this.latA) * Math.min(1, dt * 6);
+    const speedK = THREE.MathUtils.smoothstep(this.v, 2, 14);
+    const input = this.remote ? this.steerVis : this.steerIn;
+    let want = Math.atan(road / 9.81) * LEAN_GAIN + Math.atan(this.latA / 9.81) * LEAN_SWERVE + input * LEAN_INPUT * speedK;
+    want = THREE.MathUtils.clamp(want, -LEAN_MAX, LEAN_MAX) * speedK;
+    if (air) want *= 0.35;
+    const k = LEAN_HZ;
+    if (dt > 0) {
+      this.rollV += ((want - this.roll) * k * k - 2 * LEAN_DAMP * k * this.rollV) * dt;
+      this.roll += this.rollV * dt;
+    }
+
+    // bars: the true steering angle for the path (small at speed), the counter-steer flick as a
+    // lean starts, the turn-in on a hard bend (near the grip, or slow with full lock), and opposite
+    // lock when the back steps out past the grip
+    // (a swerve at speed is all lean, the bars barely move; slow, the bars do the turning)
+    const kappa = curv + (om - this.v * curv) / Math.max(this.v, 3) * (1 - THREE.MathUtils.smoothstep(this.v, 4, 14));
+    let bt = -Math.atan(WHEELBASE * kappa) * BARS_KIN;
+    const sharp = Math.max(THREE.MathUtils.smoothstep(Math.abs(road) / CORNER_GRIP, 0.55, 1),
+      (1 - THREE.MathUtils.smoothstep(this.v, 5, 16)) * Math.abs(input));
+    bt += Math.sign(road || input) * sharp * BARS_SHARP;
+    bt -= this.rollV * BARS_COUNTER;
+    if (this.slide) bt += THREE.MathUtils.clamp(this.slide * 0.12, -0.3, 0.3);
+    if (air) bt *= 0.3;
+    bt = THREE.MathUtils.clamp(bt, -BARS_MAX, BARS_MAX);
+    if (dt > 0 && this.v > 0.5) {
+      const kb = BARS_HZ;
+      this.barsV += ((bt - this.bars) * kb * kb - 2 * BARS_DAMP * kb * this.barsV) * dt;
+      this.bars += this.barsV * dt;
+    }
+
+    // the whole bike rolls about the tyres; a crash shakes it
+    let roll = this.roll;
     if (this.crashT > 0) roll += Math.sin(this.crashT * 30) * 0.25 * this.crashT;
     this.lean.rotation.z = roll;
     this.pivot.rotation.x = -this.wheelie;
+    if (this.rigOk) this.ride(roll);
+
     const step = Math.min((this.v * dt) / WHEEL_R, WHEEL_MAX_STEP);
     for (const w of this.wheels) {
       w.angle = (w.angle + step) % (Math.PI * 2);
@@ -742,6 +879,72 @@ export class Player {
     this.place(F);
     // flash while invulnerable
     this.model.visible = this.invuln > 0 ? Math.floor(this.invuln * 12) % 2 === 0 : true;
+  }
+
+  /** Pose the bike's bars and the rider's body for this lean (rad) and the bars (this.bars). */
+  ride(roll) {
+    const r = this.rig;
+    // where each hand holds its grip, before anything moves (the REF pose has them on the bars)
+    this.model.updateMatrixWorld(true);
+    for (const a of r.arms) {
+      a.off = (a.off || new THREE.Vector3()).copy(a.hand.getWorldPosition(_v));
+      a.target.worldToLocal(a.off);
+      a.rot = (a.rot || new THREE.Quaternion()).copy(a.target.getWorldQuaternion(_q)).invert().multiply(a.hand.getWorldQuaternion(_q2));
+    }
+    // the bike: upright on its Tilt bone (the lean is the whole model's), bars turned on the Fork
+    r.tilt.quaternion.identity();
+    r.fork.quaternion.copy(r.forkRest).multiply(_q.setFromAxisAngle(Y_AXIS, this.bars)); // +Y on the Fork bone turns the bars right
+
+    const L = THREE.MathUtils.clamp(roll / LEAN_MAX, -1, 1); // lean share, right positive
+    const aL = Math.abs(L);
+    const speedK = Math.min(1, this.v / 30);
+    // hips to the inside, a little down and forward
+    _v.set(-L * HANG, -aL * 0.05, aL * HANG_FWD + (this.braking ? 0.03 : 0));
+    r.pelvis.position.copy(r.pelvisRest);
+    r.pelvis.updateWorldMatrix(true, false);
+    const pw = r.pelvis.getWorldPosition(_v2).add(this.dirOut(_v));
+    r.pelvis.position.copy(r.pelvis.parent.worldToLocal(pw));
+    // upper body: into the turn, folded down at speed and on the boost, braced back on the brakes
+    const tuck = TUCK * speedK + (this.boosting ? TUCK * 0.8 : 0) - (this.braking ? 0.08 : 0);
+    const body = roll * BODY_IN;
+    this.turnBone(r.spine, Z_AXIS, body * 0.45);
+    this.turnBone(r.spine, X_AXIS, tuck * 0.5);
+    this.turnBone(r.ribcage, Z_AXIS, body * 0.55);
+    this.turnBone(r.ribcage, X_AXIS, tuck * 0.5);
+    // head: back toward level, and turned to look through the bend
+    const level = -(roll + body) * HEAD_LEVEL;
+    const look = -(roll * LOOK_IN + this.bars * 0.6);
+    this.turnBone(r.neck, Z_AXIS, level * 0.4);
+    this.turnBone(r.neck, Y_AXIS, look * 0.4);
+    this.turnBone(r.head, Z_AXIS, level * 0.6);
+    this.turnBone(r.head, Y_AXIS, look * 0.6);
+    this.turnBone(r.head, X_AXIS, -tuck * 0.7); // eyes stay on the road when folded down
+    // the inside knee opens toward the road
+    if (L > 0) this.turnBone(r.thighR, Y_AXIS, -aL * KNEE_OUT);
+    else if (L < 0) this.turnBone(r.thighL, Y_AXIS, aL * KNEE_OUT);
+    // hands back on the grips wherever the bars and shoulders went
+    this.model.updateMatrixWorld(true);
+    for (const a of r.arms) {
+      const goal = a.target.localToWorld(_v.copy(a.off));
+      ik2(a.arm, a.fore, a.hand, goal);
+      const want = a.target.getWorldQuaternion(_q).multiply(a.rot);
+      a.fore.getWorldQuaternion(_q2).invert();
+      a.hand.quaternion.copy(_q2.multiply(want));
+    }
+  }
+
+  /** A direction in the bike's own space (x left, y up, z forward) as a world-space vector. */
+  dirOut(v) { return v.applyQuaternion(this.lean.getWorldQuaternion(_q)); }
+
+  /** Turn a bone by `angle` about an axis given in the bike's own space. */
+  turnBone(bone, axis, angle) {
+    if (!angle) return;
+    bone.parent.updateWorldMatrix(true, false);
+    // the axis in the parent's space: undo the parent's world turn, apply the bike's
+    bone.parent.getWorldQuaternion(_q2).invert().multiply(this.lean.getWorldQuaternion(_q));
+    _v2.copy(axis).applyQuaternion(_q2).normalize();
+    bone.quaternion.premultiply(_q.setFromAxisAngle(_v2, angle));
+    bone.updateWorldMatrix(false, true);
   }
 
   /**
