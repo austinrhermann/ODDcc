@@ -318,13 +318,12 @@ export class Weather {
       while (born > 0 && (born >= 1 || this.R() < born)) {
         born -= 1;
         // (none on the barrier tops: so narrow, the splats there lined up into a white rule)
-        if (near.length) { // a wreck's roof or bonnet
+        if (near.length) { // on a wreck's roof, bonnet or boot: the up-facing skin worked out when it was built
           const h = near[Math.floor(this.R() * near.length)];
-          const F = frameAt(L, h.s + (this.R() * 2 - 1) * h.hl * 0.8, this.f);
-          this.v.copy(F.pos).addScaledVector(F.right, h.x + (this.R() * 2 - 1) * h.hw * 0.8);
-          this.v.y += h.model === 'truck' ? 2.6 : h.model === 'car_suv' ? 1.9 : 1.5;
+          const k = Math.floor(this.R() * (h.wet.length / 3)) * 3;
+          this.v.fromArray(h.wet, k).applyMatrix4(h.obj.matrixWorld);
         } else continue;
-        this.splat.add(this.v, 0, 0, 0, 0.22 + this.R() * 0.14, SPLAT_LIFE * (0.7 + this.R() * 0.6), 0);
+        this.splat.add(this.v, 0, 0, 0, 0.14 + this.R() * 0.1, SPLAT_LIFE * (0.7 + this.R() * 0.6), 0);
       }
       // on the courier: the drops ride along with the bike, so they live in its own space
       if (P.lean && this.onBike.points.parent !== P.lean) P.lean.add(this.onBike.points);
@@ -362,7 +361,7 @@ export class Weather {
     for (const h of hz) {
       if (h.s < P.s - 8) continue;
       if (h.s > P.s + 50) break;
-      if (h.type === 'car') out.push(h);
+      if (h.wet && h.wet.length && h.obj && h.obj.parent) out.push(h); // built, and in the world now
     }
     return out;
   }

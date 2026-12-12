@@ -9,7 +9,7 @@ import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
 import { Litter } from './litter.js';
-import { vehicleMesh, vehicleBatch, pickVehicle, overgrowth, vehicleGeometry } from './vehicles.js';
+import { vehicleMesh, vehicleBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots } from './vehicles.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const CHUNK = 80;
@@ -1073,6 +1073,9 @@ export class World {
         body.position.set(v.roll * u.height / 2, u.W / 2 - 0.05, 0);
       }
       hz.top = v.pose === 'roof' ? u.height - 0.1 : v.pose === 'side' ? u.W - 0.05 : u.height;
+      // where the rain lands on it, in the wreck's own frame (weather.js splats there)
+      body.updateMatrix(); car.updateMatrix();
+      if (!hz.wet) hz.wet = wetSpots(geo, car.matrix.clone().multiply(body.matrix));
       obj.add(car);
       grown.push(this.grownAt(v, p, F.heading + hz.rot));
       if (hz.type === 'ramp') {

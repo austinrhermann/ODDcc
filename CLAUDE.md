@@ -81,7 +81,7 @@ URL parameters:
     `exitS` (the delivery point), `timeLimit`, `D.vmax`, `D.boostTop`. Every speed in the game
     follows `D.vmax`, which `SPEED` in track.js scales.
   - Hazards are `{type:'car'|'ramp', model:'car_sedan'|'car_suv'|'truck', s, x, hl, hw, rot, row?}`.
-    `model` is a size class; `pickVehicle` turns it into a wreck type. Wrecks are built ~28% over real size
+    `model` is a size class; `pickVehicle` turns it into a wreck type. Wrecks are built ~15% over real size
     (`WRECK_SCALE` in track.js); hazard `hl`/`hw` and car spacing are scaled with it. A ramp's slab is fitted to
     its wreck in world.js (`rampFit`), which sets `back`, `slabTop` and `rise` for the jump check.
   - **Side decks** (`parallels` with `alt: true`) run higher or lower beside the route: on the

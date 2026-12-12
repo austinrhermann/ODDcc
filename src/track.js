@@ -12,7 +12,7 @@ export const GROUND_Y = -14;
 const EXIT_Y = -8.5;
 const EXIT_LOOP = 120; // metres of the ~270° loop
 export const BARRIER_H = 0.95;
-export const WRECK_SCALE = 1.2825; // every wrecked vehicle is built this much over the REF photos' real size (1.35, then 5% smaller)
+export const WRECK_SCALE = 1.15425; // every wrecked vehicle is built this much over the REF photos' real size (1.35, then 5% and 10% smaller)
 export const KICK_HW = 1.3; // m from an up-ramp's centre to the barrier it's pushed against
 export const BARRIER_W = 0.45;
 // Side decks: other freeways you jump onto from a kicker ramp, and which lead back to the route.

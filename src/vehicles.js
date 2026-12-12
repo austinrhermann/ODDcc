@@ -359,6 +359,57 @@ export function pickVehicle(model, rand, ramp = false) {
   return { type, paint: ps[Math.floor(rand() * ps.length)] };
 }
 
+/**
+ * Where rain can land on a wreck: its up-facing outer surfaces (roof, bonnet, boot, a flank when it
+ * lies on its side), as points in the frame `M` places the geometry in. Area-weighted samples of the
+ * geometry are turned by M, and only the highest skin in each 35 cm square is kept, so nothing lands
+ * on a floor or a seat under the roof.
+ */
+const WET_SAMPLES = 500, WET_CELL = 0.35; // samples per geometry; m square for the topmost skin
+export function wetSpots(geo, M) {
+  let smp = geo.userData.samples;
+  if (!smp) {
+    const pos = geo.attributes.position, idx = geo.index, n = idx ? idx.count / 3 : pos.count / 3;
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), nrm = new THREE.Vector3();
+    const tri = [], area = [];
+    let tot = 0;
+    for (let t = 0; t < n; t++) {
+      const i0 = idx ? idx.getX(t * 3) : t * 3, i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1, i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      a.fromBufferAttribute(pos, i0); b.fromBufferAttribute(pos, i1); c.fromBufferAttribute(pos, i2);
+      const ar = nrm.subVectors(b, a).cross(c.clone().sub(a)).length() / 2;
+      tot += ar; tri.push([i0, i1, i2]); area.push(tot);
+    }
+    const rnd = mulberry32(7);
+    smp = new Float32Array(WET_SAMPLES * 6);
+    for (let k = 0; k < WET_SAMPLES; k++) {
+      const r = rnd() * tot;
+      let lo = 0, hi = area.length - 1;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (area[m] < r) lo = m + 1; else hi = m; }
+      const [i0, i1, i2] = tri[lo];
+      a.fromBufferAttribute(pos, i0); b.fromBufferAttribute(pos, i1); c.fromBufferAttribute(pos, i2);
+      let u = rnd(), v = rnd();
+      if (u + v > 1) { u = 1 - u; v = 1 - v; }
+      const p = a.clone().addScaledVector(b.clone().sub(a), u).addScaledVector(c.clone().sub(a), v);
+      nrm.subVectors(b, a).cross(c.clone().sub(a)).normalize();
+      smp.set([p.x, p.y, p.z, nrm.x, nrm.y, nrm.z], k * 6);
+    }
+    geo.userData.samples = smp;
+  }
+  const N = new THREE.Matrix3().getNormalMatrix(M), p = new THREE.Vector3(), nr = new THREE.Vector3();
+  const pts = [], top = new Map();
+  for (let k = 0; k < WET_SAMPLES; k++) {
+    p.set(smp[k * 6], smp[k * 6 + 1], smp[k * 6 + 2]).applyMatrix4(M);
+    nr.set(smp[k * 6 + 3], smp[k * 6 + 4], smp[k * 6 + 5]).applyMatrix3(N).normalize();
+    if (Math.abs(nr.y) < 0.6) continue; // walls and windscreens shed the rain (either winding: the faces are two-sided)
+    const key = `${Math.floor(p.x / WET_CELL)},${Math.floor(p.z / WET_CELL)}`;
+    top.set(key, Math.max(top.get(key) ?? -1e9, p.y));
+    pts.push(p.x, p.y, p.z, key);
+  }
+  const out = [];
+  for (let i = 0; i < pts.length; i += 4) if (pts[i + 1] > top.get(pts[i + 3]) - 0.12) out.push(pts[i], pts[i + 1] + 0.03, pts[i + 2]);
+  return new Float32Array(out);
+}
+
 /** A wreck as a mesh, ready to place: a geometry cached per type and paint. */
 export function vehicleMesh(type, paint) {
   const m = new THREE.Mesh(vehicleGeometry(type, paint), vehicleMaterial());
