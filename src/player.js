@@ -1018,7 +1018,8 @@ export class Player {
   updateSkids(F) {
     const sk = this.skid;
     sk.rear = sk.front = 0;
-    if (this.yAir > 0.02 || this.falling || this.hop) { this.skids.lift(0); this.skids.lift(1); return; }
+    // (bots and remote bikes have no marks: this.skids is null)
+    if (this.yAir > 0.02 || this.falling || this.hop) { this.skids?.lift(0); this.skids?.lift(1); return; }
     const speedK = THREE.MathUtils.clamp((this.v - 12) / 18, 0, 1);
     const turn = THREE.MathUtils.smoothstep(Math.abs(this.steerVis) * speedK, 0.5, 0.95);
     const spin = THREE.MathUtils.clamp((this.launch - 10) / 8, 0, 1);

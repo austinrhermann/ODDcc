@@ -249,6 +249,15 @@ async function warmShaders() {
     if (m.isSpriteMaterial) stand(m, 'sprite');
     else { stand(m, 'mesh'); stand(m, 'inst'); }
   }
+  // the world's own materials, some only used once a chunk with them streams in (the street lamps'
+  // glow compiled 40 ms into a ride before this)
+  const walk = (v) => {
+    if (!v) return;
+    if (v.isMaterial) { stand(v, 'mesh'); stand(v, 'inst'); return; }
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (typeof v === 'object' && !v.isTexture) Object.values(v).forEach(walk);
+  };
+  walk(world.mats);
   stand(vehicleMaterial(), 'batch');
   stand(vehicleMaterial(), 'mesh');
   scene.traverse((o) => {
