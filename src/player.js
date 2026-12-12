@@ -836,10 +836,11 @@ export class Player {
     r.pelvisRest = r.pelvis.position.clone();
     // the REF frame's turn of every bone the ride moves: put back each frame before the ride's own
     // turns go on (the mixer only rewrites a bone when its value changes, and a held pose never does)
-    // first person: everything but the arms folds away to a point at the hips (the pelvis bone shrunk
-    // to nothing takes the legs, belly, chest and collar with it); the spine, ribcage and shoulders
-    // are pushed back out by the same amount so the arms stay whole and where they were
-    r.clav = r.ribcage.children.filter((c) => /clavical/.test(c.name)).map((c) => [c, c.position.clone(), c.scale.clone()]);
+    // first person: everything but the arms folds away (the pelvis bone shrunk to nothing takes the
+    // legs, belly, chest, collar and shoulders with it); the joints down to the upper arms are pushed
+    // back out by the same amount so the arms stay whole and where they were
+    r.clav = r.ribcage.children.filter((c) => /clavical/.test(c.name)).map((c) => [c, c.position.clone()]);
+    r.upper = r.arms.map((a) => [a.arm, a.arm.position.clone(), a.arm.scale.clone()]);
     r.pelvisScale = r.pelvis.scale.clone();
     r.spinePos = r.spine.position.clone();
     r.ribPos = r.ribcage.position.clone();
@@ -936,12 +937,18 @@ export class Player {
     r.pelvis.scale.copy(r.pelvisScale).multiplyScalar(fold);
     r.spine.position.copy(r.spinePos).divideScalar(fold);
     r.ribcage.position.copy(r.ribPos).divideScalar(fold);
-    for (const [c, pos, sc] of r.clav) { c.position.copy(pos).divideScalar(fold); c.scale.copy(sc).divideScalar(fold); }
+    // the shoulders (clavicle bones) fold too, so the vest and collar on them never swing into view
+    // as the rider hangs off in a turn; the arms below are pushed back out to full size
+    for (const [c, pos] of r.clav) c.position.copy(pos).divideScalar(fold);
+    for (const [a, pos, sc] of r.upper) { a.position.copy(pos).divideScalar(fold); a.scale.copy(sc).divideScalar(fold); }
     // the bike: upright on its Tilt bone (the lean is the whole model's), bars turned on the Fork
     r.tilt.quaternion.identity();
     r.fork.quaternion.copy(r.forkRest).multiply(_q.setFromAxisAngle(Y_AXIS, this.bars)); // +Y on the Fork bone turns the bars right
 
-    const L = THREE.MathUtils.clamp(roll / LEAN_MAX, -1, 1); // lean share, right positive
+    // in first person the eye rides on the bike, so the body stays square over it: hanging off and
+    // folding down would swing the shoulders and upper arms up into the bottom of the view
+    const own = this.headHidden ? 0 : 1;
+    const L = THREE.MathUtils.clamp(roll / LEAN_MAX, -1, 1) * own; // lean share, right positive
     const aL = Math.abs(L);
     const speedK = Math.min(1, this.v / 30);
     // hips to the inside, a little down and forward
@@ -951,8 +958,8 @@ export class Player {
     const pw = r.pelvis.getWorldPosition(_v2).add(this.dirOut(_v));
     r.pelvis.position.copy(r.pelvis.parent.worldToLocal(pw));
     // upper body: into the turn, folded down at speed and on the boost, braced back on the brakes
-    const tuck = TUCK * speedK + (this.boosting ? TUCK * 0.8 : 0) - (this.braking ? 0.08 : 0);
-    const body = roll * BODY_IN;
+    const tuck = (TUCK * speedK + (this.boosting ? TUCK * 0.8 : 0) - (this.braking ? 0.08 : 0)) * own;
+    const body = roll * BODY_IN * own;
     this.turnBone(r.spine, Z_AXIS, body * 0.45);
     this.turnBone(r.spine, X_AXIS, tuck * 0.5);
     this.turnBone(r.ribcage, Z_AXIS, body * 0.55);
@@ -1019,14 +1026,7 @@ export class Player {
     if (sk.front > 0.15) this.skids.add(1, this.frontPos, sk.front); else this.skids.lift(1);
   }
 
-  setHeadHidden(h) {
-    this.headHidden = h;
-    this.headGlow.visible = !h;
-    // first person: the seat and the frame under it, which the rider's body hides in the chase view,
-    // read as a dark blob at the bottom of the screen without it; only the arms, bars and front end show
-    this.fpvHide = this.fpvHide || ['Rubber_leather', 'Frame'].map((n) => this.model.getObjectByName(n)).filter(Boolean);
-    for (const m of this.fpvHide) m.visible = !h;
-  }
+  setHeadHidden(h) { this.headHidden = h; this.headGlow.visible = !h; }
 
   /** dark: 0 in daylight, 1 at night or deep in a tunnel. Lights read stronger the darker it is. */
   setLights(dark) {
