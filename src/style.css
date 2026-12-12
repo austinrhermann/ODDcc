@@ -58,16 +58,21 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
   --R: max(14px, calc(env(safe-area-inset-right) + 10px)); --Bt: max(18px, calc(env(safe-area-inset-bottom) + 12px));
   --L: max(14px, calc(env(safe-area-inset-left) + 10px)); }
 #touch { position: fixed; inset: 0; z-index: 6; pointer-events: none; touch-action: none; }
-#steer { position: absolute; left: 0; bottom: 0; width: 50%; height: 62%; pointer-events: auto; touch-action: none; }
-#steer .arr { position: absolute; bottom: calc(var(--Bt) + var(--B) * 0.32); width: calc(var(--B) * 0.82); opacity: .55;
-  transition: opacity .08s, transform .08s; pointer-events: none; user-select: none; -webkit-user-select: none; }
-#steer .arr.l { left: var(--L); }
-#steer .arr.r { left: calc(var(--L) + var(--B) * 1.7); }
-/* gas: the up arrow sits over the gap between the lean arrows */
-#steer .arr.up { width: auto; height: calc(var(--B) * 0.82); left: calc(var(--L) + var(--B) * 0.94);
-  bottom: calc(var(--Bt) + var(--B) * 1.25); }
-#steer.l .arr.l, #steer.r .arr.r, #steer.go .arr.up { opacity: .95; transform: scale(1.12); }
-#steer.back .arr.up { opacity: .35; transform: translateY(calc(var(--B) * 0.2)) scale(.9); }
+/* the left joystick (the first version's): rests bottom left, jumps to wherever the thumb lands */
+#stickzone { position: absolute; left: 0; bottom: 0; width: 50%; height: 55%; pointer-events: auto; touch-action: none; }
+#stick { position: absolute; left: max(22px, calc(env(safe-area-inset-left) + 14px)); bottom: max(22px, calc(env(safe-area-inset-bottom) + 12px)); width: 136px; height: 136px;
+  border-radius: 50%; border: 2px solid rgba(230,220,196,.5); background: rgba(20,18,15,.38);
+  pointer-events: none; opacity: .75; transition: opacity .15s; }
+#stick.on { transform: translate(-50%, -50%); opacity: 1; }
+#stick .lbl { position: absolute; color: var(--cream); font-size: 11px; opacity: .6; }
+#stick .up { top: 9px; left: 50%; transform: translateX(-50%); color: var(--acid); }
+#stick .down { bottom: 9px; left: 50%; transform: translateX(-50%); }
+#stick .left { left: 10px; top: 50%; transform: translateY(-50%); font-size: 13px; }
+#stick .right { right: 10px; top: 50%; transform: translateY(-50%); font-size: 13px; }
+#stick .knob { --kx: 0px; --ky: 0px; position: absolute; left: 50%; top: 50%; width: 58px; height: 58px; border-radius: 50%;
+  transform: translate(-50%, -50%) translate(var(--kx), var(--ky)); background: rgba(230,220,196,.55); border: 2px solid var(--cream); }
+#stick.gas .knob { background: rgba(201,212,58,.8); border-color: var(--acid); }
+#stick.brake .knob { background: rgba(255,90,54,.7); border-color: #ff5a36; }
 /* boost, on the right: comes up once the tank is full, fades with the tank, gone when it's empty */
 #throttle { position: absolute; right: 0; bottom: 0; width: 50%; height: 55%; pointer-events: auto; touch-action: none; }
 #throttle .arr { position: absolute; transition: opacity .1s, transform .1s; pointer-events: none; user-select: none; -webkit-user-select: none; }

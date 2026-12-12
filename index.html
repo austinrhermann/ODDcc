@@ -20,14 +20,16 @@
     <div id="countdown" class="hidden"></div>
     <button id="pause-btn" aria-label="Pause">II</button>
   </div>
-  <!-- Touch controls, the owner's painted arrows: on the left a stick, the up arrow (gas) over the
-       lean arrows: push up for gas, slide left and right to lean, pull down to brake; on the right the
-       red boost arrow, which comes up once the tank is full -->
+  <!-- Touch controls: on the left one floating joystick (the first version's: up for gas, down to
+       brake, left and right to steer; a thumb anywhere low on the left grabs it there); on the right
+       the red boost arrow, which comes up once the tank is full -->
   <div id="touch" class="hidden">
-    <div id="steer" role="application" aria-label="Push up for gas, slide to lean, pull down to brake">
-      <img class="arr up" src="assets/ui/arrow_up.png" alt="" draggable="false">
-      <img class="arr l" src="assets/ui/arrow_left.png" alt="" draggable="false">
-      <img class="arr r" src="assets/ui/arrow_right.png" alt="" draggable="false">
+    <div id="stickzone">
+      <div id="stick" role="application" aria-label="Joystick: up for gas, down to brake, left and right to steer">
+        <span class="lbl up" data-raw>&#9650;</span><span class="lbl down" data-raw>&#9660;</span>
+        <span class="lbl left" data-raw>&#9664;</span><span class="lbl right" data-raw>&#9654;</span>
+        <div class="knob"></div>
+      </div>
     </div>
     <div id="throttle" role="application" aria-label="Boost">
       <img id="boost" class="arr boost out" src="assets/ui/arrow_boost.png" alt="" draggable="false">

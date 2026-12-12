@@ -1,12 +1,11 @@
 /**
- * Keyboard, and the painted touch controls: a stick on the left, the up arrow (gas) over the lean
- * arrows (push up for gas, slide left and right to lean, pull down to brake), and the boost arrow on
- * the right. Exposes { steer: -1..1, gas, brake, boost }.
+ * Keyboard, and the touch controls: the first version's floating joystick on the left (up for gas,
+ * down to brake, left and right to steer), and the owner's red boost arrow on the right.
+ * Exposes { steer: -1..1, gas, brake, boost }.
  */
-const DEAD = 0.15; // lean dead zone, as a share of the distance from the middle to an arrow
-const FULL = 0.85; // a thumb this far out (same share) leans all the way
-const STICK_UP = 0.3; // push this far up from where the thumb landed for gas, in arrow heights
-const STICK_BACK = 0.45; // and pull down this far to brake
+const DEAD = 0.14; // stick dead zone, as a fraction of its radius
+const GAS_Y = -0.3; // push up past this for gas
+const BRAKE_Y = 0.35; // pull down past this to brake
 
 export class Input {
   constructor() {
@@ -22,40 +21,39 @@ export class Input {
     addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
     addEventListener('blur', () => { this.keys.clear(); this.releaseStick(); });
 
-    // the left stick: how far the thumb sits left or right of the middle of the two lean arrows is how
-    // hard the bike leans, so it can slide between them; up and down are measured from where it
-    // landed (landing on the up arrow, above the lean arrows, is gas straight away)
-    this.lean = { id: null, x: 0, y0: 0, up: false };
-    this.steerEl = document.getElementById('steer');
-    if (this.steerEl) {
-      const z = this.steerEl;
-      const al = z.querySelector('.arr.l'), ar = z.querySelector('.arr.r');
+    // the joystick rests at the bottom left; a thumb anywhere low on the left grabs it there
+    this.stick = { id: null, cx: 0, cy: 0, x: 0, y: 0 };
+    this.zone = document.getElementById('stickzone');
+    this.stickEl = document.getElementById('stick');
+    if (this.zone && this.stickEl) {
+      this.knob = this.stickEl.querySelector('.knob');
+      const s = this.stick, z = this.zone;
+      const radius = () => this.stickEl.offsetWidth / 2;
       const move = (e) => {
-        if (e.pointerId !== this.lean.id) return;
+        if (e.pointerId !== s.id) return;
         e.preventDefault();
-        const a = al.getBoundingClientRect(), b = ar.getBoundingClientRect();
-        const cl = a.left + a.width / 2, cr = b.left + b.width / 2;
-        const x = Math.max(-1, Math.min(1, (e.clientX - (cl + cr) / 2) / ((cr - cl) / 2)));
-        this.lean.x = x;
-        const dy = (this.lean.y0 - e.clientY) / (a.height || 70);
-        const h = this.held;
-        h.brake = dy < -STICK_BACK;
-        h.gas = !h.brake && (this.lean.up || dy > STICK_UP);
-        if (dy > STICK_UP) this.lean.up = true; // once pushed up it stays on gas until pulled back down
-        if (h.brake) this.lean.up = false;
-        z.classList.toggle('l', x < -DEAD);
-        z.classList.toggle('r', x > DEAD);
-        z.classList.toggle('go', h.gas);
-        z.classList.toggle('back', h.brake);
+        const r = radius();
+        let dx = e.clientX - s.cx, dy = e.clientY - s.cy;
+        const len = Math.hypot(dx, dy);
+        if (len > r) { dx *= r / len; dy *= r / len; }
+        s.x = dx / r;
+        s.y = dy / r;
+        this.knob.style.setProperty('--kx', `${dx}px`);
+        this.knob.style.setProperty('--ky', `${dy}px`);
+        this.stickEl.classList.toggle('gas', s.y < GAS_Y);
+        this.stickEl.classList.toggle('brake', s.y > BRAKE_Y);
       };
-      const end = (e) => { if (e.pointerId === this.lean.id) this.releaseLean(); };
+      const end = (e) => { if (e.pointerId === s.id) this.releaseLean(); };
       z.addEventListener('pointerdown', (e) => {
-        if (this.lean.id !== null) return;
+        if (s.id !== null) return;
         e.preventDefault();
         try { z.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
-        this.lean.id = e.pointerId;
-        this.lean.y0 = e.clientY;
-        this.lean.up = e.clientY < al.getBoundingClientRect().top; // came down on the gas arrow
+        const r = radius(), pad = 10, zr = z.getBoundingClientRect();
+        s.id = e.pointerId;
+        s.cx = Math.min(Math.max(e.clientX, zr.left + r + pad), zr.right - r - pad);
+        s.cy = Math.min(Math.max(e.clientY, zr.top + r + pad), zr.bottom - r - pad);
+        Object.assign(this.stickEl.style, { left: `${s.cx - zr.left}px`, top: `${s.cy - zr.top}px`, bottom: 'auto' });
+        this.stickEl.classList.add('on');
         move(e);
       });
       z.addEventListener('pointermove', move);
@@ -92,11 +90,14 @@ export class Input {
     this.releaseBoost();
   }
   releaseLean() {
-    this.lean.id = null;
-    this.lean.x = 0;
-    this.lean.up = false;
-    this.held.gas = this.held.brake = false;
-    if (this.steerEl) this.steerEl.classList.remove('l', 'r', 'go', 'back');
+    const s = this.stick;
+    s.id = null;
+    s.x = s.y = 0;
+    if (!this.stickEl) return;
+    Object.assign(this.stickEl.style, { left: '', top: '', bottom: '' });
+    this.stickEl.classList.remove('on', 'gas', 'brake');
+    this.knob.style.setProperty('--kx', '0px');
+    this.knob.style.setProperty('--ky', '0px');
   }
   releaseBoost() {
     this.boostId = null;
@@ -104,18 +105,18 @@ export class Input {
     if (this.throttleEl) this.throttleEl.classList.remove('go');
   }
   read() {
-    const k = this.keys, h = this.held;
+    const k = this.keys, s = this.stick;
     const left = k.has('a') || k.has('arrowleft');
     const right = k.has('d') || k.has('arrowright');
     let target = (right ? 1 : 0) - (left ? 1 : 0);
-    const lx = this.lean.x;
-    if (!target && Math.abs(lx) > DEAD) target = Math.sign(lx) * Math.min(1, (Math.abs(lx) - DEAD) / (FULL - DEAD));
+    // stick steering is analog, with a dead zone so pushing straight up doesn't drift
+    if (!target && Math.abs(s.x) > DEAD) target = Math.sign(s.x) * Math.min(1, (Math.abs(s.x) - DEAD) / (0.85 - DEAD));
     // ease steering a little so thumbs and key taps aren't twitchy
     this.state.steer += (target - this.state.steer) * 0.35;
     if (Math.abs(this.state.steer) < 0.01) this.state.steer = 0;
-    this.state.gas = k.has('w') || k.has('arrowup') || h.gas;
-    this.state.brake = k.has('s') || k.has('arrowdown') || k.has(' ') || h.brake;
-    this.state.boost = h.boost || k.has('shift');
+    this.state.gas = k.has('w') || k.has('arrowup') || s.y < GAS_Y;
+    this.state.brake = k.has('s') || k.has('arrowdown') || k.has(' ') || s.y > BRAKE_Y;
+    this.state.boost = this.held.boost || k.has('shift');
     return this.state;
   }
 }
