@@ -809,10 +809,13 @@ export class Player {
     r.pelvisRest = r.pelvis.position.clone();
     // the REF frame's turn of every bone the ride moves: put back each frame before the ride's own
     // turns go on (the mixer only rewrites a bone when its value changes, and a held pose never does)
-    // first person: the chest and collar (ribcage) fold away under the eye, the shoulders held where
-    // they are so the arms stay whole (the head already goes, on the neck bone)
+    // first person: everything but the arms folds away to a point at the hips (the pelvis bone shrunk
+    // to nothing takes the legs, belly, chest and collar with it); the spine, ribcage and shoulders
+    // are pushed back out by the same amount so the arms stay whole and where they were
     r.clav = r.ribcage.children.filter((c) => /clavical/.test(c.name)).map((c) => [c, c.position.clone(), c.scale.clone()]);
-    r.ribScale = r.ribcage.scale.clone();
+    r.pelvisScale = r.pelvis.scale.clone();
+    r.spinePos = r.spine.position.clone();
+    r.ribPos = r.ribcage.position.clone();
     r.base = [r.spine, r.ribcage, r.neck, r.head, r.thighL, r.thighR, ...r.arms.flatMap((a) => [a.arm, a.fore, a.hand])]
       .map((b) => [b, b.quaternion.clone()]);
     // where each hand holds its grip in the REF pose, in the grip's own space, so it can follow the bars
@@ -905,7 +908,9 @@ export class Player {
     const r = this.rig;
     for (const [b, q] of r.base) b.quaternion.copy(q);
     const fold = this.headHidden ? 0.001 : 1;
-    r.ribcage.scale.copy(r.ribScale).multiplyScalar(fold);
+    r.pelvis.scale.copy(r.pelvisScale).multiplyScalar(fold);
+    r.spine.position.copy(r.spinePos).divideScalar(fold);
+    r.ribcage.position.copy(r.ribPos).divideScalar(fold);
     for (const [c, pos, sc] of r.clav) { c.position.copy(pos).divideScalar(fold); c.scale.copy(sc).divideScalar(fold); }
     // the bike: upright on its Tilt bone (the lean is the whole model's), bars turned on the Fork
     r.tilt.quaternion.identity();
@@ -989,7 +994,14 @@ export class Player {
     if (sk.front > 0.15) this.skids.add(1, this.frontPos, sk.front); else this.skids.lift(1);
   }
 
-  setHeadHidden(h) { this.headHidden = h; this.headGlow.visible = !h; }
+  setHeadHidden(h) {
+    this.headHidden = h;
+    this.headGlow.visible = !h;
+    // first person: the seat and the frame under it, which the rider's body hides in the chase view,
+    // read as a dark blob at the bottom of the screen without it; only the arms, bars and front end show
+    this.fpvHide = this.fpvHide || ['Rubber_leather', 'Frame'].map((n) => this.model.getObjectByName(n)).filter(Boolean);
+    for (const m of this.fpvHide) m.visible = !h;
+  }
 
   /** dark: 0 in daylight, 1 at night or deep in a tunnel. Lights read stronger the darker it is. */
   setLights(dark) {

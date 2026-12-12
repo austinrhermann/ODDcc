@@ -6,7 +6,7 @@
 // puddles gather while it rains and dry off after the sun is back.
 import * as THREE from 'three';
 import { toonUniforms } from './materials.js';
-import { frameAt, SHOULDER, BARRIER_H } from './track.js';
+import { frameAt, SHOULDER } from './track.js';
 import { mulberry32 } from './rng.js';
 
 // the states you can hold for a whole ride, as storm strength (`w`)
@@ -53,8 +53,8 @@ const CYCLE_T = CYCLE.reduce((a, r) => a + r[0], 0);
 const RAIN_MAX = 5000; // streaks at full rain (phones draw half)
 const RAIN_BOX = [36, 24, 44]; // m: the block of rain kept around the view
 const RAIN_FAR = 45; // m from the camera where streaks have faded out
-const SPLASH_MAX = 420;
-const SPLAT_MAX = 260; // splats on the barriers, wrecks, bike and rider
+const SPLASH_MAX = 900;
+const SPLAT_MAX = 200; // splats on the wrecks
 const SPLAT_LIFE = 0.28; // s
 const SPLAT_BRIGHT = 1.9; // splashes and splats drawn this much brighter than the rain
 const SPLASH_LIFE = 0.32; // s
@@ -301,14 +301,14 @@ export class Weather {
       let born = want / SPLASH_LIFE * dt;
       while (born > 0 && (born >= 1 || this.R() < born)) {
         born -= 1;
-        const s = P.s - 8 + this.R() * 62;
+        const s = P.s - 8 + Math.pow(this.R(), 1.6) * 62; // thicker near the bike, where they show
         const F = frameAt(L, s, this.f);
-        const x = (this.R() * 2 - 1) * (F.half + 1);
+        const x = (this.R() * 2 - 1) * (F.half + SHOULDER - 0.2); // short of the barriers' faces
         if (L.gaps.some((g) => s > g.s0 && s < g.s1 && Math.abs(x - g.xc) < g.hw)) continue;
         this.v.copy(F.pos).addScaledVector(F.right, x);
         this.v.y += 0.04;
         if (P.deck && Math.abs(s - P.s) < 18) { this.v.copy(P.root.position); this.v.x += (this.R() - 0.5) * 8; this.v.z += (this.R() - 0.5) * 8; }
-        this.splash.add(this.v, 0, 0, 0, 0.18 + this.R() * 0.12, SPLASH_LIFE * (0.7 + this.R() * 0.6), 0);
+        this.splash.add(this.v, 0, 0, 0, 0.24 + this.R() * 0.16, SPLASH_LIFE * (0.7 + this.R() * 0.6), 0);
       }
     }
     // drops bursting on everything else: the barrier tops, the wrecks, the bike and the rider
@@ -317,13 +317,8 @@ export class Weather {
       const near = this.nearWrecks(P);
       while (born > 0 && (born >= 1 || this.R() < born)) {
         born -= 1;
-        const r = this.R();
-        if (r < 0.45) { // a barrier top
-          const s = P.s - 6 + this.R() * 50;
-          const F = frameAt(L, s, this.f);
-          this.v.copy(F.pos).addScaledVector(F.right, (this.R() < 0.5 ? -1 : 1) * (F.half + SHOULDER + 0.15));
-          this.v.y += BARRIER_H + 0.03;
-        } else if (r < 0.8 && near.length) { // a wreck's roof or bonnet
+        // (none on the barrier tops: so narrow, the splats there lined up into a white rule)
+        if (near.length) { // a wreck's roof or bonnet
           const h = near[Math.floor(this.R() * near.length)];
           const F = frameAt(L, h.s + (this.R() * 2 - 1) * h.hl * 0.8, this.f);
           this.v.copy(F.pos).addScaledVector(F.right, h.x + (this.R() * 2 - 1) * h.hw * 0.8);
@@ -424,10 +419,10 @@ export class Weather {
       forks.push(fork);
     }
     // outer strokes first, the white cores drawn over them
-    ribbon(main, 1.3, BOLT_EDGE);
-    for (const f of forks) ribbon(f, 0.6, BOLT_EDGE);
-    ribbon(main, 0.45, BOLT_CORE);
-    for (const f of forks) ribbon(f, 0.2, BOLT_CORE);
+    ribbon(main, 1.05, BOLT_EDGE);
+    for (const f of forks) ribbon(f, 0.48, BOLT_EDGE);
+    ribbon(main, 0.36, BOLT_CORE);
+    for (const f of forks) ribbon(f, 0.16, BOLT_CORE);
     // where it lands: a ring of splashes and a burst of spray
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2, r = 1 + R() * 4;
