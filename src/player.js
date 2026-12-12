@@ -21,7 +21,8 @@ const BOOST_TIME = 5;
 const PKG_FLASH = 1.3; // s the snatched-back boxes glow and flash on the rack
 const BOOST_REFILL = 10;
 const BOOST_DELAY = 0.8;
-const BEAM_DOWN = Math.atan2(1.05, 8.9); // the lamp's aim below level: its pool lands about 9 m ahead
+const BEAM_REACH = 1.15; // the beam reaches this much further down the road than it first did
+const BEAM_DOWN = Math.atan2(1.05, 8.9 * BEAM_REACH); // the lamp's aim below level: its pool lands about 10 m ahead
 
 const FPS = 24;
 // The frame of the REF riding animation (REF/010_anim.blend, see tools/blender/export_bike.py) the
@@ -192,12 +193,12 @@ export class Player {
     this.tailGlow = glowSprite(glowMaterial('#ff3b2a', 0.85), 0.55);
     this.tailGlow.position.set(0.12, 0.8, -1.14);
     this.lean.add(this.headGlow, this.tailGlow);
-    this.beam = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 16), new THREE.MeshBasicMaterial({
+    this.beam = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 16 * BEAM_REACH), new THREE.MeshBasicMaterial({
       map: beamTexture(), color: '#ffe2a8', transparent: true, opacity: 0.3, depthWrite: false,
       blending: THREE.AdditiveBlending, fog: false, toneMapped: false,
     }));
     this.beam.rotation.x = -Math.PI / 2;
-    this.beam.position.set(0, 0, 8);
+    this.beam.position.set(0, 0, 8 * BEAM_REACH);
     this.beam.renderOrder = 3;
     // the pool hangs off a rig at the lamp so it can follow the bike's lean and wheelie
     this.beamRig = new THREE.Group();
@@ -236,11 +237,11 @@ export class Player {
   }
 
   addSpot() {
-    this.spot = new THREE.SpotLight('#ffe2b0', 20, 45, 0.42, 0.7, 1.3);
+    this.spot = new THREE.SpotLight('#ffe2b0', 20, 45 * BEAM_REACH, 0.42, 0.7, 1.3);
     // the lamp rides the wheelie pivot; place() carries it round with the lean and swings its aim
     // exactly like the pool on the road, so the bright centre and the pool turn together
     this.spot.position.set(0.16, RIDE_LIFT + 1.05, 0.9);
-    this.spot.target.position.set(0.16, RIDE_LIFT, 14);
+    this.spot.target.position.set(0.16, RIDE_LIFT, 14 * BEAM_REACH);
     this.body.add(this.spot, this.spot.target);
     // the headlight throws shadows of the road litter only (a cheap pass: one small batched mesh)
     this.spot.castShadow = true;
@@ -1038,19 +1039,20 @@ export class Player {
   place(F) {
     this.root.position.copy(F.pos).addScaledVector(F.right, this.x);
     this.root.position.y += this.yAir + (this.deckY || 0);
-    // The light pool stays on the road under a jump and goes out with a fall. It follows the lamp:
-    // leaning carries the lamp toward the low side and swings its pool after it, and a wheelie
-    // lifts the beam off the road, sliding the pool up the road and putting it out once the lamp
-    // points at the horizon.
+    // The light pool stays on the road under a jump and goes out with a fall. The lamp is bolted
+    // to the headlight box in front of the bars, so it points where the bike points (the bike's own
+    // yaw), never where the bars turn: a lean tips it over with the bike, so its beam, aimed down
+    // the bike's centre plane, still lands ahead on the bike's line. A wheelie lifts the beam off
+    // the road, sliding the pool up the road and putting it out once the lamp points at the horizon.
     const R = this.beamRig;
     const roll = this.lean.rotation.z;
-    R.position.set(0.16 - Math.sin(roll) * 1.05, 0.06 - Math.max(0, this.yAir), 0.9);
-    R.rotation.y = -roll * 1.1;
-    // the spot light: at the lamp as the lean carries it, aimed along the pool's swing
+    R.position.set(0.16 * Math.cos(roll), 0.06 - Math.max(0, this.yAir), 0.9);
+    R.rotation.y = 0;
+    // the spot light: at the lamp as the lean carries it, aimed down the leaned bike's centre plane
     if (this.spot) {
-      const c = Math.cos(roll), sn = Math.sin(roll), sw = -roll * 1.1;
+      const c = Math.cos(roll), sn = Math.sin(roll), far = 13.1 * BEAM_REACH;
       const lp = this.spot.position.set(0.16 * c - 1.05 * sn, RIDE_LIFT + 0.16 * sn + 1.05 * c, 0.9);
-      this.spot.target.position.set(lp.x + Math.sin(sw) * 13.1, lp.y - 1.05, lp.z + Math.cos(sw) * 13.1);
+      this.spot.target.position.set(lp.x + 1.05 * sn, lp.y - 1.05 * c, lp.z + far);
     }
     const aim = BEAM_DOWN - this.wheelie; // how far the lamp points below level
     const reach = Math.min(3, Math.tan(BEAM_DOWN) / Math.tan(Math.max(aim, 0.02)));

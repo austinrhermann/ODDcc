@@ -58,7 +58,8 @@ const SPLAT_MAX = 200; // splats on the wrecks
 const SPLAT_LIFE = 0.28; // s
 const SPLAT_BRIGHT = 1.9; // splashes and splats drawn this much brighter than the rain
 const SPLASH_LIFE = 0.32; // s
-const SPRAY_MAX = 320;
+const SPRAY_MAX = 520;
+const TYRE_SPLASH = 70; // drops a second from each tyre on a soaked road at full speed
 const DRY_RATE = 0.06; // wetness lost per second once it stops (soaked to dry in about 15 s)
 const BOLT_H = 90; // m from cloud to ground
 const DOUBLE = 0.5; // share of strikes that flash twice
@@ -333,6 +334,24 @@ export class Weather {
         const spot = BIKE_SPOTS[Math.floor(this.R() * BIKE_SPOTS.length)];
         this.v.set(spot[0] + (this.R() - 0.5) * spot[3], spot[1] + (this.R() - 0.5) * spot[3] * 0.5, spot[2] + (this.R() - 0.5) * spot[3]);
         this.onBike.add(this.v, 0, 0, 0, 0.09 + this.R() * 0.06, SPLAT_LIFE * (0.6 + this.R() * 0.5), 0);
+      }
+    }
+    // where each tyre meets the wet road: little puddles kicked up, a ring on the road and drops
+    // thrown out to both sides and back, more the faster and wetter it is
+    if (P && P.frontPos && this.wet > 0.08 && P.v > 3 && (P.yAir || 0) < 0.05 && !P.hop && !(o.tunnel > 0.5)) {
+      const F = P.F;
+      for (const at of [P.frontPos, P.rearPos]) {
+        let n = TYRE_SPLASH * this.wet * Math.min(1, P.v / 25) * dt;
+        while (n > 0 && (n >= 1 || this.R() < n)) {
+          n -= 1;
+          const side = this.R() < 0.5 ? -1 : 1, out = 1.2 + this.R() * 2.2, back = -(0.5 + this.R() * 0.15 * P.v);
+          this.spray.add(at, F.right.x * side * out + F.fwd.x * back, 1.2 + this.R() * 2.2, F.right.z * side * out + F.fwd.z * back,
+            0.05 + this.R() * 0.05, 0.25 + this.R() * 0.2, 12);
+          if (this.R() < 0.35) {
+            this.v.copy(at).addScaledVector(F.right, side * (0.15 + this.R() * 0.3));
+            this.splash.add(this.v, 0, 0, 0, 0.2 + this.R() * 0.12, 0.22 + this.R() * 0.12, 0);
+          }
+        }
       }
     }
     // the back wheel throws up a rooster tail on wet ground
