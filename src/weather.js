@@ -58,8 +58,12 @@ const SPLAT_MAX = 200; // splats on the wrecks
 const SPLAT_LIFE = 0.28; // s
 const SPLAT_BRIGHT = 1.9; // splashes and splats drawn this much brighter than the rain
 const SPLASH_LIFE = 0.32; // s
-const SPRAY_MAX = 520;
-const TYRE_SPLASH = 70; // drops a second from each tyre on a soaked road at full speed
+const SPRAY_MAX = 1100;
+// Water kicked up where each tyre meets a wet road, packed tight round the contact patch: drops a
+// second from each tyre on a soaked road at speed, how far round the patch they start (m), how fast
+// they fly out and up (m/s), the share of the bike's speed they keep so they stay with the wheel,
+// their size (m) and life (s), and the chance each one also leaves a ring on the road
+const TYRE = { rate: 700, r0: 0.16, out: 0.45, up: 1.8, carry: 0.99, size: 0.045, life: 0.24, rings: 0.3 };
 const DRY_RATE = 0.06; // wetness lost per second once it stops (soaked to dry in about 15 s)
 const BOLT_H = 90; // m from cloud to ground
 const DOUBLE = 0.5; // share of strikes that flash twice
@@ -96,6 +100,7 @@ export class Weather {
     this.rainN = phone ? RAIN_MAX / 2 : RAIN_MAX;
     this.f = {};
     this.v = new THREE.Vector3();
+    this.v2 = new THREE.Vector3();
     this.R = mulberry32(1);
     this.buildRain(scene);
     this.splash = new PixelDrops(scene, SPLASH_MAX, 'splash');
@@ -336,24 +341,9 @@ export class Weather {
         this.onBike.add(this.v, 0, 0, 0, 0.09 + this.R() * 0.06, SPLAT_LIFE * (0.6 + this.R() * 0.5), 0);
       }
     }
-    // where each tyre meets the wet road: little puddles kicked up, a ring on the road and drops
-    // thrown out to both sides and back, more the faster and wetter it is
-    if (P && P.frontPos && this.wet > 0.08 && P.v > 3 && (P.yAir || 0) < 0.05 && !P.hop && !(o.tunnel > 0.5)) {
-      const F = P.F;
-      for (const at of [P.frontPos, P.rearPos]) {
-        let n = TYRE_SPLASH * this.wet * Math.min(1, P.v / 25) * dt;
-        while (n > 0 && (n >= 1 || this.R() < n)) {
-          n -= 1;
-          const side = this.R() < 0.5 ? -1 : 1, out = 1.2 + this.R() * 2.2, back = -(0.5 + this.R() * 0.15 * P.v);
-          this.spray.add(at, F.right.x * side * out + F.fwd.x * back, 1.2 + this.R() * 2.2, F.right.z * side * out + F.fwd.z * back,
-            0.05 + this.R() * 0.05, 0.25 + this.R() * 0.2, 12);
-          if (this.R() < 0.35) {
-            this.v.copy(at).addScaledVector(F.right, side * (0.15 + this.R() * 0.3));
-            this.splash.add(this.v, 0, 0, 0, 0.2 + this.R() * 0.12, 0.22 + this.R() * 0.12, 0);
-          }
-        }
-      }
-    }
+    // where each tyre meets the wet road: little puddles kicked up all round the contact patch,
+    // more the faster and wetter it is (TYRE_STYLE picks the look)
+    if (P && P.frontPos && this.wet > 0.08 && P.v > 3 && (P.yAir || 0) < 0.05 && !P.hop && !(o.tunnel > 0.5)) this.tyreSplash(P, dt);
     // the back wheel throws up a rooster tail on wet ground
     if (P && this.wet > 0.12 && P.v > 7 && (P.yAir || 0) < 0.05 && !(o.tunnel > 0.5)) {
       let n = P.v * this.wet * dt * 4;
@@ -399,6 +389,36 @@ export class Weather {
     this.bolt.visible = true; // drawn once at boot so its shader compiles with the rest; hidden after
     geo.setDrawRange(0, 0);
     scene.add(this.bolt);
+  }
+
+  /** Puddle water kicked up round each tyre. Drops get most of the bike's own speed, so they stay
+   *  round the wheel for a moment instead of falling straight behind it. */
+  tyreSplash(P, dt) {
+    const F = P.F, R = this.R, T = TYRE;
+    const k = this.wet * Math.min(1, P.v / 22);
+    // right under each wheel's hub, on the road (the skid contact points sit off the tyres)
+    const hubs = P.wheels && P.wheels.length === 2 ? P.wheels : null;
+    for (let w = 0; w < 2; w++) {
+      const at = this.v2;
+      if (hubs) { hubs[w].obj.getWorldPosition(at); at.y = (w ? P.rearPos : P.frontPos).y; } else at.copy(w ? P.rearPos : P.frontPos);
+      let n = T.rate * k * dt;
+      while (n > 0 && (n >= 1 || R() < n)) {
+        n -= 1;
+        // a point round the contact patch, longer along the tyre than across it
+        const ang = R() * Math.PI * 2, ox = Math.sin(ang), oz = Math.cos(ang), r0 = T.r0 * Math.sqrt(R());
+        this.v.copy(at).addScaledVector(F.right, ox * r0).addScaledVector(F.fwd, oz * r0 * 1.3);
+        const out = T.out * (0.4 + R() * 0.8), carry = P.v * (T.carry + (R() - 0.5) * 0.04);
+        // the drops are stepped once this frame after they spawn: start them a step back so they
+        // first show at the tyre, not a frame's travel ahead of it
+        this.v.addScaledVector(F.fwd, -carry * dt);
+        this.spray.add(this.v, F.right.x * ox * out + F.fwd.x * (oz * out + carry), T.up * (0.6 + R() * 0.7),
+          F.right.z * ox * out + F.fwd.z * (oz * out + carry), T.size * (0.7 + R() * 0.6), T.life * (0.7 + R() * 0.6), 12);
+        if (R() < T.rings) {
+          this.v.copy(at).addScaledVector(F.right, (R() - 0.5) * 0.3).addScaledVector(F.fwd, (R() - 0.5) * 0.4);
+          this.splash.add(this.v, 0, 0, 0, 0.16 + R() * 0.1, 0.16 + R() * 0.08, 0);
+        }
+      }
+    }
   }
 
   strike(P, cam, look) {
