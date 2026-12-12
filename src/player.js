@@ -37,8 +37,10 @@ const POSE = { neutral: 105 };
 const CUT_HARD = 0.75; // full stick: this much more sideways speed than a straight-line share of the stick
 const CUT_SNAP = 6; // 1/s quicker response at full stick
 const RAMP_KICK = 5; // m/s added as the bike leaves a ramp jump (the landing adds its own)
+const TURN_ACC = 13; // m/s²: sideways pull from full stick (before CUT_HARD); a bend needs v²/R of it
+const TURN_GRIP = 1.15; // share of CORNER_GRIP the stick can use before the tyres let go
+const PSI_MAX = 1.0; // rad: most the bike can point off the road's direction
 const LEAN_GAIN = 0.55; // share of the physical lean angle in a bend, atan(v²/R / g)
-const LEAN_SWERVE = 0.22; // and for the rider's own swerves across the road
 const LEAN_INPUT = 0.18; // rad of lean from full stick at speed, before the bike even turns
 const LEAN_MAX = 0.48; // rad (27°): more and the bars leave the first-person view
 const LEAN_HZ = 9; // how quick the lean follows (spring rate, rad/s)
@@ -307,7 +309,8 @@ export class Player {
     this.rollV = 0;
     this.bars = 0; // handlebar turn, rad (positive turns right)
     this.barsV = 0;
-    this.latA = 0; // sideways pull from swerving across the road, m/s² (positive pulls right)
+    this.latA = 0; // sideways pull of the turn the bike is making, m/s² (positive pulls right), smoothed
+    this.turnA = 0; // and unsmoothed, from the physics
     this.yawPrev = null;
     this.yAir = 0;
     this.vy = 0;
@@ -398,14 +401,30 @@ export class Player {
     const latMax = (3.5 + Math.min(this.v, 45) * 0.17) * 1.2;
     // full stick cuts hard: the last of the stick's travel is worth much more than the first
     const cut = 1 + CUT_HARD * Math.abs(steer) ** 3;
-    const target = steer * latMax * cut * (air ? 0.45 : 1);
-    this.xdot += (target - this.xdot) * Math.min(1, dt * (10.8 + CUT_SNAP * Math.abs(steer)));
-    // centrifugal drift through curves (heading increases to the left)
+    // the road's bend here, as heading change per metre (heading increases to the left)
     const curv = (L.hd[Math.min(L.n - 1, Math.floor(this.s) + 1)] - L.hd[Math.floor(this.s)]) || 0;
-    // too fast for the bend: the tyres let go and the bike runs wide (the ramp autopilot is exempt)
-    const over = Math.abs(curv) * this.v * this.v - CORNER_GRIP * this.grip; // grip: less on wet roads (weather)
-    this.slide = !input.auto && !air && over > 0 ? Math.sign(curv) * over * CORNER_SLIDE : 0;
-    this.x += (this.xdot + curv * this.v * this.v * 0.035 + this.slide) * dt;
+    if (input.auto || input.assist) {
+      // the ramp autopilot and the bots: carried round the bends, the stick sets the sideways speed
+      const target = steer * latMax * cut * (air ? 0.45 : 1);
+      this.xdot += (target - this.xdot) * Math.min(1, dt * (10.8 + CUT_SNAP * Math.abs(steer)));
+      const over = Math.abs(curv) * this.v * this.v - CORNER_GRIP * this.grip;
+      this.slide = !input.auto && !air && over > 0 ? Math.sign(curv) * over * CORNER_SLIDE : 0;
+      this.x += (this.xdot + curv * this.v * this.v * 0.035 + this.slide) * dt;
+      this.turnA = air ? 0 : -curv * this.v * this.v;
+    } else {
+      // the rider's bike: it holds its own heading, so a bend curves away under it and only the
+      // stick turns it, as hard as the tyres grip (less on a wet road; past that it runs wide)
+      const v = this.v, vk = Math.max(v, 3);
+      let psi = Math.asin(THREE.MathUtils.clamp(this.xdot / vk, -0.95, 0.95)); // heading off the road's, right positive
+      const want = air ? 0 : steer * TURN_ACC * cut;
+      const grip = CORNER_GRIP * this.grip * TURN_GRIP;
+      const a = THREE.MathUtils.clamp(want, -grip, grip);
+      this.slide = !air && Math.abs(want) > grip ? -Math.sign(want) * (Math.abs(want) - grip) * CORNER_SLIDE : 0;
+      psi = THREE.MathUtils.clamp(psi + (curv * v + a / vk) * dt, -PSI_MAX, PSI_MAX);
+      this.xdot = vk * Math.sin(psi);
+      this.x += this.xdot * dt;
+      this.turnA = a;
+    }
     this.x += this.kick * dt;
     this.kick *= Math.exp(-dt * 4.5);
 
@@ -857,16 +876,14 @@ export class Player {
     this.yawPrev = yaw;
     const om = dt > 1e-4 ? dy / dt : 0;
     const air = this.yAir > 0.05 || !!this.hop || !!this.falling;
-    // the pull splits in two: the road's bend (steady, leans fully) and the rider's own swerves
-    // across it (quick, leans less: a real bike flicks over and straight back up for a lane change)
-    const L = this.L, i = L ? Math.min(L.n - 2, Math.max(0, Math.floor(this.s))) : 0;
-    const curv = L ? (L.hd[i + 1] - L.hd[i]) || 0 : 0;
-    const road = air ? 0 : -this.v * this.v * curv;
-    const swerve = air ? 0 : -this.v * (om - this.v * curv);
-    this.latA += (swerve - this.latA) * Math.min(1, dt * 6);
+    // the pull of the turn the bike is really making: from the physics for this browser's bikes,
+    // from how fast the model turns for the other riders, who only send where they are
+    const pull = air ? 0 : this.remote ? -this.v * om : (this.turnA || 0);
+    this.latA += (pull - this.latA) * Math.min(1, dt * 8);
+    const road = this.latA;
     const speedK = THREE.MathUtils.smoothstep(this.v, 2, 14);
     const input = this.remote ? this.steerVis : this.steerIn;
-    let want = Math.atan(road / 9.81) * LEAN_GAIN + Math.atan(this.latA / 9.81) * LEAN_SWERVE + input * LEAN_INPUT * speedK;
+    let want = Math.atan(road / 9.81) * LEAN_GAIN + input * LEAN_INPUT * speedK;
     want = THREE.MathUtils.clamp(want, -LEAN_MAX, LEAN_MAX) * speedK;
     if (air) want *= 0.35;
     const k = LEAN_HZ;
@@ -879,7 +896,7 @@ export class Player {
     // lean starts, the turn-in on a hard bend (near the grip, or slow with full lock), and opposite
     // lock when the back steps out past the grip
     // (a swerve at speed is all lean, the bars barely move; slow, the bars do the turning)
-    const kappa = curv + (om - this.v * curv) / Math.max(this.v, 3) * (1 - THREE.MathUtils.smoothstep(this.v, 4, 14));
+    const kappa = -road / Math.max(this.v * this.v, 9);
     let bt = -Math.atan(WHEELBASE * kappa) * BARS_KIN;
     const sharp = Math.max(THREE.MathUtils.smoothstep(Math.abs(road) / CORNER_GRIP, 0.55, 1),
       (1 - THREE.MathUtils.smoothstep(this.v, 5, 16)) * Math.abs(input));

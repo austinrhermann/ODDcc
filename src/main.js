@@ -449,7 +449,7 @@ function step(dt) {
   const held = raceMode && countdown > 0;
   if (raceMode) tickCountdown(dt);
   const inp = auto ? outroDrive()
-    : pendingEnd || held ? { steer: 0, gas: false, brake: true } : input.read();
+    : pendingEnd || held ? { steer: 0, gas: false, brake: true, assist: true } : input.read();
   player.update(dt, inp, drones.debrisHazards);
   // the ramp shots run faster than the early routes' top speed, so the autopilot is allowed past it
   if (auto && player.v < OUTRO_SPEED) player.v = Math.min(OUTRO_SPEED, player.v + 12 * dt);

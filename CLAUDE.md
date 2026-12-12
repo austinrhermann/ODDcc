@@ -18,8 +18,11 @@ abandoned freeway before the timer and before the 0-MEGA rival drone.
 - **All text is drawn in the 0-MEGA hand** (`megafont.js`). Text in a `.screen` is converted at boot
   (`megaize`); text set later goes through `setMega(el, text)`, never `textContent`; on a canvas use
   `megaCanvas`. Mark an element `data-raw` to leave it alone.
-- **Sharp bends:** past `CORNER_GRIP` (v²/R) the bike slides wide (`player.slide`), so tight turns
-  have to be taken slower. The ramp autopilot (`input.auto`) is exempt.
+- **No auto-steer:** the rider's bike holds its own heading, so with no input it runs straight on
+  and a bend curves away under it; only the stick turns it (`TURN_ACC`), as hard as the tyres grip
+  (`CORNER_GRIP` × `TURN_GRIP`, less when wet). Past that it runs wide (`player.slide`), so tight
+  turns have to be taken slower. The ramp autopilot (`input.auto`) and the bots (`input.assist`) are
+  carried round the bends instead.
 - **Crashes only cost speed;** they never end a run. Falling through a hole respawns you behind it.
   A run ends on a timeout, when a thief gets away with the package, or at the delivery.
 - **No test suite.** Check changes in the running game (see Debugging). Game-feel tuning such as

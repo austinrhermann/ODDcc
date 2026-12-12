@@ -292,7 +292,7 @@ export class Race {
     // waits longer for its moment
     if (!A.boostOn && b.nitro >= 0.999 && vSafe > b.vmax * 1.4 && Math.random() < A.skill * 0.03) A.boostOn = true;
     if (A.boostOn && (b.nitro <= 0 || brake)) A.boostOn = false;
-    return { steer, gas: !brake, brake, boost: A.boostOn };
+    return { steer, gas: !brake, brake, boost: A.boostOn, assist: true }; // bots ride with the road-following assist
   }
 
   /** Bots are solid too, against the other riders seen here (the local rider's own bash() handles that pair). */
