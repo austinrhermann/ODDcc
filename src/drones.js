@@ -1054,6 +1054,8 @@ export class Drones {
     d.yaw = Math.PI + d.t * d.tumble[2]; // nose toward the courier, slewing as it spins
     const hz = 3 + 9 * k; // flashes per second
     const ph = (d.t * hz) % 1;
+    if (ph < (d.ph ?? 1)) events.push({ type: 'beep', k, pos: d.g.position }); // its timer beeps with each flash
+    d.ph = ph;
     d.strobe.visible = ph < 0.45;
     d.strobe.scale.setScalar((2.4 + 1.6 * k) * DRONE_SIZE);
     // smoke trail and sputtering flame

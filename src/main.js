@@ -22,6 +22,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { Net, COLORS, cleanName } from './net.js';
 import { Race, paintRider, startSpot, RIDER_HEX, COUNTDOWN, BOT_NAMES } from './race.js';
 import { Music } from './music.js';
+import { Sfx } from './sfx.js';
 
 const $ = (id) => document.getElementById(id);
 const SCREENS = ['loading', 'title', 'route', 'race', 'podium', 'how', 'settings', 'camera', 'pause', 'death', 'done'];
@@ -53,6 +54,8 @@ const rig = new CameraRig(innerWidth / innerHeight);
 const input = new Input();
 const music = new Music();
 music.setVolume(settings.music);
+const sfx = new Sfx(music.ctx);
+sfx.setVolume(settings.sfx);
 
 const save = JSON.parse(localStorage.getItem('oddcc.save.v1') || '{"credits":0,"best":0}');
 const persist = () => localStorage.setItem('oddcc.save.v1', JSON.stringify(save));
@@ -408,6 +411,7 @@ function loop(now) {
   if (state === 'podium' && raceMode && net?.isHost) race.tickBots(dt);
   // the music builds over the ride, from the top of the on-ramp to the delivery; menus get the groove
   const riding = L && (state === 'play' || state === 'paused');
+  sfx.update(state === 'play' && !!L, { player, cam: rig.cam, drones, weather, tunnel: tunnelDark, dt });
   music.update(riding ? 'ride' : 'menu', riding ? (player.s - L.rampUpS) / (L.exitS - L.rampUpS) : 0, state === 'paused');
   if (!L || !['play', 'paused', 'dead', 'done'].includes(state)) return;
 
@@ -503,6 +507,7 @@ function step(dt) {
   if (player.boosting) drones.exhaust(player.exhaustPos, player.F.fwd, player.v, dt);
   const riders = raceMode ? [...race.ghosts.values()].map((g) => g.bike) : [];
   for (const p of world.litter.update(dt, player, riders, drones.list)) {
+    sfx.debris(p);
     if (p.cls.wake === 0 || p.name === 'ribs' || p.name === 'skull') drones.dust(p, player.v);
     // running over something solid jolts the camera (it never slows the bike)
     if (p.cls.wake === 0 || p.name === 'ribs') rig.shake = Math.max(rig.shake, 0.16);
@@ -514,6 +519,7 @@ function step(dt) {
   if (raceMode) race.update(dt, player, events, held, t);
 
   for (const ev of [...player.events, ...events]) {
+    sfx.event(ev);
     switch (ev.type) {
       // the world tells the story: no pop-up text during the ride
       case 'crash': rig.shake = 1; drones.impactFx(player, -Math.sign(player.kick) * 0.5, 1); break;
@@ -842,7 +848,7 @@ function buildSettingsUI() {
   const pre = $('presets');
   const fields = [['az', 'v-az', (v) => `${v}°`], ['el', 'v-el', (v) => `${v}°`], ['int', 'v-int', (v) => (+v).toFixed(2)],
     ['warm', 'v-warm', (v) => `${Math.round(v * 100)}%`], ['shadow', 'v-shadow', (v) => `${Math.round(v * 100)}%`], ['fog', 'v-fog', (v) => `${Math.round(v * 100)}%`],
-    ['music', 'v-music', (v) => `${Math.round(v * 100)}%`]];
+    ['music', 'v-music', (v) => `${Math.round(v * 100)}%`], ['sfx', 'v-sfx', (v) => `${Math.round(v * 100)}%`]];
   const sync = () => {
     for (const [k, lab, f] of fields) { $(`s-${k}`).value = settings[k]; setMega($(lab), f(settings[k])); }
     $('s-shadows').checked = settings.shadows;
@@ -870,7 +876,7 @@ function buildSettingsUI() {
     b.onclick = () => { Object.assign(settings, { preset: key, az: p.az, el: p.el, int: p.int, warm: p.warm, shadow: p.shadow, fog: p.fog }); commit(); };
     pre.appendChild(b);
   }
-  const commit = () => { lighting.apply(settings); music.setVolume(settings.music); saveSettings(settings); sync(); };
+  const commit = () => { lighting.apply(settings); music.setVolume(settings.music); sfx.setVolume(settings.sfx); saveSettings(settings); sync(); };
   for (const [k] of fields) $(`s-${k}`).oninput = (e) => { settings[k] = parseFloat(e.target.value); commit(); };
   $('s-shadows').onchange = (e) => { settings.shadows = e.target.checked; commit(); };
   $('s-hq').onchange = (e) => { settings.hq = e.target.checked; commit(); resize(); };
@@ -1033,4 +1039,4 @@ function makeGrain() {
 }
 
 // debug handle
-window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, get world() { return world; }, toonUniforms, scene, rig, settings, lighting, music, get weather() { return weather; }, get hud() { return hud; }, get race() { return race; }, get net() { return net; } };
+window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, get world() { return world; }, toonUniforms, scene, rig, settings, lighting, music, sfx, get weather() { return weather; }, get hud() { return hud; }, get race() { return race; }, get net() { return net; } };

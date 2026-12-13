@@ -211,6 +211,7 @@ export class Weather {
     const wa = (this.windBase || 0) + veer;
     this.windDir.set(Math.cos(wa), Math.sin(wa));
     const wind = st.wind * THREE.MathUtils.smoothstep(this.w, 0.2, 0.9) * this.gust;
+    this.windNow = wind; // for the wind's sound
     this.cloudOff.x += this.windDir.x * dt * (0.004 + wind * 0.0012);
     this.cloudOff.y += this.windDir.y * dt * (0.004 + wind * 0.0012);
 
@@ -547,6 +548,7 @@ export class Weather {
 
   strike(P, cam, look) {
     this.boltT = 0.45;
+    this.strikes = (this.strikes || 0) + 1; // the thunder follows each one
     const L = this.L;
     if (!L || !cam) return;
     const R = this.R;

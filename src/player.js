@@ -66,6 +66,16 @@ const LOOK_IN = 0.55; // how far the head turns to look through the bend
 const KNEE_OUT = 0.22; // rad the inside knee opens at full lean
 const RAMP_CATCH = 1.375; // m either side of a ramp's centre that launches you (follows the slab's width)
 const KNEE_GAP = 0.04; // m the outside knee keeps out past where it sits upright, at full lean
+// six gears, for the engine's sound and a stutter in the pull at each change up: the share of the
+// boost top speed each gear revs out at (normal top speed cruises in fifth; a full boost hits the
+// rev limiter in sixth)
+const GEARS = [0.16, 0.28, 0.41, 0.55, 0.76, 1.0];
+const SHIFT_UP = 0.97; // share of a gear's top the bike changes up at
+const SHIFT_DOWN = 0.8; // ...and down, as a share of the gear below's top
+const SHIFT_T = 0.3; // s each change up takes: the drive cuts and the rider lurches
+const SHIFT_PULL = 0.25; // share of the acceleration left while it does
+const SHIFT_LURCH = 0.16; // rad the rider rocks forward over the tank at the change
+const SHIFT_DIP = 0.018; // rad the nose dips
 const TUCK = 0.16; // rad the rider folds down over the tank at top speed (more boosting)
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const _lw = new THREE.Vector3(), _ld = new THREE.Vector3(), _lr = new THREE.Vector3();
@@ -335,6 +345,11 @@ export class Player {
     this.refill = 1; // time to fill the tank, as a share of BOOST_REFILL (bots refill slower)
     this.nitroWait = 0;
     this.boosting = false;
+    this.gear = 0;
+    this.gearT = 0; // s in this gear
+    this.rpm = 0; // 0 stopped .. 1 at the top of the gear (the rev limiter)
+    this.shiftT = 0;
+    this.throttle = 0;
     this.invuln = 0;
     this.crashT = 0;
     this.wheelie = 0; // front-wheel lift, radians
@@ -392,6 +407,8 @@ export class Player {
     else acc -= 3 + this.v * 0.02;
     if (input.brake) acc -= 26;
     if (this.crashT > 0) acc = Math.min(acc, 0);
+    // a change up: the drive cuts for a moment
+    if (this.shiftT > 0) { this.shiftT = Math.max(0, this.shiftT - dt); if (acc > 0) acc *= SHIFT_PULL; }
     if (air) acc *= 0.2;
     acc -= F.slope * 9.8 * 0.6;
     this.v = Math.max(0, Math.min(this.v + acc * dt, Math.max(vmax + 2, this.v)));
@@ -408,6 +425,17 @@ export class Player {
     if (this.wheelie < 0) { this.wheelie = 0; this.wheelieV = Math.abs(this.wheelieV) * 0.25; }
     if (this.wheelie > cap) { this.wheelie = cap; this.wheelieV = 0; }
     this.launch = throttle ? acc : 0;
+    this.throttle = throttle ? 1 : 0;
+    // ---- gears ----
+    const top = this.boostTop || this.vmax * 1.7;
+    if (this.gear < GEARS.length - 1 && this.v > GEARS[this.gear] * top * SHIFT_UP && !air) {
+      this.gear++;
+      // (a sudden jump in speed, a respawn or a skipped opening, runs up through the gears unheard)
+      if (throttle && this.gearT > 0.4) { this.shiftT = SHIFT_T; this.emit('shift', { gear: this.gear }); }
+      this.gearT = 0;
+    } else if (this.gear > 0 && this.v < GEARS[this.gear - 1] * top * SHIFT_DOWN) { this.gear--; this.gearT = 0; }
+    this.gearT += dt;
+    this.rpm = Math.min(1.05, this.v / (GEARS[this.gear] * top));
     this.braking = input.brake && this.v > 5;
     this.boost = Math.max(0, this.boost - dt * 2.2);
 
@@ -934,7 +962,8 @@ export class Player {
     let roll = this.roll;
     if (this.crashT > 0) roll += Math.sin(this.crashT * 30) * 0.25 * this.crashT;
     this.lean.rotation.z = roll;
-    this.pivot.rotation.x = -this.wheelie;
+    const jolt = this.shiftT > 0 ? Math.sin(Math.PI * this.shiftT / SHIFT_T) : 0; // a gear change
+    this.pivot.rotation.x = -this.wheelie + jolt * SHIFT_DIP;
     if (this.rigOk) this.ride(roll);
 
     const step = Math.min((this.v * dt) / WHEEL_R, WHEEL_MAX_STEP);
@@ -978,7 +1007,7 @@ export class Player {
     const pw = r.pelvis.getWorldPosition(_v2).add(this.dirOut(_v));
     r.pelvis.position.copy(r.pelvis.parent.worldToLocal(pw));
     // upper body: into the turn, folded down at speed and on the boost, braced back on the brakes
-    const tuck = (TUCK * speedK + (this.boosting ? TUCK * 0.8 : 0) - (this.braking ? 0.08 : 0)) * own;
+    const tuck = (TUCK * speedK + (this.boosting ? TUCK * 0.8 : 0) - (this.braking ? 0.08 : 0) + (this.shiftT > 0 ? Math.sin(Math.PI * this.shiftT / SHIFT_T) * SHIFT_LURCH : 0)) * own;
     const body = roll * BODY_IN * own;
     this.turnBone(r.spine, Z_AXIS, body * 0.45);
     this.turnBone(r.spine, X_AXIS, tuck * 0.5);
