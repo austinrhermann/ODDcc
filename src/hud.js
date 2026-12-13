@@ -14,9 +14,10 @@ const BOIL = 8; // times a second the chalk lines are redrawn, wobbling like han
 const CHALK = '#f2efe6';
 // the turn arrow: [least total turn (rad) for this level, the angle its arrow bends through]
 const TURN_LEVELS = [[0, 0], [0.12, 0.35], [0.45, 0.75], [0.95, Math.PI / 2], [1.85, 2.2], [2.6, Math.PI * 0.94]];
-const MAP_SCALE = 2.5; // px per m on the GPS map (was 0.9, then 1.25): a four-lane road is ~40 px wide
+const MAP_SCALE = 5; // px per m on the GPS map (was 0.9, 1.25, then 2.5): a four-lane road is ~80 px wide
 const MAP_AT = 0.8; // how far down the map the courier sits (0 top, 1 bottom), leaving the most room ahead
-const MAP_AHEAD = 120, MAP_BEHIND = 30; // m of road drawn ahead of and behind the courier
+const MAP_AHEAD = 60, MAP_BEHIND = 15;
+const MAP_STEP = 3; // m between the points the road's edges are drawn through (smooth bends up close) // m of road drawn ahead of and behind the courier
 const MAP_FILL = 0.28; // the road's fill, as a share of its edges' strength
 const MAP_SIDE = 0.45; // side decks and crossing roads, drawn fainter than the route
 const TURN_MIN = 0.12; // rad the road must swing from where you're heading to count as a bend
@@ -354,7 +355,7 @@ export class Hud {
       for (const par of L.parallels || []) {
         if ((par.dy < 0) !== low || par.s1 < s0 || par.s0 > s1) continue;
         const Lp = [], Rp = [];
-        for (let s = Math.max(s0, par.s0); s <= Math.min(s1, par.s1); s += 6) {
+        for (let s = Math.max(s0, par.s0); s <= Math.min(s1, par.s1); s += MAP_STEP) {
           deckShape(L, par, s, D);
           if (D.half < 0.3) continue;
           frameAt(L, s, F);
@@ -370,7 +371,7 @@ export class Hud {
     // the route itself, as wide as its lanes
     {
       const Lp = [], Rp = [];
-      for (let s = s0; s < s1; s += 6) {
+      for (let s = s0; s < s1; s += MAP_STEP) {
         frameAt(L, s, F);
         const w = F.half + 0.7;
         Lp.push([F.pos.x - F.right.x * w, F.pos.z - F.right.z * w]);
