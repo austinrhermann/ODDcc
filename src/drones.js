@@ -15,6 +15,7 @@ const SCALE = 0.72 * DRONE_SIZE;
 // a share of crashing drones overshoot and come down well up the road, a wreck to steer round
 // A crashing drone comes head-on, from down the road the courier rides: it shows far ahead with its
 // red strobe, flies back toward them losing height, and tumbles onto the road in front of them
+const WRECK_HIT = 1.0; // m (× DRONE_SIZE) from a crashed drone's middle that you hit it: a third under the first 1.5
 const CRASH_DUR = 4.2; // s from appearing to hitting the road
 const CRASH_FLY = 14; // m/s it flies back toward the courier
 const CRASH_HIT = [32, 55]; // m ahead of the courier where it lands (judged at their speed when it shows)
@@ -1084,7 +1085,7 @@ export class Drones {
     obj.rotation.y = F.heading;
     obj.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     this.scene.add(obj);
-    this.debris.push({ type: 'debris', s: impactS, x: impactX, hl: 1.5 * DRONE_SIZE, hw: 1.5 * DRONE_SIZE, obj, burn: 9 });
+    this.debris.push({ type: 'debris', s: impactS, x: impactX, hl: WRECK_HIT * DRONE_SIZE, hw: WRECK_HIT * DRONE_SIZE, obj, burn: 9 });
     this.explode(obj.position, F.pos.y);
     events.push({ type: 'impact', s: impactS, x: impactX, pos: obj.position.clone(), remote });
     if (Math.abs(P.s - impactS) < 2.4 && Math.abs(P.x - impactX) < 2.2 && P.yAir < 1.5) events.push({ type: 'hit-by-drone' });

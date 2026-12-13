@@ -67,6 +67,7 @@ const DRESS = {
 // the blocks packed around the on- and off-ramp loops (buildRampBlocks)
 const RAMP_CITY_R = 190; // m from the loop's middle
 const RAMP_CITY_STEP = 21; // m between blocks on the street grid
+const RAMP_SLAB_W = 2.53; // m: the orange jump slab's width (10% over the first 2.3)
 const RAMP_CLEAR = 450; // m from either end of the route where buildings also keep clear of the whole ramp loop
 const RAMP_PAD = 1.5; // m more room buildings leave the ramp roads
 
@@ -629,7 +630,7 @@ export class World {
     const car = new THREE.Group();
     car.add(vehicleMesh(v.type, v.paint));
     const fit = rampFit(geo);
-    const slab = new THREE.Mesh(this.slabGeo || (this.slabGeo = new THREE.BoxGeometry(2.3, 0.28, 1)), this.mats.ramp);
+    const slab = new THREE.Mesh(this.slabGeo || (this.slabGeo = new THREE.BoxGeometry(RAMP_SLAB_W, 0.28, 1)), this.mats.ramp);
     slab.scale.z = Math.hypot(fit.run, fit.rise) + 0.1;
     slab.rotation.x = -Math.atan2(fit.rise, fit.run);
     slab.position.set(0, fit.rise / 2 + 0.15, fit.top - fit.run / 2);
@@ -1146,7 +1147,7 @@ export class World {
         // broken highway slab leaned onto the wreck = jump. It rests on top of the body and is laid
         // shallow enough to clear everything behind that, so nothing pokes through.
         const fit = rampFit(geo);
-        const slab = new THREE.Mesh(this.slabGeo || (this.slabGeo = new THREE.BoxGeometry(2.3, 0.28, 1)), this.mats.ramp);
+        const slab = new THREE.Mesh(this.slabGeo || (this.slabGeo = new THREE.BoxGeometry(RAMP_SLAB_W, 0.28, 1)), this.mats.ramp);
         slab.scale.z = Math.hypot(fit.run, fit.rise) + 0.1;
         slab.rotation.x = -Math.atan2(fit.rise, fit.run);
         slab.position.set(0, fit.rise / 2 + 0.15, fit.top - fit.run / 2);

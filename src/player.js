@@ -62,6 +62,7 @@ const BODY_IN = 0.32; // share of the bike's lean the upper body adds, into the 
 const HEAD_LEVEL = 0.62; // share of the lean the head takes back out, toward the horizon
 const LOOK_IN = 0.55; // how far the head turns to look through the bend
 const KNEE_OUT = 0.22; // rad the inside knee opens at full lean
+const RAMP_CATCH = 1.375; // m either side of a ramp's centre that launches you (follows the slab's width)
 const KNEE_GAP = 0.04; // m the outside knee keeps out past where it sits upright, at full lean
 const TUCK = 0.16; // rad the rider folds down over the tank at top speed (more boosting)
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -735,7 +736,7 @@ export class Player {
       if (h.type === 'ramp') {
         // the slab runs from h.back to h.slabTop (metres along the road from the wreck's centre)
         const back = h.back ?? -5.8, top = h.slabTop ?? 0.4;
-        if (!h.used && !this.deck && Math.abs(dx) < 1.25 && ds > back - 0.4 && ds < top - 0.6 && this.yAir < 0.4) {
+        if (!h.used && !this.deck && Math.abs(dx) < RAMP_CATCH && ds > back - 0.4 && ds < top - 0.6 && this.yAir < 0.4) {
           h.used = true;
           const up = THREE.MathUtils.clamp((ds - back) / (top - back), 0, 1);
           const y0 = 0.01 + (h.rise || 1.3) * up;

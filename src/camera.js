@@ -14,7 +14,7 @@ export const CAM_DEFAULTS = { dist: 15.5, pull: 0.256, height: 26, swing: 39, fo
 const FPV_ROLL = 0.8; // share of the bike's lean the first-person view rolls with
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const FPV = { eye: new THREE.Vector3(0.02, 1.72, -0.14), // x on the bike's centre line (seat, frame and bars sit at 0..0.02)
-   pitch: -0.42, pitchTall: -0.26, fov: 64, near: 0.36 };
+   pitch: -0.333, pitchTall: -0.173, fov: 64, near: 0.36 }; // 5° higher than first tuned (-0.42, -0.26)
 const BLEND_TIME = 0.6;
 const BLEND_OUT = 0.45;
 const OUTRO_BLEND = 2.4; // seconds to lift into the closing shot
