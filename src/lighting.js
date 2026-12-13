@@ -46,7 +46,7 @@ const TUNNEL_DARK = new THREE.Color(0.05, 0.05, 0.06);
 const TUNNEL_LIGHT = new THREE.Color(0.75, 0.68, 0.55);
 
 export function loadSettings() {
-  const base = { preset: 'dusk', ...PRESETS.dusk, weather: 'cycle', storm: 'thunder', shadows: true, hq: !matchMedia('(pointer: coarse)').matches };
+  const base = { preset: 'dusk', ...PRESETS.dusk, weather: 'cycle', storm: 'thunder', shadows: true, music: 0.7, hq: !matchMedia('(pointer: coarse)').matches };
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (s) return { ...base, ...s };
@@ -60,8 +60,8 @@ export function loadSettings() {
 }
 
 export function saveSettings(s) {
-  const { preset, az, el, int, warm, shadow, fog, shadows, hq, cam, weather, storm, psx } = s;
-  localStorage.setItem(KEY, JSON.stringify({ preset, az, el, int, warm, shadow, fog, shadows, hq, cam, weather, storm, psx }));
+  const { preset, az, el, int, warm, shadow, fog, shadows, hq, cam, weather, storm, psx, music } = s;
+  localStorage.setItem(KEY, JSON.stringify({ preset, az, el, int, warm, shadow, fog, shadows, hq, cam, weather, storm, psx, music }));
 }
 
 export class Lighting {

@@ -21,6 +21,7 @@ import { PSX, PsxPass, applyPsx, psxMaterialTextures } from './psx.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { Net, COLORS, cleanName } from './net.js';
 import { Race, paintRider, startSpot, RIDER_HEX, COUNTDOWN, BOT_NAMES } from './race.js';
+import { Music } from './music.js';
 
 const $ = (id) => document.getElementById(id);
 const SCREENS = ['loading', 'title', 'route', 'race', 'podium', 'how', 'settings', 'camera', 'pause', 'death', 'done'];
@@ -50,6 +51,8 @@ if (settings.psx === false) PSX.enabled = false;
 const lighting = new Lighting(scene, renderer);
 const rig = new CameraRig(innerWidth / innerHeight);
 const input = new Input();
+const music = new Music();
+music.setVolume(settings.music);
 
 const save = JSON.parse(localStorage.getItem('oddcc.save.v1') || '{"credits":0,"best":0}');
 const persist = () => localStorage.setItem('oddcc.save.v1', JSON.stringify(save));
@@ -312,6 +315,7 @@ const OPENING_END = 22; // m before the top of the on-ramp where the rider takes
 function startRide() {
   show(null);
   state = 'play';
+  music.newRide();
   opening = true;
   rig.outro = L.entryView;
   rig.o = 1;
@@ -402,6 +406,9 @@ function loop(now) {
   last = now;
   // the host's bots ride on to the line after the host has finished
   if (state === 'podium' && raceMode && net?.isHost) race.tickBots(dt);
+  // the music builds over the ride, from the top of the on-ramp to the delivery; menus get the groove
+  const riding = L && (state === 'play' || state === 'paused');
+  music.update(riding ? 'ride' : 'menu', riding ? (player.s - L.rampUpS) / (L.exitS - L.rampUpS) : 0, state === 'paused');
   if (!L || !['play', 'paused', 'dead', 'done'].includes(state)) return;
 
   if (state === 'play') step(dt);
@@ -696,6 +703,7 @@ function startRace() {
     race.begin(L, net);
     show(null);
     state = 'play';
+    music.newRide();
     rig.outro = null;
     rig.o = 0;
     endOpening();
@@ -833,7 +841,8 @@ addEventListener('keydown', (e) => { if (e.key === '`' && !e.repeat) setPsx(!PSX
 function buildSettingsUI() {
   const pre = $('presets');
   const fields = [['az', 'v-az', (v) => `${v}°`], ['el', 'v-el', (v) => `${v}°`], ['int', 'v-int', (v) => (+v).toFixed(2)],
-    ['warm', 'v-warm', (v) => `${Math.round(v * 100)}%`], ['shadow', 'v-shadow', (v) => `${Math.round(v * 100)}%`], ['fog', 'v-fog', (v) => `${Math.round(v * 100)}%`]];
+    ['warm', 'v-warm', (v) => `${Math.round(v * 100)}%`], ['shadow', 'v-shadow', (v) => `${Math.round(v * 100)}%`], ['fog', 'v-fog', (v) => `${Math.round(v * 100)}%`],
+    ['music', 'v-music', (v) => `${Math.round(v * 100)}%`]];
   const sync = () => {
     for (const [k, lab, f] of fields) { $(`s-${k}`).value = settings[k]; setMega($(lab), f(settings[k])); }
     $('s-shadows').checked = settings.shadows;
@@ -861,7 +870,7 @@ function buildSettingsUI() {
     b.onclick = () => { Object.assign(settings, { preset: key, az: p.az, el: p.el, int: p.int, warm: p.warm, shadow: p.shadow, fog: p.fog }); commit(); };
     pre.appendChild(b);
   }
-  const commit = () => { lighting.apply(settings); saveSettings(settings); sync(); };
+  const commit = () => { lighting.apply(settings); music.setVolume(settings.music); saveSettings(settings); sync(); };
   for (const [k] of fields) $(`s-${k}`).oninput = (e) => { settings[k] = parseFloat(e.target.value); commit(); };
   $('s-shadows').onchange = (e) => { settings.shadows = e.target.checked; commit(); };
   $('s-hq').onchange = (e) => { settings.hq = e.target.checked; commit(); resize(); };
@@ -1024,4 +1033,4 @@ function makeGrain() {
 }
 
 // debug handle
-window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, get world() { return world; }, toonUniforms, scene, rig, settings, lighting, get weather() { return weather; }, get hud() { return hud; }, get race() { return race; }, get net() { return net; } };
+window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, get world() { return world; }, toonUniforms, scene, rig, settings, lighting, music, get weather() { return weather; }, get hud() { return hud; }, get race() { return race; }, get net() { return net; } };
