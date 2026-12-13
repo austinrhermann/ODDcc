@@ -8,12 +8,13 @@ import { mulberry32 } from './rng.js';
 import { GEARS } from './player.js';
 
 const SR = 22050; // Hz, the samples' rate
+const PITCH = 0.75; // every sound plays this much lower than it was made
 const REF_D = 14; // m: a sound this far from the camera plays at full level
 const FAR = 160; // m: past this, nothing
 // how loud each sound sits in the mix (0..1, before the SFX slider)
 const MIX = {
   engine: 0.34, tyre: 0.32, scrape: 0.4, bash: 0.85, debris: 0.6, land: 0.5, shift: 0.35,
-  drone: 0.3, rival: 0.18, beep: 0.32, boom: 1, thunder: 0.65, rain: 0.32, wind: 0.22, rush: 0.16, spray: 0.2,
+  drone: 0.3, rival: 0.18, beep: 0.16, crasher: 0.5, boom: 1, thunder: 0.65, rain: 0.32, wind: 0.22, rush: 0.16, spray: 0.2,
   thief: 0.45, ui: 0.35, boost: 0.5, flame: 0.22, fall: 0.5, rivalHit: 0.4, taunt: 0.35, riders: 0.22,
   count: 0.45, finish: 0.5, coin: 0.35, fire: 0.3, cave: 0.25, drip: 0.25, slam: 0.9, clock: 0.35,
 };
@@ -219,16 +220,24 @@ function make() {
   // ---- one-shots ----
   const bash = (f0, dur, heavy) => {
     const y = arr(dur);
-    if (heavy) for (let i = 0; i < y.length; i++) y[i] += Math.sin(TAU * 62 * i / SR) * Math.exp(-i / SR * 16) * 1.2;
-    burst(y, 0, 0.06, heavy ? 45 : 70, 0.9);
-    partials(y, 0.002, f0, [1, 2.32, 4.25, 6.63, 9.38], [1, 0.7, 0.5, 0.35, 0.25], heavy ? [6, 8, 11, 15, 19] : [12, 15, 20, 26, 32], 0.55);
+    // the thud: a body blow that drops in pitch, and a dull whump of air under it
+    let ph = 0;
+    for (let i = 0; i < y.length; i++) {
+      const t = i / SR;
+      ph += (heavy ? 38 + 80 * Math.exp(-t * 18) : 52 + 90 * Math.exp(-t * 24)) / SR;
+      y[i] += Math.sin(TAU * ph) * Math.exp(-t * (heavy ? 7 : 12)) * (heavy ? 2.2 : 1.5);
+    }
+    const whump = lp(Float32Array.from({ length: Math.round(0.25 * SR) }, (_, i) => noise() * Math.exp(-i / SR * 18)), 220, 2);
+    for (let i = 0; i < whump.length; i++) y[i] += whump[i] * (heavy ? 9 : 6);
+    burst(y, 0, 0.04, heavy ? 60 : 80, 0.5);
+    partials(y, 0.002, f0, [1, 2.32, 4.25, 6.63, 9.38], [1, 0.7, 0.5, 0.35, 0.25], heavy ? [7, 9, 12, 16, 20] : [14, 17, 22, 28, 34], heavy ? 0.28 : 0.3);
     if (heavy) burst(y, 0.07 + R() * 0.05, 0.05, 60, 0.4); // a second knock as it settles
     return norm(sat(lp(y, 6000), 1.8));
   };
   S.bashHeavy = [195, 232, 268].map((f) => bash(f, 0.75, true));
   S.bashLight = [420, 505, 590].map((f) => bash(f, 0.4, false));
   x = arr(0.32);
-  for (let i = 0; i < x.length; i++) x[i] = Math.sin(TAU * 55 * i / SR) * Math.exp(-i / SR * 14);
+  { let ph = 0; for (let i = 0; i < x.length; i++) { const t = i / SR; ph += (42 + 60 * Math.exp(-t * 20)) / SR; x[i] = Math.sin(TAU * ph) * Math.exp(-t * 11) * 1.4; } }
   partials(x, 0.004, 310, [1, 2.7], [0.3, 0.15], [30, 40]);
   burst(x, 0, 0.02, 120, 0.3);
   S.land = norm(x);
@@ -262,11 +271,8 @@ function make() {
     return norm(sat(y, 1.5));
   });
 
-  // the crasher's timer beep and its alarm as it starts to fall
+  // the crasher's timer, beeping faster as it falls
   S.beep = norm(tone(arr(0.07), 0, 0.07, 1600));
-  x = arr(0.5);
-  for (let k = 0; k < 2; k++) { tone(x, k * 0.25, 0.11, 1250); tone(x, k * 0.25 + 0.12, 0.11, 930); }
-  S.alarm = norm(x);
   // thief drones
   S.thief = norm(tone(arr(0.5), 0, 0.5, 660, { wave: 'tri', vib: 0.06, vibHz: 12 })); // one comes for you
   x = tone(arr(0.5), 0, 0.5, 260, { wave: 'saw', f1: 620 });
@@ -314,12 +320,13 @@ function make() {
   });
 
   // boost: a rush that climbs as it lights, then the flame's roar
-  x = Float32Array.from({ length: Math.round(0.65 * SR) }, (_, i) => noise() * Math.sin(Math.PI * Math.min(1, i / (0.65 * SR) * 1.6)) ** 0.5 * Math.exp(-i / SR * 2));
-  let y2 = Float32Array.from(x);
-  for (let k = 0; k < 2; k++) bp(x, 900, 1.5);
-  lp(y2, (i) => 300 + 4000 * i / (0.65 * SR));
-  for (let i = 0; i < x.length; i++) x[i] = x[i] * 0.5 + y2[i] + Math.sin(TAU * 50 * i / SR) * Math.exp(-i / SR * 10) * 0.6;
-  S.boostOn = norm(sat(x, 1.5));
+  // the boost lights like a gunshot: a crack, a punch of low body, and its report dying away
+  x = arr(1.0);
+  burst(x, 0, 0.015, 220, 1.8);
+  { let ph = 0; for (let i = 0; i < x.length; i++) { const t = i / SR; ph += (40 + 110 * Math.exp(-t * 30)) / SR; x[i] += Math.sin(TAU * ph) * Math.exp(-t * 12) * 1.3; } }
+  let y2 = lp(Float32Array.from({ length: x.length }, (_, i) => noise() * Math.exp(-i / SR * 4.5)), 900, 2);
+  for (let i = 0; i < x.length; i++) x[i] += y2[i] * 2.2 * Math.min(1, i / (0.01 * SR));
+  S.boostOn = norm(sat(x, 2.6));
   x = Float32Array.from({ length: Math.round(1.18 * SR) }, noise);
   lp(x, 900, 2);
   for (let i = 0; i < x.length; i++) x[i] *= 0.65 + 0.35 * Math.sin(TAU * 23 * i / SR) * Math.sin(TAU * 3.1 * i / SR);
@@ -408,7 +415,7 @@ class Loop {
   set(gain, rate = 1, pan = 0, tc = 0.05) {
     const t = this.ctx.currentTime;
     this.g.gain.setTargetAtTime(gain, t, tc);
-    this.src.playbackRate.setTargetAtTime(rate, t, tc);
+    this.src.playbackRate.setTargetAtTime(rate * PITCH, t, tc);
     this.p.pan.setTargetAtTime(pan, t, tc);
   }
 }
@@ -426,7 +433,13 @@ export class Sfx {
     if (!ctx) return;
     // buses: everything > master (the SFX slider); ride sounds through a bus that falls silent off the road
     this.master = ctx.createGain();
-    this.master.connect(ctx.destination);
+    // a compressor at the end, so heavy hits stacked on each other punch rather than clip
+    this.comp = ctx.createDynamicsCompressor();
+    this.comp.threshold.value = -10;
+    this.comp.ratio.value = 6;
+    this.comp.attack.value = 0.003;
+    this.comp.release.value = 0.15;
+    this.master.connect(this.comp).connect(ctx.destination);
     this.ride = ctx.createGain();
     this.ride.gain.value = 0;
     this.ride.connect(this.master);
@@ -514,7 +527,7 @@ export class Sfx {
     if (Array.isArray(b)) b = b[Math.floor(Math.random() * b.length)];
     const ctx = this.ctx, src = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner();
     src.buffer = b;
-    src.playbackRate.value = rate;
+    src.playbackRate.value = rate * PITCH;
     g.gain.value = gain;
     p.pan.value = pan;
     src.connect(g).connect(p).connect(bus);
@@ -555,6 +568,7 @@ export class Sfx {
       case 'fall': this.play('fall', { gain: MIX.fall, send: 0.3 }); break;
       case 'respawn': this.play('respawn', { gain: MIX.fall * 0.8, send: 0.2 }); break;
       case 'shift': this.play('shift', { gain: MIX.shift, rate: v(), send: 0 }); break;
+      case 'downshift': this.play('shift', { gain: MIX.shift * 1.2, rate: 0.8 * v(), send: 0 }); break;
       case 'thief': this.play('thief', { gain: MIX.thief }); break;
       case 'thief-hover': this.play('hover', { gain: MIX.thief * 0.8 }); break;
       case 'latched': this.play('latched', { gain: MIX.thief }); break;
@@ -563,7 +577,6 @@ export class Sfx {
       case 'recovered': this.play('recovered', { gain: MIX.thief, send: 0 }); break;
       case 'shook': this.play('shook', { gain: MIX.thief * 0.8 }); break;
       case 'lost': this.play('lost', { gain: MIX.thief }); break;
-      case 'crasher': this.play('alarm', { gain: MIX.beep * 0.8 }); break;
       case 'beep': { const a = this.at(ev.pos); this.play('beep', { gain: MIX.beep * Math.max(0.35, a.gain), pan: a.pan, rate: 1 + 0.5 * (ev.k || 0), send: 0 }); break; }
       case 'impact': { const a = this.at(ev.pos); this.play('boom', { gain: MIX.boom * Math.max(0.25, a.gain), pan: a.pan, rate: v(), send: 0.35 }); break; }
     }
@@ -622,7 +635,7 @@ export class Sfx {
     this.eng.gain.setTargetAtTime(lvl, t, 0.04);
     this.engF.frequency.setTargetAtTime(700 + 2600 * this.thr + 1800 * this.rpm, t, 0.05);
     this.limG.gain.setTargetAtTime(limit ? lvl * 0.55 : 0, t, 0.02);
-    this.limP.gain.setTargetAtTime(limit ? 0.05 * hz / 60 : 0, t, 0.02);
+    this.limP.gain.setTargetAtTime(limit ? 0.05 * hz / 60 * PITCH : 0, t, 0.02);
     this.engSend.gain.setTargetAtTime(0.06 + 0.4 * tun, t, 0.2);
 
     // ---- tyres and the barrier ----
@@ -644,7 +657,7 @@ export class Sfx {
       if (!e) return f.set(0);
       const { d, a } = e;
       const rate = 1 + i * 0.04 + (d.kind === 'crasher' ? 0.5 * Math.min(1, d.t / d.dur) : 0) + (d.kind === 'thief' && d.state === 'escape' ? 0.25 : 0);
-      f.set((d.kind === 'rival' ? MIX.rival : MIX.drone) * a.gain, rate, a.pan, 0.08);
+      f.set((d.kind === 'rival' ? MIX.rival : MIX.drone) * (d.kind === 'crasher' ? MIX.crasher : 1) * a.gain, rate, a.pan, 0.08);
     });
 
     // ---- weather and the air ----
@@ -693,7 +706,7 @@ export class Sfx {
     this.riders.forEach((voice, i) => {
       const e = rs[i];
       if (!e) return voice.set(0);
-      const top = e.b.boostTop || 50;
+      const top = e.b.vmax || 30;
       let g = 0;
       while (g < GEARS.length - 1 && e.b.v > GEARS[g] * top * 0.97) g++;
       const rpm = Math.max(0.1, Math.min(1, e.b.v / (GEARS[g] * top)));
