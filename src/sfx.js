@@ -5,6 +5,7 @@
 // variants. One reverb (the PS1 had one too) swells in tunnels.
 
 import { mulberry32 } from './rng.js';
+import { GEARS } from './player.js';
 
 const SR = 22050; // Hz, the samples' rate
 const REF_D = 14; // m: a sound this far from the camera plays at full level
@@ -13,8 +14,14 @@ const FAR = 160; // m: past this, nothing
 const MIX = {
   engine: 0.34, tyre: 0.32, scrape: 0.4, bash: 0.85, debris: 0.6, land: 0.5, shift: 0.35,
   drone: 0.3, rival: 0.18, beep: 0.32, boom: 1, thunder: 0.65, rain: 0.32, wind: 0.22, rush: 0.16, spray: 0.2,
-  thief: 0.45, ui: 0.35,
+  thief: 0.45, ui: 0.35, boost: 0.5, flame: 0.22, fall: 0.5, rivalHit: 0.4, taunt: 0.35, riders: 0.22,
+  count: 0.45, finish: 0.5, coin: 0.35, fire: 0.3, cave: 0.25, drip: 0.25, slam: 0.9, clock: 0.35,
 };
+const FIRE_R = 45; // m: burning wrecks are heard from this close
+const DRIP_EVERY = [0.6, 2.2]; // s between drips in a tunnel
+const TAUNT_COOL = 8; // s: the rival's taunt at most this often
+const CLOCK_WARN = 10; // s left on the clock when it starts ticking (twice a second under 5)
+const BIG_AIR = 0.55; // s in the air that makes a landing a slam
 // engine: Hz of the firing pulses at idle and at the limiter, and the limiter's chop
 const IDLE_HZ = 24, RED_HZ = 185, LIMIT_HZ = 17;
 const AIR_REV = 0.12; // s in the air before the engine bounces off the limiter
@@ -306,6 +313,64 @@ function make() {
     return norm(lp(y, 2200));
   });
 
+  // boost: a rush that climbs as it lights, then the flame's roar
+  x = Float32Array.from({ length: Math.round(0.65 * SR) }, (_, i) => noise() * Math.sin(Math.PI * Math.min(1, i / (0.65 * SR) * 1.6)) ** 0.5 * Math.exp(-i / SR * 2));
+  let y2 = Float32Array.from(x);
+  for (let k = 0; k < 2; k++) bp(x, 900, 1.5);
+  lp(y2, (i) => 300 + 4000 * i / (0.65 * SR));
+  for (let i = 0; i < x.length; i++) x[i] = x[i] * 0.5 + y2[i] + Math.sin(TAU * 50 * i / SR) * Math.exp(-i / SR * 10) * 0.6;
+  S.boostOn = norm(sat(x, 1.5));
+  x = Float32Array.from({ length: Math.round(1.18 * SR) }, noise);
+  lp(x, 900, 2);
+  for (let i = 0; i < x.length; i++) x[i] *= 0.65 + 0.35 * Math.sin(TAU * 23 * i / SR) * Math.sin(TAU * 3.1 * i / SR);
+  S.flame = norm(loopify(x));
+  // dropping through a hole: the air howling past, falling away; back on the road: a rising shimmer
+  x = Float32Array.from({ length: Math.round(1.3 * SR) }, (_, i) => noise() * Math.min(1, i / (0.05 * SR)) * Math.exp(-i / SR * 1.2));
+  lp(x, (i) => 2400 * Math.exp(-i / SR * 1.6) + 200, 2);
+  tone(x, 0, 1.2, 620, { wave: 'saw', f1: 110, a: 0.12 });
+  S.fall = norm(x);
+  x = arr(0.55);
+  [392, 523, 784, 1047].forEach((f, k) => tone(x, k * 0.06, 0.3 - k * 0.04, f, { wave: 'tri', a: 0.8 }));
+  for (let k = 0; k < 25; k++) burst(x, R() * 0.45, 0.004, 700, 0.15);
+  S.respawn = norm(x);
+  // the rival: knocked aside (its motors whirr and catch) and its taunt as it gets ahead
+  x = tone(arr(0.45), 0, 0.45, 190, { wave: 'saw', f1: 85 });
+  for (let i = 0; i < x.length; i++) x[i] *= 0.55 + 0.45 * Math.sign(Math.sin(TAU * 40 * i / SR));
+  partials(x, 0, 640, [1, 2.32, 4.25], [0.6, 0.4, 0.25], [16, 22, 30], 0.5);
+  S.rivalHit = norm(lp(x, 3500));
+  x = arr(0.5);
+  tone(x, 0, 0.2, 784, { vib: 0.05, vibHz: 16 }); tone(x, 0.22, 0.26, 622, { vib: 0.05, vibHz: 16 });
+  S.taunt = norm(lp(x, 3000));
+  // RACE: the countdown, GO, and the sting at the line
+  S.count = norm(tone(arr(0.2), 0, 0.18, 880));
+  S.countGo = norm(tone(arr(0.5), 0, 0.48, 1760, { vib: 0.02, vibHz: 8 }));
+  x = arr(1.3);
+  [523, 659, 784, 1047].forEach((f, k) => tone(x, k * 0.08, 0.08, f));
+  for (const f of [523, 659, 784, 1047]) tone(x, 0.34, 0.9, f, { a: 0.35, vib: 0.01, vibHz: 6 });
+  for (let i = Math.round(0.34 * SR); i < x.length; i++) x[i] *= Math.exp(-(i / SR - 0.34) * 1.5);
+  S.finish = norm(lp(x, 5000));
+  // the delivery: a bell; the pay: coins
+  x = arr(1.2);
+  partials(x, 0, 1047, [1, 1.26, 2.0, 2.76, 4.07], [1, 0.8, 0.5, 0.3, 0.2], [2.5, 3, 4, 6, 8]);
+  partials(x, 0.18, 1319, [1, 2.0, 2.76], [0.8, 0.4, 0.2], [2.5, 4, 6]);
+  S.deliver = norm(x);
+  x = arr(0.32);
+  tone(x, 0, 0.05, 1568); tone(x, 0.05, 0.27, 2093);
+  for (let i = Math.round(0.05 * SR); i < x.length; i++) x[i] *= Math.exp(-(i / SR - 0.05) * 9);
+  S.coin = norm(x);
+  // a burning wreck: a low roar full of pops
+  x = Float32Array.from({ length: Math.round(2.08 * SR) }, noise);
+  lp(x, 280, 2);
+  for (let i = 0; i < x.length; i++) x[i] *= 4;
+  for (let k = 0; k < 160; k++) burst(x, R() * 2.06, 0.006, 500, (R() ** 3) * 1.2);
+  S.fire = norm(loopify(lp(x, 4000)));
+  // a tunnel's drip
+  x = arr(0.12);
+  { let ph = 0; for (let i = 0; i < x.length; i++) { const t = i / SR; ph += (1300 + 1100 * Math.min(1, t / 0.03)) / SR; x[i] = Math.sin(TAU * ph) * Math.exp(-t * 40); } }
+  S.drip = norm(x);
+  // the clock running out
+  S.clock = norm(tone(arr(0.06), 0, 0.05, 1000));
+
   // menus
   S.click = norm(tone(arr(0.025), 0, 0.025, 1400));
   S.tick = norm(tone(arr(0.014), 0, 0.014, 2200));
@@ -427,6 +492,12 @@ export class Sfx {
     this.wind = new Loop(ctx, this.buf.wind, this.ride);
     this.rush = new Loop(ctx, this.buf.wind, this.ride);
     this.spray = new Loop(ctx, this.buf.spray, this.ride);
+    this.flame = new Loop(ctx, this.buf.flame, this.ride);
+    this.fire = new Loop(ctx, this.buf.fire, this.ride);
+    this.cave = new Loop(ctx, this.buf.wind, this.ride, true);
+    this.cave.f.frequency.value = 500;
+    this.riders = [0, 1].map(() => new Loop(ctx, this.buf.engLo, this.ride, true));
+    for (const r of this.riders) r.f.frequency.value = 1400;
     this.ready = true;
     console.info(`sfx made in ${Math.round(performance.now() - t0)} ms`);
   }
@@ -471,8 +542,18 @@ export class Sfx {
       case 'crash': case 'hit-by-drone': this.play('bashHeavy', { gain: MIX.bash, rate: v(), send: 0.3 }); break;
       case 'bump': this.play('bashLight', { gain: MIX.bash * 0.75, rate: v() }); break;
       case 'bash': this.play(ev.hard ? 'bashHeavy' : 'bashLight', { gain: MIX.bash * (ev.hard ? 0.9 : 0.7), rate: v() * 1.1 }); break;
-      case 'rival-bump': this.play('bashLight', { gain: MIX.bash * 0.7, rate: v() * 0.8, pan: (ev.at || 0) * 0.5 }); break;
-      case 'land': this.play('land', { gain: MIX.land, rate: v() }); break;
+      case 'rival-bump':
+        this.play('bashLight', { gain: MIX.bash * 0.6, rate: v() * 0.8, pan: (ev.at || 0) * 0.5 });
+        this.play('rivalHit', { gain: MIX.rivalHit, rate: v(), pan: (ev.at || 0) * 0.5 });
+        break;
+      case 'land':
+        // (the air time is read before this frame's landing: it may have just been cleared)
+        if (Math.max(this.airT, this.airLast || 0) > BIG_AIR) { this.play('land', { gain: MIX.slam, rate: 0.72 }); this.play('bashHeavy', { gain: MIX.slam * 0.35, rate: 0.55, send: 0.3 }); }
+        else this.play('land', { gain: MIX.land, rate: v() });
+        this.airLast = 0;
+        break;
+      case 'fall': this.play('fall', { gain: MIX.fall, send: 0.3 }); break;
+      case 'respawn': this.play('respawn', { gain: MIX.fall * 0.8, send: 0.2 }); break;
       case 'shift': this.play('shift', { gain: MIX.shift, rate: v(), send: 0 }); break;
       case 'thief': this.play('thief', { gain: MIX.thief }); break;
       case 'thief-hover': this.play('hover', { gain: MIX.thief * 0.8 }); break;
@@ -485,6 +566,18 @@ export class Sfx {
       case 'crasher': this.play('alarm', { gain: MIX.beep * 0.8 }); break;
       case 'beep': { const a = this.at(ev.pos); this.play('beep', { gain: MIX.beep * Math.max(0.35, a.gain), pan: a.pan, rate: 1 + 0.5 * (ev.k || 0), send: 0 }); break; }
       case 'impact': { const a = this.at(ev.pos); this.play('boom', { gain: MIX.boom * Math.max(0.25, a.gain), pan: a.pan, rate: v(), send: 0.35 }); break; }
+    }
+  }
+
+  /** A moment in the game outside the ride's events: the RACE countdown and finish, the delivery, the pay. */
+  cue(name) {
+    const ui = { bus: this.ui, send: 0 };
+    switch (name) {
+      case 'count': this.play('count', { gain: MIX.count, ...ui }); break;
+      case 'go': this.play('countGo', { gain: MIX.count, ...ui }); break;
+      case 'finish': this.play('finish', { gain: MIX.finish, ...ui }); break;
+      case 'deliver': this.play('deliver', { gain: MIX.finish, ...ui }); break;
+      case 'payout': for (let k = 0; k < 5; k++) this.play('coin', { gain: MIX.coin, rate: 1 + k * 0.06, delay: 0.25 + k * 0.11, ...ui }); break;
     }
   }
 
@@ -512,6 +605,7 @@ export class Sfx {
 
     // ---- engine ----
     const air = P.yAir > 0.3 || !!P.hop;
+    if (!air && this.airT > 0) this.airLast = this.airT;
     this.airT = air ? this.airT + dt : 0;
     this.thr += ((P.throttle || 0) - this.thr) * Math.min(1, dt * 10);
     let want = Math.max(0.1, P.rpm || 0);
@@ -561,6 +655,59 @@ export class Sfx {
     this.wind.set(MIX.wind * Math.min(1, (W?.windNow || 0) / 30) * (1 - 0.7 * tun), 0.9 + 0.2 * Math.min(1, (W?.gust || 1) - 0.5), 0, 0.4);
     this.rush.set(MIX.rush * Math.min(1, P.v / 50) * (air ? 1.3 : 1), 1.4 + Math.min(1, P.v / 40), 0, 0.2); // the air going past
     this.spray.set(MIX.spray * wet * Math.min(1, P.v / 20) * (air ? 0 : 1), 0.9 + Math.min(0.3, P.v / 80), 0, 0.15);
+    // ---- the boost ----
+    if (P.boosting && !this.boosting) this.play('boostOn', { gain: MIX.boost, rate: 0.95 + Math.random() * 0.1, send: 0.2 });
+    this.boosting = P.boosting;
+    this.flame.set(P.boosting ? MIX.flame : 0, 0.9 + Math.min(0.4, P.v / 120), 0, P.boosting ? 0.05 : 0.2);
+
+    // ---- the rival gets ahead ----
+    const rv = o.drones?.rival;
+    if (rv && !rv.won) {
+      const ahead = rv.s > P.s + 2;
+      this.tauntT = (this.tauntT || 0) - dt;
+      if (ahead && this.rivalBehind && this.tauntT <= 0) { const a = this.at(rv.g?.position); this.play('taunt', { gain: MIX.taunt * Math.max(0.5, a.gain), pan: a.pan }); this.tauntT = TAUNT_COOL; }
+      this.rivalBehind = rv.s < P.s - 2 ? true : ahead ? false : this.rivalBehind;
+    }
+
+    // ---- the nearest burning wreck ----
+    let fireG = 0, fireP = 0;
+    const heat = (pos) => { const a = this.at(pos); const d = Math.hypot(pos.x - this.cam.position.x, pos.z - this.cam.position.z); if (d < FIRE_R && a.gain * (1 - d / FIRE_R) > fireG) { fireG = a.gain * (1 - d / FIRE_R); fireP = a.pan; } };
+    if (this.cam) {
+      for (const f of o.fires?.live || []) heat(f.obj.getWorldPosition(this.tmp || (this.tmp = f.obj.position.clone())));
+      for (const h of o.drones?.debris || []) if (h.burn > 0 && h.obj) heat(h.obj.position);
+    }
+    this.fire.set(MIX.fire * Math.min(1, fireG * 1.5), 1, fireP, 0.15);
+
+    // ---- in a tunnel: the hollow draught and drips ----
+    const roof = o.roof || 0;
+    this.cave.set(MIX.cave * roof, 0.55, 0, 0.3);
+    if (roof > 0.6 && (this.dripT = (this.dripT ?? 1) - dt) <= 0) {
+      this.dripT = DRIP_EVERY[0] + Math.random() * (DRIP_EVERY[1] - DRIP_EVERY[0]);
+      this.play('drip', { gain: MIX.drip * (0.5 + Math.random() * 0.5), rate: 0.8 + Math.random() * 0.5, pan: Math.random() * 1.6 - 0.8, send: 0.9 });
+    }
+
+    // ---- RACE: the two nearest other riders' engines ----
+    const rs = [];
+    for (const b of o.riders || []) { const a = this.at(b.root.position); if (a.gain > 0.01) rs.push({ b, a }); }
+    rs.sort((p, q) => q.a.gain - p.a.gain);
+    this.riders.forEach((voice, i) => {
+      const e = rs[i];
+      if (!e) return voice.set(0);
+      const top = e.b.boostTop || 50;
+      let g = 0;
+      while (g < GEARS.length - 1 && e.b.v > GEARS[g] * top * 0.97) g++;
+      const rpm = Math.max(0.1, Math.min(1, e.b.v / (GEARS[g] * top)));
+      voice.set(MIX.riders * e.a.gain, (IDLE_HZ + (RED_HZ - IDLE_HZ) * rpm) / 30, e.a.pan, 0.08);
+    });
+
+    // ---- the clock running out ----
+    const left = o.timeLeft;
+    if (left !== undefined && left !== null && left > 0 && left < CLOCK_WARN) {
+      const step = left < 5 ? 0.5 : 1;
+      const k = Math.ceil(left / step);
+      if (k !== this.clockK) { this.clockK = k; this.play('clock', { gain: MIX.clock, rate: left < 5 ? 1.3 : 1, bus: this.ui, send: 0 }); }
+    } else this.clockK = null;
+
     if (W && (W.strikes || 0) !== this.strikes) {
       if (W.strikes > this.strikes) this.play('thunder', { gain: MIX.thunder * (1 - 0.6 * tun), rate: 0.85 + Math.random() * 0.25, delay: 0.05 + Math.random() * 0.3, send: 0.4 });
       this.strikes = W.strikes || 0;

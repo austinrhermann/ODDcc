@@ -69,7 +69,7 @@ const KNEE_GAP = 0.04; // m the outside knee keeps out past where it sits uprigh
 // six gears, for the engine's sound and a stutter in the pull at each change up: the share of the
 // boost top speed each gear revs out at (normal top speed cruises in fifth; a full boost hits the
 // rev limiter in sixth)
-const GEARS = [0.16, 0.28, 0.41, 0.55, 0.76, 1.0];
+export const GEARS = [0.16, 0.28, 0.41, 0.55, 0.76, 1.0];
 const SHIFT_UP = 0.97; // share of a gear's top the bike changes up at
 const SHIFT_DOWN = 0.8; // ...and down, as a share of the gear below's top
 const SHIFT_T = 0.3; // s each change up takes: the drive cuts and the rider lurches

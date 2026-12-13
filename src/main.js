@@ -62,6 +62,7 @@ const persist = () => localStorage.setItem('oddcc.save.v1', JSON.stringify(save)
 
 let assets, world, player, drones, hud, boostFlame, race, weather;
 let tunnelDark = 0; // 0 open sky .. 1 inside a tunnel or the handlebar view
+let roofK = 0; // 0 open sky .. 1 under a tunnel's roof (for its sound)
 const WET_GRIP = 0.16; // share of cornering grip lost on a soaked road
 let state = 'loading';
 let L = null;
@@ -345,6 +346,7 @@ function endRun(kind) {
   pendingEnd = kind;
   endTimer = kind === 'done' ? 16 : 1.3;
   if (kind === 'done') {
+    sfx.cue(raceMode ? 'finish' : 'deliver');
     // delivered: hand the bike to the autopilot and lift the camera into the closing shot
     $('touch').classList.add('hidden');
     input.releaseStick();
@@ -377,6 +379,7 @@ function finishEnd() {
     ].map(([k, v]) => `<span class="mega-run">${megaWords(k)}</span><span class="mega-run">${megaWords(`${v >= 0 ? '+' : ''}${v}`)}</span>`).join('') +
       `<span class="mega-run total">${megaWords('Paid')}</span><span class="mega-run total">${megaWords(`${total} cr`)}</span>`;
     show('done');
+    sfx.cue('payout');
     state = 'done';
   } else {
     const msg = {
@@ -411,7 +414,11 @@ function loop(now) {
   if (state === 'podium' && raceMode && net?.isHost) race.tickBots(dt);
   // the music builds over the ride, from the top of the on-ramp to the delivery; menus get the groove
   const riding = L && (state === 'play' || state === 'paused');
-  sfx.update(state === 'play' && !!L, { player, cam: rig.cam, drones, weather, tunnel: tunnelDark, dt });
+  sfx.update(state === 'play' && !!L, {
+    player, cam: rig.cam, drones, weather, tunnel: tunnelDark, roof: roofK, dt, fires: world?.fires,
+    riders: raceMode ? [...race.ghosts.values()].map((g) => g.bike) : null,
+    timeLeft: L && !raceMode && !opening && !pendingEnd ? L.timeLimit - t : null,
+  });
   music.update(riding ? 'ride' : 'menu', riding ? (player.s - L.rampUpS) / (L.exitS - L.rampUpS) : 0, state === 'paused');
   if (!L || !['play', 'paused', 'dead', 'done'].includes(state)) return;
 
@@ -556,6 +563,7 @@ function step(dt) {
   // whenever the view is in first person the world goes tunnel-dark, sky included, so the
   // portals and the way out never show open sky; it brightens as the camera lifts back out
   tunnelDark = Math.max(tunnelK, fpvK); // applied with the weather in loop()
+  roofK = tunnelK;
   player.grip = 1 - WET_GRIP * weather.wet;
 
   if (!pendingEnd) {
@@ -726,6 +734,7 @@ function tickCountdown(dt) {
   if (countdown > 0) { countdown -= dt; txt = countdown > 0 ? String(Math.ceil(countdown)) : 'GO'; }
   else if (goT > 0) { goT -= dt; txt = goT > 0 ? 'GO' : ''; }
   if (txt === shownCount) return;
+  if (txt) sfx.cue(txt === 'GO' ? 'go' : 'count');
   shownCount = txt;
   countdownEl.classList.toggle('hidden', !txt);
   if (txt) setMega(countdownEl, txt);
