@@ -27,7 +27,7 @@ const TRACKS = [
       [B_AT + 32 * BAR_B, 8 * BAR_B, BAR_B], // B3: the peak, for the run to the off-ramp
     ],
     outro: [B_AT + 40 * BAR_B, 2.884, BAR_B], // part B's last bar and the decay after it
-    at: [0, 0.14, 0.3, 0.45, 0.62, 0.8],
+    at: [0, 0.1, 0.2, 0.32, 0.45, 0.6], // the peak from 60% of the ride
   },
   {
     // Race Line Break, cut from the owner's mp3 at its first downbeat (0.022 s): 174 BPM, three
@@ -36,7 +36,7 @@ const TRACKS = [
     url: 'assets/music/race_line_break.m4a',
     loops: [[0, 16 * BAR_R, BAR_R], [16 * BAR_R, 16 * BAR_R, BAR_R], [32 * BAR_R, 16 * BAR_R, BAR_R], [48 * BAR_R, 16 * BAR_R, BAR_R]],
     outro: [64 * BAR_R, 1.746, BAR_R],
-    at: [0, 0.22, 0.45, 0.68],
+    at: [0, 0.2, 0.4, 0.6], // the bright section from 60%
   },
 ];
 const OUT = -1; // the loop index that means a track's ending
