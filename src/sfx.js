@@ -13,9 +13,9 @@ const REF_D = 14; // m: a sound this far from the camera plays at full level
 const FAR = 160; // m: past this, nothing
 // how loud each sound sits in the mix (0..1, before the SFX slider)
 const MIX = {
-  engine: 0.5, tyre: 0.32, scrape: 0.4, bash: 0.85, debris: 0.6, land: 0.5, shift: 0.4,
+  engine: 0.45, tyre: 0.32, scrape: 0.4, bash: 0.85, debris: 0.6, land: 0.5, shift: 0.8,
   drone: 0.3, rival: 0.18, beep: 0.16, crasher: 0.5, boom: 1, thunder: 0.65, rain: 0.32, wind: 0.22, rush: 0.16, spray: 0.2,
-  thief: 0.45, ui: 0.21, boost: 0.5, flame: 0.18, fall: 0.5, rivalHit: 0.4, taunt: 0.35, riders: 0.18,
+  thief: 0.45, ui: 0.21, boost: 0.5, flame: 0.18, fall: 0.5, rivalHit: 0.4, taunt: 0.35, riders: 0.36,
   count: 0.45, finish: 0.5, coin: 0.35, fire: 0.3, cave: 0.25, drip: 0.25, slam: 0.9, clock: 0.35,
 };
 const ECHO_S = 0.19, ECHO_FB = 0.42; // s between a tunnel's echoes, and how much of each comes back

@@ -66,13 +66,16 @@ const LOOK_IN = 0.55; // how far the head turns to look through the bend
 const KNEE_OUT = 0.22; // rad the inside knee opens at full lean
 const RAMP_CATCH = 1.375; // m either side of a ramp's centre that launches you (follows the slab's width)
 const KNEE_GAP = 0.04; // m the outside knee keeps out past where it sits upright, at full lean
-// a four-speed box, for the engine's sound and a jolt at each change up: the share of the route's
+// a five-speed box, for the engine's sound and a jolt at each change up: the share of the route's
 // normal top speed (vmax) each gear revs out at. First to third are changed by the real speed, third
-// carrying the bike up to top speed; fourth comes in there after CRUISE_SHIFT s on the gas (the
-// speed can't call for it) and cruises at about 70% of the revs. The boost never changes up, and
-// held past KICKDOWN it drops a gear and onto the rev limiter
-export const GEARS = [0.4, 0.72, 1.12, 1.45];
+// carrying the bike up to top speed; fourth and fifth are very tall, each coming in after
+// CRUISE_SHIFT s at top speed (the speed can't call for them) and each adding a little top speed
+// (`TALL_TOP`), so fifth cruises 5% faster. The boost never changes up, and held past KICKDOWN it
+// drops a gear and onto the rev limiter
+export const GEARS = [0.4, 0.72, 1.12, 1.35, 1.6];
+const TALL_TOP = [0, 0, 0, 0.025, 0.05]; // share of vmax each gear adds to the top speed
 const CRUISE_FROM = 2; // from third, the next change waits CRUISE_SHIFT s at top speed
+const CRUISE_DROP = 0.9; // share of vmax below which the tall gears change back down
 const CRUISE_SHIFT = 5; // s held in each top-speed gear before the next
 const KICKDOWN = 1; // s of boost before the bike drops a gear
 const CORNER_SHIFT = 0.25; // s of hard cornering before it drops a gear
@@ -408,7 +411,7 @@ export class Player {
     const throttle = input.gas || this.boosting;
 
     // ---- longitudinal ----
-    const vmax = (this.boosting ? this.boostTop : this.vmax) + this.boost;
+    const vmax = (this.boosting ? this.boostTop : this.vmax * (1 + TALL_TOP[this.gear])) + this.boost;
     let acc = 0;
     if (this.boosting) acc += 22 * (1 - this.v / vmax) + 4;
     else if (this.v > vmax + 0.5) acc -= 4 + (this.v - vmax) * 0.3; // easing back down once the boost is spent
@@ -454,7 +457,7 @@ export class Player {
       // (a sudden jump in speed, a respawn or a skipped opening, runs up through the gears unheard)
       if (throttle && this.gearT > 0.3) { this.shiftT = SHIFT_T; this.emit('shift', { gear: this.gear }); }
       this.gearT = 0;
-    } else if (this.gear > 0 && this.v < GEARS[this.gear - 1] * top * SHIFT_DOWN) { this.gear--; this.gearT = 0; }
+    } else if (this.gear > 0 && this.v < (this.gear > CRUISE_FROM ? CRUISE_DROP * top : GEARS[this.gear - 1] * top * SHIFT_DOWN)) { this.gear--; this.gearT = 0; }
     this.gearT += dt;
     // revs: the road speed over the gear's top (past 1: the limiter)
     let rpm = this.v / (GEARS[this.gear] * top);
