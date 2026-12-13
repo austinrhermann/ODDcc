@@ -66,11 +66,14 @@ const LOOK_IN = 0.55; // how far the head turns to look through the bend
 const KNEE_OUT = 0.22; // rad the inside knee opens at full lean
 const RAMP_CATCH = 1.375; // m either side of a ramp's centre that launches you (follows the slab's width)
 const KNEE_GAP = 0.04; // m the outside knee keeps out past where it sits upright, at full lean
-// five gears, for the engine's sound and a jolt at each change up, changed by the bike's real speed:
-// the share of the route's normal top speed (vmax) each gear revs out at. Four take it up to top
-// speed; fifth is an overdrive it changes into there, so tall the revs sit in the bottom third. The
-// boost never changes up, and held past KICKDOWN it drops back to fourth and onto the rev limiter
-export const GEARS = [0.3, 0.55, 0.8, 1.0, 3.4];
+// six gears, for the engine's sound and a jolt at each change up: the share of the route's normal
+// top speed (vmax) each gear revs out at. Four take it up to top speed, changed by the real speed;
+// two more are changed through at top speed, each after CRUISE_SHIFT s on the gas (the speed can't
+// call for them), sixth an overdrive with the revs at half throttle. The boost never changes up,
+// and held past KICKDOWN it drops a gear and onto the rev limiter
+export const GEARS = [0.3, 0.55, 0.8, 1.0, 1.15, 2.0];
+const CRUISE_FROM = 4; // the first of the top-speed gears (fifth)
+const CRUISE_SHIFT = 5; // s held in each top-speed gear before the next
 const KICKDOWN = 1; // s of boost before the bike drops a gear
 const CORNER_SHIFT = 0.25; // s of hard cornering before it drops a gear
 const CORNER_HOLD = 0.8; // s it holds the lower gear after the corner
@@ -444,7 +447,9 @@ export class Player {
     const down = () => { this.gear--; this.gearT = 0; this.emit('downshift', { gear: this.gear }); };
     if (this.gear > 0 && this.cornerT > CORNER_SHIFT && !this.cornerDown) { this.cornerDown = true; this.holdT = CORNER_HOLD; down(); }
     else if (this.gear > 0 && this.boostT > KICKDOWN && !this.kicked) { this.kicked = true; down(); }
-    else if (this.gear < GEARS.length - 1 && this.v > GEARS[this.gear] * top * SHIFT_UP && !air && !this.boosting && this.holdT <= 0) {
+    else if (this.gear < GEARS.length - 1 && !air && !this.boosting && this.holdT <= 0 &&
+      (this.v > GEARS[this.gear] * top * SHIFT_UP ||
+        (this.gear >= CRUISE_FROM && throttle && this.gearT >= CRUISE_SHIFT && this.v > top * SHIFT_UP))) {
       this.gear++;
       // (a sudden jump in speed, a respawn or a skipped opening, runs up through the gears unheard)
       if (throttle && this.gearT > 0.3) { this.shiftT = SHIFT_T; this.emit('shift', { gear: this.gear }); }
