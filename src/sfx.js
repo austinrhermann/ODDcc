@@ -13,9 +13,9 @@ const REF_D = 14; // m: a sound this far from the camera plays at full level
 const FAR = 160; // m: past this, nothing
 // how loud each sound sits in the mix (0..1, before the SFX slider)
 const MIX = {
-  engine: 0.34, tyre: 0.32, scrape: 0.4, bash: 0.85, debris: 0.6, land: 0.5, shift: 0.35,
+  engine: 0.48, tyre: 0.32, scrape: 0.4, bash: 0.85, debris: 0.6, land: 0.5, shift: 0.5,
   drone: 0.3, rival: 0.18, beep: 0.16, crasher: 0.5, boom: 1, thunder: 0.65, rain: 0.32, wind: 0.22, rush: 0.16, spray: 0.2,
-  thief: 0.45, ui: 0.35, boost: 0.5, flame: 0.22, fall: 0.5, rivalHit: 0.4, taunt: 0.35, riders: 0.22,
+  thief: 0.45, ui: 0.21, boost: 0.5, flame: 0.22, fall: 0.5, rivalHit: 0.4, taunt: 0.35, riders: 0.22,
   count: 0.45, finish: 0.5, coin: 0.35, fire: 0.3, cave: 0.25, drip: 0.25, slam: 0.9, clock: 0.35,
 };
 const FIRE_R = 45; // m: burning wrecks are heard from this close
@@ -25,6 +25,7 @@ const CLOCK_WARN = 10; // s left on the clock when it starts ticking (twice a se
 const BIG_AIR = 0.55; // s in the air that makes a landing a slam
 // engine: Hz of the firing pulses at idle and at the limiter, and the limiter's chop
 const IDLE_HZ = 24, RED_HZ = 185, LIMIT_HZ = 17;
+const LIMIT_LEVEL = 0.71; // the engine's level on the limiter, against the rest of its range (it was made 40% louder, the limiter not)
 const AIR_REV = 0.12; // s in the air before the engine bounces off the limiter
 
 // ---------------- sample making ----------------
@@ -624,18 +625,19 @@ export class Sfx {
     let want = Math.max(0.1, P.rpm || 0);
     if (P.v < 4 && P.throttle) want = Math.max(want, 0.5); // revving at a standstill
     if (this.airT > AIR_REV) want = 1.02; // the back wheel spins free in the air
-    const fall = P.shiftT > 0 ? 16 : 6;
+    // off the limiter (boost let go, wheels back on the road) the revs drop at once
+    const fall = P.shiftT > 0 ? 16 : this.limit ? 30 : 6;
     this.rpm += (want - this.rpm) * Math.min(1, dt * (want > this.rpm ? 9 : fall));
-    const limit = this.rpm > 0.99 && (P.throttle || this.airT > AIR_REV);
+    const limit = this.limit = this.airT > AIR_REV || (P.boosting && this.rpm > 0.99);
     const hz = IDLE_HZ + (RED_HZ - IDLE_HZ) * Math.min(1, this.rpm);
     const x = Math.min(1, Math.max(0, (hz - 55) / 55));
-    const lvl = MIX.engine * (0.45 + 0.35 * this.thr + 0.2 * this.rpm) * (P.falling ? 0.5 : 1);
+    const lvl = MIX.engine * (0.45 + 0.35 * this.thr + 0.2 * this.rpm) * (P.falling ? 0.5 : 1) * (limit ? LIMIT_LEVEL : 1);
     this.lo.set(1 - x * x, hz / 30, 0, 0.03);
     this.hi.set(1 - (1 - x) * (1 - x), hz / 90, 0, 0.03);
-    this.eng.gain.setTargetAtTime(lvl, t, 0.04);
+    this.eng.gain.setTargetAtTime(lvl, t, limit ? 0.04 : 0.02);
     this.engF.frequency.setTargetAtTime(700 + 2600 * this.thr + 1800 * this.rpm, t, 0.05);
-    this.limG.gain.setTargetAtTime(limit ? lvl * 0.55 : 0, t, 0.02);
-    this.limP.gain.setTargetAtTime(limit ? 0.05 * hz / 60 * PITCH : 0, t, 0.02);
+    this.limG.gain.setTargetAtTime(limit ? lvl * 0.55 : 0, t, 0.01);
+    this.limP.gain.setTargetAtTime(limit ? 0.05 * hz / 60 * PITCH : 0, t, 0.01);
     this.engSend.gain.setTargetAtTime(0.06 + 0.4 * tun, t, 0.2);
 
     // ---- tyres and the barrier ----
