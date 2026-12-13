@@ -378,8 +378,8 @@ export class Hud {
         Rp.push([F.pos.x + F.right.x * w, F.pos.z + F.right.z * w]);
       }
       band(Lp, Rp, 1);
-      // holes through the deck, as black bites out of it
-      g.fillStyle = '#000';
+      // holes through the deck, in red: what to steer round
+      g.fillStyle = RED;
       for (const gp of L.gaps || []) {
         if (gp.s1 < s0 || gp.s0 > s1) continue;
         g.beginPath();
