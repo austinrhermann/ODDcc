@@ -69,9 +69,9 @@ const KNEE_GAP = 0.04; // m the outside knee keeps out past where it sits uprigh
 // six gears, for the engine's sound and a jolt at each change up: the share of the route's normal
 // top speed (vmax) each gear revs out at. Four take it up to top speed, changed by the real speed;
 // two more are changed through at top speed, each after CRUISE_SHIFT s on the gas (the speed can't
-// call for them), sixth an overdrive with the revs at half throttle. The boost never changes up,
+// call for them), sixth an overdrive cruising at about 70% of the revs. The boost never changes up,
 // and held past KICKDOWN it drops a gear and onto the rev limiter
-export const GEARS = [0.3, 0.55, 0.8, 1.0, 1.15, 2.0];
+export const GEARS = [0.3, 0.55, 0.8, 1.0, 1.15, 1.45];
 const CRUISE_FROM = 4; // the first of the top-speed gears (fifth)
 const CRUISE_SHIFT = 5; // s held in each top-speed gear before the next
 const KICKDOWN = 1; // s of boost before the bike drops a gear
