@@ -530,6 +530,7 @@ function step(dt) {
     switch (ev.type) {
       // the world tells the story: no pop-up text during the ride
       case 'crash': rig.shake = 1; drones.impactFx(player, -Math.sign(player.kick) * 0.5, 1); break;
+      case 'shift': rig.shake = Math.max(rig.shake, 0.18); break; // the jolt of the gear going in
       case 'bump': rig.shake = Math.max(rig.shake, 0.35); drones.impactFx(player, -Math.sign(player.kick), 0.6); break;
       case 'fall': rig.shake = 0.5; break;
       case 'latched': rig.shake = Math.max(rig.shake, 0.35); break;

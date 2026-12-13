@@ -24,7 +24,7 @@ const TAUNT_COOL = 8; // s: the rival's taunt at most this often
 const CLOCK_WARN = 10; // s left on the clock when it starts ticking (twice a second under 5)
 const BIG_AIR = 0.55; // s in the air that makes a landing a slam
 // engine: Hz of the firing pulses at idle and at the limiter, and the limiter's chop
-const IDLE_HZ = 24, RED_HZ = 185, LIMIT_HZ = 17;
+const IDLE_HZ = 24, RED_HZ = 215, LIMIT_HZ = 17;
 const LIMIT_LEVEL = 0.71; // the engine's level on the limiter, against the rest of its range (it was made 40% louder, the limiter not)
 const AIR_REV = 0.12; // s in the air before the engine bounces off the limiter
 

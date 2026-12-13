@@ -66,22 +66,23 @@ const LOOK_IN = 0.55; // how far the head turns to look through the bend
 const KNEE_OUT = 0.22; // rad the inside knee opens at full lean
 const RAMP_CATCH = 1.375; // m either side of a ramp's centre that launches you (follows the slab's width)
 const KNEE_GAP = 0.04; // m the outside knee keeps out past where it sits upright, at full lean
-// six gears, for the engine's sound and a stutter in the pull at each change up: the share of the
-// route's normal top speed (vmax) each gear revs out at. From a standstill on full gas the changes come about a
-// second apart and the bike cruises in sixth; the boost never changes up, so it runs into the rev
-// limiter within a moment, and held on it kicks down a gear
-export const GEARS = [0.5, 0.78, 0.92, 0.985, 1.01, 1.12];
-const RPM_SHIFTED = 0.55; // revs just after a change up (0..1 of the limiter)
+// eight gears, for the engine's sound and a jolt at each change up: the share of the route's normal
+// top speed (vmax) each gear revs out at. The top three are all reached at cruising speed, one
+// GEAR_TIME after another, and eighth is what the boost runs up against: it never changes up, so it
+// hits the rev limiter within a moment, and held on it kicks down a gear
+export const GEARS = [0.5, 0.78, 0.92, 0.985, 1.0, 1.01, 1.02, 1.3];
+const RPM_SHIFTED = 0.45; // revs just after a change up (0..1 of the limiter)
+const REV_CURVE = 1.4; // >1: the revs climb slowly at first, then hard up to the change
 const KICKDOWN = 1; // s of boost before the bike drops a gear
-const GEAR_TIME = 3; // s on the gas each gear is held before the next, however quick the bike gets up to speed
+const GEAR_TIME = 6; // s on the gas each gear is held before the next, however quick the bike gets up to speed
 const CORNER_SHIFT = 0.25; // s of hard cornering before it drops a gear
 const CORNER_HOLD = 0.8; // s it holds the lower gear after the corner
 const SHIFT_UP = 0.97; // share of a gear's top the bike changes up at
 const SHIFT_DOWN = 0.8; // ...and down, as a share of the gear below's top
 const SHIFT_T = 0.4; // s each change up takes: the drive cuts and the rider lurches
 const SHIFT_PULL = 0.25; // share of the acceleration left while it does
-const SHIFT_LURCH = 0.32; // rad the rider rocks forward over the tank at the change
-const SHIFT_DIP = 0.036; // rad the nose dips
+const SHIFT_LURCH = 0.96; // rad the rider rocks forward over the tank at the change
+const SHIFT_DIP = 0.108; // rad the front kicks up
 const TUCK = 0.16; // rad the rider folds down over the tank at top speed (more boosting)
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const _lw = new THREE.Vector3(), _ld = new THREE.Vector3(), _lr = new THREE.Vector3();
@@ -466,9 +467,9 @@ export class Player {
     // to the gear the speed wants, they climb with the time in the gear instead
     const hi = GEARS[this.gear] * top, lo = this.gear ? GEARS[this.gear - 1] * top * SHIFT_UP : 0;
     let rpm = this.gear ? RPM_SHIFTED + (1 - RPM_SHIFTED) * (this.v - lo) / (hi - lo) : this.v / hi;
-    if (this.lag && !this.boosting) rpm = (this.gear ? RPM_SHIFTED : Math.min(rpm, RPM_SHIFTED)) + (1 - RPM_SHIFTED) * Math.min(0.97, this.gearT / GEAR_TIME);
+    if (this.lag && !this.boosting) rpm = (this.gear ? RPM_SHIFTED : Math.min(rpm, RPM_SHIFTED)) + (1 - RPM_SHIFTED) * Math.min(1, this.gearT / GEAR_TIME) ** REV_CURVE;
     // only the boost and the air take it onto the limiter
-    if (!this.boosting) rpm = Math.min(rpm, this.holdT > 0 ? 0.96 : 0.98);
+    if (!this.boosting) rpm = Math.min(rpm, this.holdT > 0 ? 0.96 : 1);
     this.rpm = Math.max(0, Math.min(1.05, rpm));
     this.braking = input.brake && this.v > 5;
     this.boost = Math.max(0, this.boost - dt * 2.2);
@@ -997,7 +998,7 @@ export class Player {
     if (this.crashT > 0) roll += Math.sin(this.crashT * 30) * 0.25 * this.crashT;
     this.lean.rotation.z = roll;
     const jolt = this.shiftT > 0 ? Math.sin(Math.PI * this.shiftT / SHIFT_T) : 0; // a gear change
-    this.pivot.rotation.x = -this.wheelie + jolt * SHIFT_DIP;
+    this.pivot.rotation.x = -this.wheelie - jolt * SHIFT_DIP; // the front kicks up as the gear bites (a dip would sink the front wheel into the road)
     if (this.rigOk) this.ride(roll);
 
     const step = Math.min((this.v * dt) / WHEEL_R, WHEEL_MAX_STEP);
