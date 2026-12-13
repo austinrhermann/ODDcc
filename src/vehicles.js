@@ -3,120 +3,51 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { toonify } from './materials.js';
 import { WRECK_SCALE } from './track.js';
 import { mulberry32 } from './rng.js';
-import { bristles, blob, shape, dry, streaks, jitter } from './litter.js';
+import { bristles, blob, dry } from './litter.js';
 
-// The abandoned traffic, after the cars in REF cars_Highway: 80s saloons, an estate, a hatchback,
-// muscle coupes, a camper van, a compact pickup, a flatbed, a rollback and a cab-over box truck.
-// Built from extruded side profiles (with wheel arches), jittered and faceted so the edges read
-// hand-made, and painted with brushwork: weathered paint, rust, grime and moss creeping up from
-// the road. No badges or makers' marks. All vehicles share one atlas and one material.
+// The abandoned traffic: GGBot's "PSX Style Cars" (August 2023), packed by tools/build_cars.py into
+// public/assets/cars (cars.json, the triangles; cars.png, every paint in one atlas). The pack's two
+// 1930s cars are left out. Each skin is weathered here before it's used (dirt splashed up, rust
+// breaking through, moss, sun-faded paint) and the toon shader lays its world-space moss and drips
+// over that, as on everything else. All wrecks share one atlas and one material, with the moss pool
+// and the weeds round them (`overgrowth`) painted into the same atlas.
 // Every model is long along +z (nose at +z), wide along x, sitting on y = 0.
 
-const COLS = 8, ROWS = 5, CELL = 128;
-
-// abandoned paint, a little faded: from the REF photos
-const PAINTS = {
-  silver: '#9a9c98', grey: '#5f6163', black: '#2b2b2c', white: '#d4cfc2', cream: '#c9bb96', beige: '#ad9873',
-  lightblue: '#8ea2ae', blue: '#33507a', red: '#a63b2d', maroon: '#6a2c27', orange: '#b45a2b', sage: '#878b70', teal: '#3d7d79',
+// m per unit of the pack: its saloons are ~6 units long, ~4.6 m real
+const PACK_SCALE = 0.75;
+// each wreck type: the pack model, its scale over PACK_SCALE, and its paints (atlas cells by index)
+const TYPES = {
+  wagon: { car: 'car1' },
+  saloon: { car: 'car2' },
+  hatch: { car: 'car3' },
+  sedan: { car: 'car5', k: 0.88 }, // a long 70s saloon, brought down to the others' length
+  police: { car: 'police', k: 0.88 },
+  taxi: { car: 'taxi', k: 0.88 },
+  shell: { car: 'car6' }, // already stripped and rusted through
+  van: { car: 'car4' },
+  stepvan: { car: 'car8' },
+  boxvan: { car: 'car8', k: 1.42 }, // the step van grown to a box truck, for the truck class
 };
+// how a hazard's size class is filled, and the low ones a ramp slab can lean on
+const CLASSES = {
+  car_sedan: { wagon: 2, saloon: 3, hatch: 2, sedan: 2, police: 0.6, taxi: 0.6, shell: 1.2 },
+  car_suv: { van: 2, stepvan: 1, wagon: 1 },
+  truck: { boxvan: 1 },
+};
+const RAMP = { car_sedan: { saloon: 1, sedan: 1, wagon: 1 }, car_suv: { van: 1 }, truck: { sedan: 1 } };
+
+// weathering painted over every skin: counts per 128 px skin
+const SKIN_DIRT = 9, SKIN_RUST = 5, SKIN_MOSS = 5, SKIN_FADE = 0.18; // FADE: share of grey mixed into the paint
 const MOSS = ['#4b4a28', '#6d6530', '#2b2f22', '#7a6b32'];
 const RUST = ['#7a3a22', '#a5552c', '#55291a'];
 
-function fill(g, col) { g.globalAlpha = 1; g.fillStyle = col; g.fillRect(0, 0, CELL, CELL); }
-function shade(hex, k) { return '#' + new THREE.Color(hex).multiplyScalar(k).getHexString(); }
+let pack = null;
+/** The packed cars (assets.js loads them): { json, img }. */
+export function useCars(cars) { pack = cars; }
 
-/** Rough dark brush along the swatch edge: every face it's mapped on gets an inked outline. */
-function ink(g, R, a = 0.75) {
-  const e = [[3, 3], [125, 4], [124, 125], [4, 124], [3, 3]];
-  for (let i = 0; i < 4; i++) bristles(g, R, [e[i], [(e[i][0] + e[i + 1][0]) / 2 + (R() - 0.5) * 4, (e[i][1] + e[i + 1][1]) / 2 + (R() - 0.5) * 4], e[i + 1]], 5, '#1b1c19', a);
-}
-
-/** Dirt splashed up from the road, rust breaking through and moss creeping over the paint. */
-function weather(g, R, rust = 1, moss = 1) {
-  for (let i = 0; i < 10; i++) bristles(g, R, [[R() * 128, 128], [R() * 128, 104 - R() * 20]], 6 + R() * 8, '#4e4636', 0.35 + R() * 0.3);
-  for (let i = 0; i < Math.round(3 * rust); i++) {
-    const x = 10 + R() * 108, y = 70 + R() * 50;
-    blob(g, R, x, y, 6 + R() * 10, 4 + R() * 7, RUST[i % 3], R() * 3, 0.85);
-    blob(g, R, x, y, 3 + R() * 4, 2 + R() * 3, RUST[2], 0, 0.9);
-  }
-  for (let i = 0; i < Math.round(4 * moss); i++) {
-    const x = R() * 128, y = R() < 0.6 ? 100 + R() * 28 : R() * 30;
-    blob(g, R, x, y, 7 + R() * 12, 5 + R() * 8, MOSS[i % 4], R() * 3, 0.9);
-  }
-  for (let i = 0; i < 5; i++) bristles(g, R, [[R() * 128, R() * 128], [R() * 128, R() * 128]], 1.2, '#e0dccf', 0.35);
-}
-
-function bodySwatch(col) {
-  return (g, R) => {
-    fill(g, col);
-    streaks(g, R, 10, [shade(col, 1.15), shade(col, 0.82), col], [6, 14], 0, [0.35, 0.6]);
-    bristles(g, R, [[0, 46], [128, 44]], 3, shade(col, 1.25), 0.6);
-    for (const x of [52, 80]) bristles(g, R, [[x, 40], [x + 1, 108]], 1.6, shade(col, 0.5), 0.7);
-    weather(g, R);
-    ink(g, R);
-  };
-}
-
-/** Window band: glass between pillars in the body colour, with the roof edge and sill. */
-function cabinSwatch(col) {
-  return (g, R) => {
-    fill(g, col);
-    shape(g, R, [[14, 20], [58, 18], [58, 108], [16, 110]], '#1e2622', 3);
-    shape(g, R, [[70, 18], [114, 20], [112, 108], [70, 110]], '#1e2622', 3);
-    for (const [a, b] of [[18, 60], [72, 112]]) {
-      bristles(g, R, [[a + 4, 30], [b - 10, 90]], 5, '#46554f', 0.55);
-      bristles(g, R, [[a + 12, 26], [b - 2, 70]], 2, '#6b7a72', 0.45);
-    }
-    // a crazed pane or two
-    for (let i = 0; i < 3; i++) {
-      const x = 20 + R() * 90, y = 30 + R() * 60;
-      for (let k = 0; k < 4; k++) bristles(g, R, [[x, y], [x + (R() - 0.5) * 40, y + (R() - 0.5) * 40]], 1, '#9aa59f', 0.6);
-    }
-    for (let i = 0; i < 3; i++) blob(g, R, R() < 0.5 ? 16 + R() * 10 : 104 + R() * 10, 96 + R() * 14, 8 + R() * 6, 5 + R() * 5, MOSS[i % 4], 0, 0.85);
-    ink(g, R);
-  };
-}
-
-const SWATCH = {};
-for (const [k, c] of Object.entries(PAINTS)) { SWATCH[`b_${k}`] = bodySwatch(c); SWATCH[`c_${k}`] = cabinSwatch(c); }
-Object.assign(SWATCH, {
-  // a wheel seen side-on, with the tread around it
-  tire(g, R) {
-    fill(g, '#1d1e1c');
-    blob(g, R, 64, 64, 36, 36, '#787c7a');
-    blob(g, R, 64, 64, 26, 26, '#4c4f4e');
-    for (let i = 0; i < 5; i++) { const a = i * 1.2566; blob(g, R, 64 + Math.cos(a) * 15, 64 + Math.sin(a) * 15, 3, 3, '#a2a5a2'); }
-    blob(g, R, 50, 80, 14, 9, RUST[0], 0.5, 0.7);
-    for (let x = 4; x < 128; x += 11) bristles(g, R, [[x, 0], [x + 4, 10]], 3, '#3a3b37', 0.8);
-  },
-  chrome(g, R) { fill(g, '#9fa3a1'); streaks(g, R, 10, ['#d6d8d4', '#5d605e', RUST[0]], [3, 9], 0); ink(g, R, 0.5); },
-  trim(g, R) { fill(g, '#262624'); streaks(g, R, 8, ['#3d3d39', '#161615'], [3, 9], 0); weather(g, R, 0.3, 0.6); },
-  head(g, R) { fill(g, '#cfc9ac'); streaks(g, R, 6, ['#8f8a74', '#ece6c8'], [3, 8], 0.6); ink(g, R, 0.9); },
-  tail(g, R) { fill(g, '#7c241c'); streaks(g, R, 5, ['#a8382a', '#4a1611'], [3, 8], 0); ink(g, R, 0.9); },
-  grille(g, R) {
-    fill(g, '#1d1e1c');
-    for (let y = 16; y < 120; y += 16) bristles(g, R, [[6, y], [122, y]], 5, '#6b6e6b', 0.8);
-    ink(g, R, 0.9);
-  },
-  deck(g, R) {
-    fill(g, '#8d918e');
-    for (let x = 0; x < 128; x += 16) bristles(g, R, [[x, 0], [x, 128]], 2, '#5c605d', 0.8);
-    weather(g, R, 1.5, 1.2);
-  },
-  wood(g, R) {
-    fill(g, '#6e5a42');
-    for (let x = 0; x < 128; x += 18) bristles(g, R, [[x, 0], [x + 2, 128]], 3, '#3e3226', 0.9);
-    streaks(g, R, 8, ['#86704f', '#54432f'], [3, 8], 1.57);
-    weather(g, R, 0.2, 1.5);
-  },
-  box(g, R) {
-    fill(g, '#cdc8ba');
-    for (let x = 6; x < 128; x += 10) bristles(g, R, [[x, 2], [x, 126]], 2.5, '#9f9a8d', 0.7);
-    for (let i = 0; i < 8; i++) { const x = R() * 128; bristles(g, R, [[x, 6], [x + 2, 40 + R() * 70]], 3 + R() * 4, RUST[i % 3], 0.5); }
-    weather(g, R, 1, 1.2);
-    ink(g, R);
-  },
-  rust(g, R) { fill(g, '#3a2a22'); streaks(g, R, 12, RUST, [3, 9], 0); },
+// the brushwork cells (overgrowth), one row above the car skins
+const CELL = 128, COLS = 8;
+const SWATCH = {
   // moss pooled on the road round a wreck, with ragged edges (alpha cut)
   pool(g, R) {
     for (let i = 0; i < 26; i++) {
@@ -133,206 +64,88 @@ Object.assign(SWATCH, {
       bristles(g, R, [[x, 128], [x + lean * 0.4, 128 - h * 0.5], [x + lean, 128 - h]], 3 + R() * 4, MOSS[Math.floor(R() * 4)], 1);
     }
   },
-});
+};
 const CELLS = Object.keys(SWATCH);
 
-let atlas = null;
+/** Age one 128 px skin in place: faded paint, road dirt, rust spots and moss. */
+function weatherSkin(g, R, x0, y0, s) {
+  g.save();
+  g.translate(x0, y0);
+  g.scale(s / 128, s / 128);
+  g.beginPath(); g.rect(0, 0, 128, 128); g.clip();
+  g.globalAlpha = SKIN_FADE; g.fillStyle = '#8a8676'; g.fillRect(0, 0, 128, 128); g.globalAlpha = 1;
+  for (let i = 0; i < SKIN_DIRT; i++) { const x = R() * 128, y = R() * 128; bristles(g, R, [[x, y], [x + (R() - 0.5) * 6, y + 6 + R() * 18]], 2 + R() * 4, '#4e4636', 0.25 + R() * 0.25); }
+  for (let i = 0; i < SKIN_RUST; i++) {
+    const x = R() * 128, y = R() * 128;
+    blob(g, R, x, y, 2 + R() * 6, 2 + R() * 4, RUST[i % 3], R() * 3, 0.75);
+    if (R() < 0.6) bristles(g, R, [[x, y], [x + (R() - 0.5) * 3, y + 5 + R() * 12]], 1.5, RUST[0], 0.6);
+  }
+  for (let i = 0; i < SKIN_MOSS; i++) blob(g, R, R() * 128, R() * 128, 2 + R() * 6, 2 + R() * 5, MOSS[i % 4], R() * 3, 0.8);
+  g.restore();
+}
+
+let atlas = null, carY = 0;
 function atlasTexture() {
   if (atlas) return atlas;
+  const J = pack.json;
+  carY = CELL;
   const c = document.createElement('canvas');
-  c.width = COLS * CELL;
-  c.height = ROWS * CELL;
+  c.width = Math.max(COLS * CELL, J.w);
+  c.height = CELL + J.h;
   const g = c.getContext('2d');
   CELLS.forEach((name, i) => {
     g.save();
-    g.translate((i % COLS) * CELL, Math.floor(i / COLS) * CELL);
-    g.beginPath();
-    g.rect(0, 0, CELL, CELL);
-    g.clip();
+    g.translate(i * CELL, 0);
+    g.beginPath(); g.rect(0, 0, CELL, CELL); g.clip();
     SWATCH[name](g, mulberry32(5000 + i * 131));
     g.restore();
   });
+  g.drawImage(pack.img, 0, carY);
+  // every skin aged (its pulled-out edge too, so it matches what's beside it)
+  const n = Math.round((J.w / J.cell) * (J.h / J.cell));
+  for (let k = 0; k < n; k++) {
+    const x = (k % J.cols) * J.cell, y = carY + Math.floor(k / J.cols) * J.cell;
+    weatherSkin(g, mulberry32(900 + k * 37), x, y, J.cell);
+  }
   atlas = new THREE.CanvasTexture(c);
   atlas.colorSpace = THREE.SRGBColorSpace;
+  atlas.magFilter = THREE.NearestFilter; // the pack's pixels stay hard, as on a PS1
   atlas.anisotropy = 4;
   return atlas;
 }
 
 function cellRect(name) {
-  const i = CELLS.indexOf(name), m = 6 / CELL;
-  const c = i % COLS, r = Math.floor(i / COLS);
-  return [(c + m) / COLS, 1 - (r + 1 - m) / ROWS, (1 - 2 * m) / COLS, (1 - 2 * m) / ROWS];
+  const i = CELLS.indexOf(name), m = 6 / CELL, H = CELL + pack.json.h, W = Math.max(COLS * CELL, pack.json.w);
+  return [(i * CELL + m * CELL) / W, 1 - (CELL - m * CELL) / H, (CELL - 2 * m * CELL) / W, (CELL - 2 * m * CELL) / H];
 }
-
-/** Faceted, non-indexed, box-projected into a swatch; faces that look straight up can take another
- * swatch (the roof of a cabin is paint, not glass). */
-function part(geo, cell, topCell = null) {
-  const g = geo.index ? geo.toNonIndexed() : geo;
-  for (const k of Object.keys(g.attributes)) if (k !== 'position') g.deleteAttribute(k);
-  g.computeVertexNormals();
-  g.computeBoundingBox();
-  const lo = g.boundingBox.min, sz = g.boundingBox.getSize(new THREE.Vector3()).max(new THREE.Vector3(1e-3, 1e-3, 1e-3));
-  const R0 = cellRect(cell), R1 = topCell ? cellRect(topCell) : R0;
-  const p = g.attributes.position, uv = new Float32Array(p.count * 2);
-  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), e = new THREE.Vector3();
-  for (let t = 0; t < p.count; t += 3) {
-    a.fromBufferAttribute(p, t); b.fromBufferAttribute(p, t + 1); c.fromBufferAttribute(p, t + 2);
-    n.subVectors(c, b).cross(e.subVectors(a, b)).normalize();
-    const ax = Math.abs(n.x), ay = Math.abs(n.y), az = Math.abs(n.z);
-    const [u0, v0, du, dv] = n.y > 0.9 ? R1 : R0;
-    for (let j = 0; j < 3; j++) {
-      const q = [a, b, c][j];
-      let s, r;
-      if (ay >= ax && ay >= az) { s = (q.x - lo.x) / sz.x; r = (q.z - lo.z) / sz.z; }
-      else if (ax >= az) { s = (q.z - lo.z) / sz.z; r = (q.y - lo.y) / sz.y; }
-      else { s = (q.x - lo.x) / sz.x; r = (q.y - lo.y) / sz.y; }
-      uv[(t + j) * 2] = u0 + s * du;
-      uv[(t + j) * 2 + 1] = v0 + r * dv;
-    }
-  }
-  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  return g;
-}
-
-/** Extrude a side profile ([z, y] points) across the width, centred on x = 0. */
-function extrude(pts, width, cell, topCell, k) {
-  const sh = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y)));
-  const b = 0.035;
-  const g = new THREE.ExtrudeGeometry(sh, { depth: width - 2 * b, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelSegments: 1, steps: 1, curveSegments: 4 });
-  g.rotateY(-Math.PI / 2).translate((width - 2 * b) / 2, 0, 0);
-  return part(jitter(g, 0.022, k, 0.016), cell, topCell);
-}
-
-/** The outline of the lower body: top line rear to front, then back along the sill with arches. */
-function bodyOutline(top, floor, wheels, R) {
-  const pts = [[top[0][0], floor], ...top, [top[top.length - 1][0], floor]];
-  const ar = R + 0.07;
-  for (const wz of [...wheels].sort((p, q) => q - p)) {
-    const a0 = Math.asin(THREE.MathUtils.clamp((floor - R) / ar, -1, 1));
-    for (let i = 0; i <= 6; i++) {
-      const a = a0 + (Math.PI - 2 * a0) * (i / 6);
-      pts.push([wz + ar * Math.cos(a), R + ar * Math.sin(a)]);
-    }
-  }
-  return pts;
-}
-
-const boxAt = (w, h, d, x, y, z, cell, k = 0, topCell = null) =>
-  part(jitter(new THREE.BoxGeometry(w, h, d).translate(x, y, z), 0.012, 40 + k), cell, topCell);
-
-function wheels(list, R, tw, out) {
-  for (const [x, z] of list) out.push(part(jitter(new THREE.CylinderGeometry(R, R, tw, 12, 1).rotateZ(Math.PI / 2).translate(x, R, z), 0.012, 60), 'tire'));
-}
-
-// side profiles, front at +z; numbers from the REF photos at real scale (metres)
-const TYPES = {
-  sedan: {
-    L: 4.6, W: 1.74, R: 0.31, floor: 0.36, axles: [-1.38, 1.42], paints: ['silver', 'grey', 'lightblue', 'beige', 'black', 'maroon'],
-    top: [[-2.3, 0.82], [-1.3, 0.9], [1.05, 0.88], [2.24, 0.78], [2.3, 0.6]],
-    cabin: [[-1.32, 0.86], [-0.95, 1.38], [0.42, 1.4], [1.1, 0.87]], cabW: 1.5, lamp: 0.66,
-  },
-  wagon: {
-    L: 4.75, W: 1.76, R: 0.31, floor: 0.36, axles: [-1.4, 1.45], paints: ['maroon', 'white', 'blue', 'beige'],
-    top: [[-2.37, 0.84], [1.1, 0.9], [2.3, 0.8], [2.37, 0.6]],
-    cabin: [[-2.34, 0.86], [-2.26, 1.42], [0.45, 1.44], [1.13, 0.88]], cabW: 1.52, lamp: 0.68, rack: true,
-  },
-  hatch: {
-    L: 3.9, W: 1.64, R: 0.29, floor: 0.34, axles: [-1.22, 1.24], paints: ['white', 'blue', 'red', 'lightblue'],
-    top: [[-1.95, 0.84], [1.22, 0.86], [1.9, 0.78], [1.95, 0.6]],
-    cabin: [[-1.92, 0.84], [-1.74, 1.38], [0.32, 1.4], [0.98, 0.87]], cabW: 1.42, lamp: 0.66,
-  },
-  coupe: {
-    L: 4.85, W: 1.82, R: 0.32, floor: 0.34, axles: [-1.45, 1.42], paints: ['orange', 'black', 'sage', 'red'],
-    top: [[-2.42, 0.82], [0.95, 0.82], [2.36, 0.72], [2.42, 0.56]],
-    cabin: [[-1.8, 0.8], [-1.0, 1.26], [0.15, 1.28], [0.92, 0.82]], cabW: 1.5, lamp: 0.62, scoop: true,
-  },
-  van: {
-    L: 4.6, W: 1.84, R: 0.34, floor: 0.4, axles: [-1.5, 1.45], paints: ['white', 'cream', 'teal', 'white'],
-    top: [[-2.3, 1.08], [2.24, 1.08], [2.33, 0.75]],
-    cabin: [[-2.3, 1.04], [-2.27, 1.93], [1.95, 1.95], [2.3, 1.45], [2.33, 1.04]], cabW: 1.8, lamp: 0.74, rack: true,
-  },
-  pickup: {
-    L: 4.6, W: 1.7, R: 0.33, floor: 0.42, axles: [-1.45, 1.45], paints: ['red', 'white', 'blue', 'red'],
-    top: [[-2.3, 0.98], [0.95, 0.99], [2.22, 0.92], [2.3, 0.62]],
-    cabin: [[-0.8, 0.96], [-0.74, 1.62], [0.25, 1.63], [0.92, 0.98]], cabW: 1.5, lamp: 0.75, bed: [-2.22, -0.88],
-  },
-  flatbed: {
-    L: 6.6, W: 2.0, R: 0.4, floor: 0.55, axles: [-1.7, 2.45], dual: true, paints: ['red', 'orange', 'white'],
-    top: [[0.75, 1.2], [1.8, 1.22], [2.45, 1.18], [3.25, 1.06], [3.3, 0.62]], start: 0.75,
-    cabin: [[0.78, 1.18], [0.85, 2.0], [1.85, 2.02], [2.38, 1.2]], cabW: 1.8, lamp: 0.85, deck: 'wood',
-  },
-  rollback: {
-    L: 7.2, W: 2.1, R: 0.42, floor: 0.58, axles: [-1.9, 2.75], dual: true, paints: ['white', 'red', 'cream'],
-    top: [[1.0, 1.24], [2.0, 1.26], [2.7, 1.2], [3.55, 1.08], [3.6, 0.64]], start: 1.0,
-    cabin: [[1.03, 1.22], [1.1, 2.06], [2.1, 2.08], [2.65, 1.24]], cabW: 1.85, lamp: 0.88, deck: 'deck', tilt: 0.11,
-  },
-  boxtruck: {
-    L: 7.4, W: 2.36, R: 0.48, floor: 0.62, axles: [-2.3, 2.85], dual: true, paints: ['blue', 'beige', 'red', 'white'],
-    top: [[2.0, 1.75], [3.68, 1.75], [3.7, 0.7]], start: 2.0,
-    cabin: [[2.02, 1.7], [2.02, 2.72], [3.6, 2.74], [3.7, 1.7]], cabW: 2.3, lamp: 1.0, box: true,
-  },
-};
 
 const cache = new Map();
-/** One vehicle as a single faceted geometry with atlas UVs, cached per type and paint. */
+/** One wreck as a single faceted geometry with atlas UVs, cached per type and paint. */
 export function vehicleGeometry(type, paint) {
   const key = `${type}/${paint}`;
   if (cache.has(key)) return cache.get(key);
-  const T = TYPES[type];
-  const { L, W, R, floor } = T;
-  const body = `b_${paint}`, cab = `c_${paint}`;
-  const parts = [];
-  const z0 = T.start ?? -L / 2, zf = T.top[T.top.length - 1][0];
-  const axles = T.axles.filter((z) => z > z0 + R);
-  // lower body (just the cab and bonnet on the trucks)
-  parts.push(extrude(bodyOutline(T.top, floor, axles, R), W, body, null, 1));
-  parts.push(extrude(T.cabin, T.cabW, cab, body, 2));
-  // nose: grille, lamps and bumper; tail lamps and bumper
-  const ly = T.lamp, old = type === 'coupe' || type === 'flatbed' || type === 'rollback' || type === 'boxtruck';
-  parts.push(boxAt(W * 0.46, 0.2, 0.06, 0, ly, zf + 0.02, 'grille', 1));
-  for (const s of [-1, 1]) {
-    parts.push(boxAt(0.3, 0.15, 0.06, s * (W / 2 - 0.27), ly, zf + 0.02, 'head', 2));
-    if (T.start === undefined) parts.push(boxAt(0.26, 0.16, 0.06, s * (W / 2 - 0.22), T.top[0][1] - 0.14, -L / 2 - 0.03, 'tail', 3));
+  atlasTexture();
+  const J = pack.json, T = TYPES[type], C = J.cars[T.car];
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(C.pos, 3));
+  const k = C.skins[paint % C.skins.length], s = C.size[0];
+  const W = Math.max(COLS * CELL, J.w), H = CELL + J.h;
+  const cx = (k % J.cols) * J.cell + J.pad, cy = carY + Math.floor(k / J.cols) * J.cell + J.pad;
+  const uv = new Float32Array(C.uv.length);
+  for (let i = 0; i < uv.length; i += 2) {
+    uv[i] = (cx + C.uv[i] * s) / W;
+    uv[i + 1] = 1 - (cy + (1 - C.uv[i + 1]) * s) / H;
   }
-  parts.push(boxAt(W + 0.06, 0.15, 0.16, 0, floor + 0.08, zf + 0.06, old ? 'chrome' : 'trim', 4));
-  parts.push(boxAt(W + 0.06, 0.15, 0.16, 0, floor + 0.08, -L / 2 - 0.05, old ? 'chrome' : 'trim', 5));
-  if (T.scoop) parts.push(boxAt(0.55, 0.08, 0.7, 0, 0.84, 1.55, body, 6));
-  if (T.bed) parts.push(boxAt(W - 0.2, 0.02, T.bed[1] - T.bed[0], 0, 1.0, (T.bed[0] + T.bed[1]) / 2, 'trim', 7));
-  if (T.rack) {
-    const top = Math.max(...T.cabin.map((p) => p[1]));
-    for (const s of [-1, 1]) parts.push(boxAt(0.05, 0.05, L * 0.5, s * (T.cabW / 2 - 0.08), top + 0.1, -0.2, 'trim', 8));
-    for (const z of [-1.2, -0.2, 0.8]) parts.push(boxAt(T.cabW - 0.1, 0.04, 0.05, 0, top + 0.12, z * (L / 4.6), 'trim', 9));
-  }
-  // trucks: chassis rails behind the cab, then a deck or a box
-  if (T.start !== undefined) {
-    parts.push(boxAt(W * 0.55, 0.26, L - (L / 2 - T.start) - 0.2, 0, floor + 0.1, (-L / 2 + T.start) / 2, 'rust', 10));
-    if (T.deck) {
-      const len = L / 2 + T.start - 0.1, dz = (-L / 2 + T.start - 0.1) / 2;
-      const deck = new THREE.BoxGeometry(W + 0.2, 0.12, len, 2, 1, 2).translate(0, 0, -len / 2).rotateX(-(T.tilt || 0)).translate(0, floor + 0.5, dz + len / 2);
-      parts.push(part(jitter(deck, 0.015, 11), T.deck));
-      if (!T.tilt) for (const s of [-1, 1]) parts.push(boxAt(0.06, 0.3, len, s * (W / 2 + 0.07), floor + 0.71, dz, 'deck', 12));
-      parts.push(boxAt(W, 0.7, 0.08, 0, floor + 0.9, T.start - 0.12, 'chrome', 13));
-    }
-    if (T.box) {
-      const len = L / 2 + T.start - 0.15;
-      parts.push(boxAt(W + 0.04, 2.45, len, 0, floor + 0.3 + 1.225, (-L / 2 + T.start - 0.15) / 2, 'box', 14, 'box'));
-    }
-    for (const s of [-1, 1]) parts.push(boxAt(0.22, 0.14, 0.06, s * (W / 2 - 0.2), floor + 0.32, -L / 2 + 0.02, 'tail', 15));
-  }
-  const ws = [];
-  const tw = 0.22, inset = W / 2 - tw / 2 - 0.02;
-  for (const z of T.axles) {
-    for (const s of [-1, 1]) {
-      ws.push([s * inset, z]);
-      if (T.dual && z < 0) ws.push([s * (inset - tw - 0.02), z]);
-    }
-  }
-  wheels(ws, R, tw, parts);
-  // built at the REF photos' real size, then scaled up so the wrecks read big against the bike
-  const geo = mergeGeometries(parts, false).scale(WRECK_SCALE, WRECK_SCALE, WRECK_SCALE);
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.computeBoundingBox();
+  // on the road, at the pack's scale, then scaled up so the wrecks read big against the bike
+  const sc = PACK_SCALE * (T.k || 1) * WRECK_SCALE;
+  geo.translate(0, -geo.boundingBox.min.y, 0).scale(sc, sc, sc);
+  geo.computeVertexNormals(); // plain triangles: flat faces, as the pack is drawn
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
-  geo.userData = { type, paint, height: geo.boundingBox.max.y, L: L * WRECK_SCALE, W: W * WRECK_SCALE };
+  const bb = geo.boundingBox;
+  geo.userData = { type, paint, height: bb.max.y, L: bb.max.z - bb.min.z, W: bb.max.x - bb.min.x };
   cache.set(key, geo);
   return geo;
 }
@@ -344,19 +157,13 @@ export function vehicleMaterial() {
   return mat;
 }
 
-/** Which of the REF vehicles stands in for a hazard's size class; ramps need a low roof. */
-const CLASSES = {
-  car_sedan: { sedan: 4, wagon: 2, hatch: 2, coupe: 2 },
-  car_suv: { van: 1, pickup: 1 },
-  truck: { boxtruck: 2, flatbed: 1, rollback: 1 },
-};
-const RAMP = { car_sedan: { sedan: 1, wagon: 1 }, car_suv: { pickup: 1 }, truck: { flatbed: 1 } };
+/** Which wreck stands in for a hazard's size class (ramps need a low roof), and in which paint. */
 export function pickVehicle(model, rand, ramp = false) {
   const w = (ramp ? RAMP : CLASSES)[model] || CLASSES.car_sedan;
   let t = rand() * Object.values(w).reduce((a, b) => a + b, 0), type = Object.keys(w)[0];
   for (const [k, v] of Object.entries(w)) { if ((t -= v) < 0) { type = k; break; } }
-  const ps = TYPES[type].paints;
-  return { type, paint: ps[Math.floor(rand() * ps.length)] };
+  const n = pack.json.cars[TYPES[type].car].skins.length;
+  return { type, paint: Math.floor(rand() * n) };
 }
 
 /**

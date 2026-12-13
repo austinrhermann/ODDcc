@@ -59,7 +59,7 @@ URL parameters:
 | `camera.js` | Chase view, the first-person tunnel view and the blends between them, the closing shot, shake |
 | `materials.js` | The toon shader (a port of the REF Blender "Illustration_Sunset" group), world-space moss and grime, the see-through cutout, glow sprites |
 | `lighting.js` | Presets from the REF paintings (dusk, sunset, overcast, night), fog, the shadow map that follows the player, saved settings |
-| `vehicles.js` | Abandoned wrecks built in code after REF/cars_Highway: extruded profiles, one painted atlas, overgrowth |
+| `vehicles.js` | Abandoned wrecks: GGBot's PSX Style Cars (packed by `tools/build_cars.py` into `public/assets/cars`, the 1930s car left out), each skin aged in code (`weatherSkin`: dirt, rust, moss, faded paint) under the shader's moss; `TYPES` and `CLASSES` say which car fills each hazard size class. One atlas, one material, overgrowth included |
 | `litter.js` | Bones, trash and rubble heaps: one BatchedMesh, stacked up to 4 high, scatter when hit, never slow the bike |
 | `weather.js` | Storms: `w` (0 clear..1 worst) held for the ride (in one of the `STORMS` styles: squall, thunderstorm, monsoon) or run through `CYCLE` (a squall, a thunderstorm, a monsoon, each worse, styles blending in the lulls, then sun), and `wet`, which gathers slowly in the rain and dries soon after. Lightning often comes as a double strike (`DOUBLE`). The wind veers slowly and swings with each gust (`WIND_VEER`, `WIND_SWING`), slanting the rain; in a strong wind leaves, paper and grit blow along the road (`DEBRIS_*`, one draw of points). PS1-style screen-space rain streaks, pixel splashes on the road, pixel splats on the wrecks and the courier (`BIKE_SPOTS`, carried on the bike), wheel spray, a jagged two-tone lightning bolt and flash. Puddles (round and oval pools, `PUD_*` in materials.js), ripples and cloud shadows are in the toon shader (`uWet`, `uRain`, `uCloud`), plant sway in the foliage shader (`uWind`); `Lighting.setWeather` darkens the preset; a soaked road costs grip (`WET_GRIP` in main.js) |
 | `psx.js` | The PS1 look (after the owner's PSX_STYLE_SPEC.md): the `PSX` config, `PsxPass` (the scene draws into a 312-line half-float target, then one pass upscales it in hard pixels through 15-bit colour and the PS1 4x4 dither), `psxUniforms` shared by every toon material (vertex snap, affine textures) and the PSX water (waves, scrolling texture and caustics, foam rings round pillars and sunk wrecks fed by `World.updateFoam`), `waveHeight`, and `psxTexture` (nearest, no mipmaps, capped at `maxTextureSize`). The handlebar phone's screen is drawn again over the picture at full resolution in the handlebar view (`setOverlay`, `overlayOn`), so it stays readable. The ` key or PS1 in the settings switches it all off. Kept on purpose: shadows, the REF fog and the toon ramp |
@@ -204,7 +204,7 @@ These are already in place; keep them working.
   - The Desktop `050_highway_v2.blend` that `REF/050_anim.blend` links to.
   - Plain `python3` with Pillow and numpy (not `python3 -I`).
 - `REF/Overpass_v04.c4d` can only be exported by hand from Cinema 4D.
-- The wrecked cars aren't exported; `vehicles.js` builds them.
+- The wrecked cars come from GGBot's PSX Style Cars pack, not REF: `python3 tools/build_cars.py <unzipped pack>` repacks them.
 - REF has no audio, so the game is silent.
 
 ## Style

@@ -47,6 +47,11 @@ export async function loadAssets(onProgress) {
       im.src = A(`textures/${i}`);
     }));
   }
+  // the wrecked cars, packed by tools/build_cars.py
+  tasks.push(Promise.all([
+    fetch(A('cars/cars.json')).then((r) => r.json()),
+    new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = A('cars/cars.png'); }),
+  ]).then(([json, img]) => { out.cars = { json, img }; }));
   await Promise.all(tasks);
   return out;
 }

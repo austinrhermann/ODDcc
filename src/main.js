@@ -9,7 +9,7 @@ import { Weather, WEATHER, STORMS } from './weather.js';
 import { generateLevel, SEC, frameAt } from './track.js';
 import { World } from './world.js';
 import { Player } from './player.js';
-import { vehicleMaterial } from './vehicles.js';
+import { vehicleMaterial, useCars } from './vehicles.js';
 import { Drones } from './drones.js';
 import { BoostFlame, Fires } from './fires.js';
 import { CameraRig, CAM_DEFAULTS } from './camera.js';
@@ -86,6 +86,7 @@ resize();
 (async function boot() {
   show('loading');
   assets = await loadAssets((p) => { $('load-fill').style.width = `${Math.round(p * 100)}%`; });
+  useCars(assets.cars);
   world = new World(scene, assets, settings);
   // a clean copy of the courier for the other RACE riders, taken before the player's own bike is dressed
   const riderTemplate = cloneSkinned(assets.gltf.courier_bike.scene);
