@@ -66,15 +66,17 @@ const LOOK_IN = 0.55; // how far the head turns to look through the bend
 const KNEE_OUT = 0.22; // rad the inside knee opens at full lean
 const RAMP_CATCH = 1.375; // m either side of a ramp's centre that launches you (follows the slab's width)
 const KNEE_GAP = 0.04; // m the outside knee keeps out past where it sits upright, at full lean
-// eight gears, for the engine's sound and a jolt at each change up: the share of the route's normal
-// top speed (vmax) each gear revs out at. The top three are all reached at cruising speed, one
-// GEAR_TIME after another, and eighth is what the boost runs up against: it never changes up, so it
-// hits the rev limiter within a moment, and held on it kicks down a gear
-export const GEARS = [0.5, 0.78, 0.92, 0.985, 1.0, 1.01, 1.02, 1.3];
-const RPM_SHIFTED = 0.45; // revs just after a change up (0..1 of the limiter)
+// six gears, for the engine's sound and a jolt at each change up: the share of the route's normal
+// top speed (vmax) each gear revs out at. On the gas the bike works up through them one GEAR_TIME
+// at a time to sixth at cruising speed; sixth is what the boost runs up against: it never changes
+// up, so it hits the rev limiter within a moment, and held on it kicks down a gear
+export const GEARS = [0.5, 0.78, 0.92, 0.985, 1.02, 1.3];
+// revs just after changing up into each gear (0..1 of the limiter): only the first change, pulling
+// away, drops far; after that the engine stays up in its power
+const RPM_SHIFTED = [0, 0.5, 0.64, 0.7, 0.74, 0.76];
 const REV_CURVE = 1.4; // >1: the revs climb slowly at first, then hard up to the change
 const KICKDOWN = 1; // s of boost before the bike drops a gear
-const GEAR_TIME = 6; // s on the gas each gear is held before the next, however quick the bike gets up to speed
+const GEAR_TIME = 7; // s on the gas each gear is held before the next, however quick the bike gets up to speed
 const CORNER_SHIFT = 0.25; // s of hard cornering before it drops a gear
 const CORNER_HOLD = 0.8; // s it holds the lower gear after the corner
 const SHIFT_UP = 0.97; // share of a gear's top the bike changes up at
@@ -466,8 +468,9 @@ export class Player {
     // revs: from RPM_SHIFTED where the gear came in to 1 at its top (past it: the limiter); working up
     // to the gear the speed wants, they climb with the time in the gear instead
     const hi = GEARS[this.gear] * top, lo = this.gear ? GEARS[this.gear - 1] * top * SHIFT_UP : 0;
-    let rpm = this.gear ? RPM_SHIFTED + (1 - RPM_SHIFTED) * (this.v - lo) / (hi - lo) : this.v / hi;
-    if (this.lag && !this.boosting) rpm = (this.gear ? RPM_SHIFTED : Math.min(rpm, RPM_SHIFTED)) + (1 - RPM_SHIFTED) * Math.min(1, this.gearT / GEAR_TIME) ** REV_CURVE;
+    const base = RPM_SHIFTED[this.gear] || 0.5;
+    let rpm = this.gear ? base + (1 - base) * (this.v - lo) / (hi - lo) : this.v / hi;
+    if (this.lag && !this.boosting) rpm = (this.gear ? base : Math.min(rpm, base)) + (1 - base) * Math.min(1, this.gearT / GEAR_TIME) ** REV_CURVE;
     // only the boost and the air take it onto the limiter
     if (!this.boosting) rpm = Math.min(rpm, this.holdT > 0 ? 0.96 : 1);
     this.rpm = Math.max(0, Math.min(1.05, rpm));

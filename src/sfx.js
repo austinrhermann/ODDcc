@@ -13,7 +13,7 @@ const REF_D = 14; // m: a sound this far from the camera plays at full level
 const FAR = 160; // m: past this, nothing
 // how loud each sound sits in the mix (0..1, before the SFX slider)
 const MIX = {
-  engine: 0.48, tyre: 0.32, scrape: 0.4, bash: 0.85, debris: 0.6, land: 0.5, shift: 0.5,
+  engine: 0.62, tyre: 0.32, scrape: 0.4, bash: 0.85, debris: 0.6, land: 0.5, shift: 0.5,
   drone: 0.3, rival: 0.18, beep: 0.16, crasher: 0.5, boom: 1, thunder: 0.65, rain: 0.32, wind: 0.22, rush: 0.16, spray: 0.2,
   thief: 0.45, ui: 0.21, boost: 0.5, flame: 0.22, fall: 0.5, rivalHit: 0.4, taunt: 0.35, riders: 0.22,
   count: 0.45, finish: 0.5, coin: 0.35, fire: 0.3, cave: 0.25, drip: 0.25, slam: 0.9, clock: 0.35,
@@ -24,8 +24,8 @@ const TAUNT_COOL = 8; // s: the rival's taunt at most this often
 const CLOCK_WARN = 10; // s left on the clock when it starts ticking (twice a second under 5)
 const BIG_AIR = 0.55; // s in the air that makes a landing a slam
 // engine: Hz of the firing pulses at idle and at the limiter, and the limiter's chop
-const IDLE_HZ = 24, RED_HZ = 215, LIMIT_HZ = 17;
-const LIMIT_LEVEL = 0.71; // the engine's level on the limiter, against the rest of its range (it was made 40% louder, the limiter not)
+const IDLE_HZ = 24, RED_HZ = 250, LIMIT_HZ = 17;
+const LIMIT_LEVEL = 0.55; // the engine's level on the limiter, against the rest of its range (the rest was made louder twice, the limiter not)
 const AIR_REV = 0.12; // s in the air before the engine bounces off the limiter
 
 // ---------------- sample making ----------------
