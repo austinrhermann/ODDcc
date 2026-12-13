@@ -66,13 +66,13 @@ const LOOK_IN = 0.55; // how far the head turns to look through the bend
 const KNEE_OUT = 0.22; // rad the inside knee opens at full lean
 const RAMP_CATCH = 1.375; // m either side of a ramp's centre that launches you (follows the slab's width)
 const KNEE_GAP = 0.04; // m the outside knee keeps out past where it sits upright, at full lean
-// six gears, for the engine's sound and a jolt at each change up: the share of the route's normal
-// top speed (vmax) each gear revs out at. Four take it up to top speed, changed by the real speed;
-// two more are changed through at top speed, each after CRUISE_SHIFT s on the gas (the speed can't
-// call for them), sixth an overdrive cruising at about 70% of the revs. The boost never changes up,
-// and held past KICKDOWN it drops a gear and onto the rev limiter
-export const GEARS = [0.3, 0.55, 0.8, 1.0, 1.15, 1.45];
-const CRUISE_FROM = 4; // the first of the top-speed gears (fifth)
+// a four-speed box, for the engine's sound and a jolt at each change up: the share of the route's
+// normal top speed (vmax) each gear revs out at. First to third are changed by the real speed, third
+// carrying the bike up to top speed; fourth comes in there after CRUISE_SHIFT s on the gas (the
+// speed can't call for it) and cruises at about 70% of the revs. The boost never changes up, and
+// held past KICKDOWN it drops a gear and onto the rev limiter
+export const GEARS = [0.4, 0.72, 1.12, 1.45];
+const CRUISE_FROM = 2; // from third, the next change waits CRUISE_SHIFT s at top speed
 const CRUISE_SHIFT = 5; // s held in each top-speed gear before the next
 const KICKDOWN = 1; // s of boost before the bike drops a gear
 const CORNER_SHIFT = 0.25; // s of hard cornering before it drops a gear

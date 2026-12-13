@@ -12,7 +12,7 @@ import { Player } from './player.js';
 import { vehicleMaterial, useCars } from './vehicles.js';
 import { Drones } from './drones.js';
 import { BoostFlame, Fires } from './fires.js';
-import { CameraRig, CAM_DEFAULTS } from './camera.js';
+import { CameraRig, CAM_DEFAULTS, CAM_VERSION } from './camera.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
 import { megaSvg, megaize, megaWords, setMega } from './megafont.js';
@@ -36,6 +36,8 @@ queueMicrotask(menuStatic); // once the module has run (its constants sit furthe
 
 const params = new URLSearchParams(location.search);
 const settings = loadSettings();
+// a new default camera replaces the saved one once
+if (settings.camV !== CAM_VERSION) { settings.cam = { ...CAM_DEFAULTS }; settings.camV = CAM_VERSION; }
 settings.cam = { ...CAM_DEFAULTS, ...(settings.cam || {}) };
 const canvas = $('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });

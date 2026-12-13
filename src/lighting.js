@@ -60,8 +60,8 @@ export function loadSettings() {
 }
 
 export function saveSettings(s) {
-  const { preset, az, el, int, warm, shadow, fog, shadows, hq, cam, weather, storm, psx, music, sfx } = s;
-  localStorage.setItem(KEY, JSON.stringify({ preset, az, el, int, warm, shadow, fog, shadows, hq, cam, weather, storm, psx, music, sfx }));
+  const { preset, az, el, int, warm, shadow, fog, shadows, hq, cam, weather, storm, psx, music, sfx, camV } = s;
+  localStorage.setItem(KEY, JSON.stringify({ preset, az, el, int, warm, shadow, fog, shadows, hq, cam, weather, storm, psx, music, sfx, camV }));
 }
 
 export class Lighting {
