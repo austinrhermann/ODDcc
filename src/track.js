@@ -14,6 +14,10 @@ const EXIT_LOOP = 120; // metres of the ~270° loop
 export const BARRIER_H = 0.95;
 export const WRECK_SCALE = 1.15425; // every wrecked vehicle is built this much over the REF photos' real size (1.35, then 5% and 10% smaller)
 const CROSS_EVERY = 110; // m of district per crossing highway, at most
+const RAMP_SHARE = 0.55; // jump ramps on the freeway, against the first tuning (about 40% fewer, once their spots are cleared)
+const OPEN_GAP = 0.85; // spacing between hazards on open road, against the first tuning (more wrecks)
+const ROW_W = 8; // weight of a stalled jam among the hazard kinds (was a 15-weight straight queue)
+const SHOULDER_CAR = 0.5; // chance of a wreck pulled onto the hard shoulder after each hazard
 const TUNNEL_CAR_SKIP = 0.5; // share of tunnel wreck spots left empty
 export const KICK_HW = 1.3; // m from an up-ramp's centre to the barrier it's pushed against
 export const BARRIER_W = 0.45;
@@ -235,8 +239,8 @@ export function generateLevel(level, seed, tier = 0) {
     // Narrow or winding roads get single cars; wide open freeway gets strewn abandoned traffic.
     let kind = rng.weighted({
       gap: L >= 2 && sec !== SEC.TUNNEL ? 15 : 0, edge: sec === SEC.ROAD ? 12 : 0, car: 26,
-      truck: L >= 3 && !winding ? 9 : 0, row: L >= 3 && !winding ? 15 : 0, ramp: 14,
-      pair: L >= 3 && !winding ? 10 : 0, scatter: open ? 30 : L === 3 && !winding ? 8 : 0,
+      truck: L >= 3 && !winding ? 9 : 0, row: L >= 3 && !winding ? ROW_W : 0, ramp: 14 * RAMP_SHARE,
+      pair: L >= 3 && !winding ? 12 : 0, scatter: open ? 36 : L >= 2 && !winding ? 16 : 0,
     });
     if (sec === SEC.TUNNEL && (kind === 'row' || kind === 'ramp')) kind = 'car';
     // half the wrecks in tunnels: in the dark there is less room to see them coming
@@ -251,7 +255,7 @@ export function generateLevel(level, seed, tier = 0) {
       const len = rng.range(10, 17);
       gaps.push(makeGap(rng, hs, len, xc, hw));
       // sometimes a wreck has been shoved up as a ramp just before it: jump the hole
-      if (rng.chance(0.3)) hazards.push({ type: 'ramp', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs - 9, x: xc, hl: 2.3 * WRECK_SCALE, hw: 1.05 * WRECK_SCALE, rot: 0 });
+      if (rng.chance(0.3 * RAMP_SHARE)) hazards.push({ type: 'ramp', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs - 9, x: xc, hl: 2.3 * WRECK_SCALE, hw: 1.05 * WRECK_SCALE, rot: 0 });
       hs += len;
     } else if (kind === 'edge') {
       // the outer edge and its barrier have broken away
@@ -269,12 +273,16 @@ export function generateLevel(level, seed, tier = 0) {
       const yaw = rng.range(-0.2, 0.2);
       hazards.push({ type: 'car', model: 'truck', s: hs, x: lx, hl: 3.8 * WRECK_SCALE, hw: (1.3 + Math.abs(Math.sin(yaw)) * 2.5) * WRECK_SCALE, rot: yaw });
     } else if (kind === 'row') {
-      const count = rng.int(4, 6 + level);
-      for (let c = 0; c < count; c++) {
-        const yaw = rng.range(-0.12, 0.12);
-        hazards.push({ type: 'car', model: rng.chance(0.6) ? 'car_sedan' : 'car_suv', s: hs + c * 6.4 * WRECK_SCALE, x: lx + rng.range(-0.2, 0.2), hl: 2.3 * WRECK_SCALE, hw: (1.0 + Math.abs(Math.sin(yaw)) * 1.3) * WRECK_SCALE, rot: yaw, row: true });
+      // a stalled jam: a few cars nose to tail in one or two lanes, ragged, with gaps, never a tidy line
+      const len = rng.range(20, 34 + level * 3);
+      for (const li of pickDistinct(rng, L, rng.chance(0.4) && L >= 4 ? 2 : 1)) {
+        for (let z = rng.range(0, 6); z < len; z += rng.range(7, 15) * WRECK_SCALE) {
+          if (rng.chance(0.25)) continue; // someone pulled out of the queue
+          const yaw = rng.range(-0.3, 0.3);
+          hazards.push({ type: 'car', model: rng.chance(0.6) ? 'car_sedan' : 'car_suv', s: hs + z, x: laneX(L, li) + rng.range(-0.6, 0.6), hl: 2.3 * WRECK_SCALE, hw: (1.0 + Math.abs(Math.sin(yaw)) * 1.3) * WRECK_SCALE, rot: yaw, row: true });
+        }
       }
-      hs += count * 6.4;
+      hs += len;
     } else if (kind === 'ramp') {
       hazards.push({ type: 'ramp', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs, x: lx, hl: 2.3 * WRECK_SCALE, hw: 1.05 * WRECK_SCALE, rot: 0 });
     } else if (kind === 'scatter') {
@@ -289,9 +297,24 @@ export function generateLevel(level, seed, tier = 0) {
       }
       hs += len;
     }
-    hs += Math.round(D.spacing * ROOM[L] * (winding ? 1.4 : 1) * rng.range(0.75, 1.35));
+    // now and then a car left on the hard shoulder, out of the way, nose in or skewed at the barrier
+    if (!winding && sec === SEC.ROAD && rng.chance(SHOULDER_CAR)) {
+      const side = rng.chance(0.5) ? -1 : 1, yaw = rng.chance(0.7) ? rng.range(-0.25, 0.25) : side * rng.range(0.4, 0.9);
+      const hw = (0.95 + Math.abs(Math.sin(yaw)) * 1.3) * WRECK_SCALE;
+      hazards.push({ type: 'car', model: rng.chance(0.65) ? 'car_sedan' : 'car_suv', s: hs + rng.range(4, 14), x: side * (half + SHOULDER - hw - 0.15), hl: 2.3 * WRECK_SCALE, hw, rot: yaw });
+    }
+    hs += Math.round(D.spacing * ROOM[L] * (winding ? 1.4 : OPEN_GAP) * rng.range(0.6, 1.4));
   }
   hazards.sort((a, b) => a.s - b.s);
+  // wrecks thrown down from different kinds can land on each other: keep the first of any two that overlap
+  for (let i = hazards.length - 1; i > 0; i--) {
+    const h = hazards[i];
+    if (h.type !== 'car') continue;
+    for (let j = i - 1; j >= 0 && hazards[j].s > h.s - 12; j--) {
+      const o = hazards[j];
+      if (Math.abs(o.x - h.x) < o.hw + h.hw - 0.3 && Math.abs(o.s - h.s) < o.hl + h.hl - 0.3) { hazards.splice(i, 1); break; }
+    }
+  }
   // a ramp's slab runs up to ~9 m back from its wreck: drop any ramp whose run-up or wreck
   // would sit inside another wreck
   for (let i = hazards.length - 1; i >= 0; i--) {
