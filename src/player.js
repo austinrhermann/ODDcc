@@ -40,11 +40,11 @@ const POSE = { neutral: 105 };
 // Here the bike leans first, from the real sideways pull (atan(a/g), like a real bike) plus the
 // rider's own input; the bars flick the other way as a lean starts (counter-steer), and only turn
 // properly into the bend once the lean is near its limit or the bike is slow: the hard turns.
-const CUT_HARD = 0.75; // full stick: this much more sideways speed than a straight-line share of the stick
+const CUT_HARD = 0.8; // full stick: this much more sideways speed than a straight-line share of the stick
 const CUT_SNAP = 6; // 1/s quicker response at full stick
 const RAMP_KICK = 5; // m/s added as the bike leaves a ramp jump (the landing adds its own)
 const TURN_ACC = 18.2; // m/s²: sideways pull from full stick (before CUT_HARD); a bend needs v²/R of it (13, then 40% more)
-const TURN_GRIP = 1.6; // share of CORNER_GRIP the stick can use before the tyres let go (1.15, then 40% more)
+const TURN_GRIP = 2.08; // share of CORNER_GRIP the stick can use before the tyres let go (1.15, then 40% more, then 30% more)
 const PSI_MAX = 1.0; // rad: most the bike can point off the road's direction
 const LEAN_GAIN = 0.55; // share of the physical lean angle in a bend, atan(v²/R / g)
 const LEAN_INPUT = 0.18; // rad of lean from full stick at speed, before the bike even turns
@@ -66,17 +66,12 @@ const LOOK_IN = 0.55; // how far the head turns to look through the bend
 const KNEE_OUT = 0.22; // rad the inside knee opens at full lean
 const RAMP_CATCH = 1.375; // m either side of a ramp's centre that launches you (follows the slab's width)
 const KNEE_GAP = 0.04; // m the outside knee keeps out past where it sits upright, at full lean
-// six gears, for the engine's sound and a jolt at each change up: the share of the route's normal
-// top speed (vmax) each gear revs out at. On the gas the bike works up through them one GEAR_TIME
-// at a time to sixth at cruising speed; sixth is what the boost runs up against: it never changes
-// up, so it hits the rev limiter within a moment, and held on it kicks down a gear
-export const GEARS = [0.5, 0.78, 0.92, 0.985, 1.02, 1.3];
-// revs just after changing up into each gear (0..1 of the limiter): only the first change, pulling
-// away, drops far; after that the engine stays up in its power
-const RPM_SHIFTED = [0, 0.5, 0.64, 0.7, 0.74, 0.76];
-const REV_CURVE = 1.4; // >1: the revs climb slowly at first, then hard up to the change
+// five gears, for the engine's sound and a jolt at each change up, changed by the bike's real speed:
+// the share of the route's normal top speed (vmax) each gear revs out at. Four take it up to top
+// speed; fifth is an overdrive it changes into there, so tall the revs sit in the bottom third. The
+// boost never changes up, and held past KICKDOWN it drops back to fourth and onto the rev limiter
+export const GEARS = [0.3, 0.55, 0.8, 1.0, 3.4];
 const KICKDOWN = 1; // s of boost before the bike drops a gear
-const GEAR_TIME = 7; // s on the gas each gear is held before the next, however quick the bike gets up to speed
 const CORNER_SHIFT = 0.25; // s of hard cornering before it drops a gear
 const CORNER_HOLD = 0.8; // s it holds the lower gear after the corner
 const SHIFT_UP = 0.97; // share of a gear's top the bike changes up at
@@ -357,7 +352,6 @@ export class Player {
     this.gear = 0;
     this.gearT = 0; // s in this gear
     this.cornerT = this.boostT = this.holdT = 0;
-    this.lag = false;
     this.cornerDown = this.kicked = false;
     this.rpm = 0; // 0 stopped .. 1 at the top of the gear (the rev limiter)
     this.shiftT = 0;
@@ -450,27 +444,15 @@ export class Player {
     const down = () => { this.gear--; this.gearT = 0; this.emit('downshift', { gear: this.gear }); };
     if (this.gear > 0 && this.cornerT > CORNER_SHIFT && !this.cornerDown) { this.cornerDown = true; this.holdT = CORNER_HOLD; down(); }
     else if (this.gear > 0 && this.boostT > KICKDOWN && !this.kicked) { this.kicked = true; down(); }
-    else {
-      // the gear the speed calls for; on the gas the bike works up to it one gear each GEAR_TIME,
-      // the revs climbing through each (the engine's gears run behind the road speed on purpose)
-      let want = 0;
-      while (want < GEARS.length - 1 && this.v > GEARS[want] * top * SHIFT_UP) want++;
-      if (want > this.gear && !throttle && !this.boosting) { this.gear = want; this.gearT = 0; } // coasting: it just finds the gear
-      else if (want > this.gear && this.gearT >= GEAR_TIME && !air && !this.boosting && this.holdT <= 0) {
-        this.gear++;
-        this.shiftT = SHIFT_T;
-        this.emit('shift', { gear: this.gear });
-        this.gearT = 0;
-      } else if (this.gear > 0 && this.v < GEARS[this.gear - 1] * top * SHIFT_DOWN) { this.gear--; this.gearT = 0; }
-      this.lag = want > this.gear;
-    }
+    else if (this.gear < GEARS.length - 1 && this.v > GEARS[this.gear] * top * SHIFT_UP && !air && !this.boosting && this.holdT <= 0) {
+      this.gear++;
+      // (a sudden jump in speed, a respawn or a skipped opening, runs up through the gears unheard)
+      if (throttle && this.gearT > 0.3) { this.shiftT = SHIFT_T; this.emit('shift', { gear: this.gear }); }
+      this.gearT = 0;
+    } else if (this.gear > 0 && this.v < GEARS[this.gear - 1] * top * SHIFT_DOWN) { this.gear--; this.gearT = 0; }
     this.gearT += dt;
-    // revs: from RPM_SHIFTED where the gear came in to 1 at its top (past it: the limiter); working up
-    // to the gear the speed wants, they climb with the time in the gear instead
-    const hi = GEARS[this.gear] * top, lo = this.gear ? GEARS[this.gear - 1] * top * SHIFT_UP : 0;
-    const base = RPM_SHIFTED[this.gear] || 0.5;
-    let rpm = this.gear ? base + (1 - base) * (this.v - lo) / (hi - lo) : this.v / hi;
-    if (this.lag && !this.boosting) rpm = (this.gear ? base : Math.min(rpm, base)) + (1 - base) * Math.min(1, this.gearT / GEAR_TIME) ** REV_CURVE;
+    // revs: the road speed over the gear's top (past 1: the limiter)
+    let rpm = this.v / (GEARS[this.gear] * top);
     // only the boost and the air take it onto the limiter
     if (!this.boosting) rpm = Math.min(rpm, this.holdT > 0 ? 0.96 : 1);
     this.rpm = Math.max(0, Math.min(1.05, rpm));

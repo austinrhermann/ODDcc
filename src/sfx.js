@@ -18,6 +18,8 @@ const MIX = {
   thief: 0.45, ui: 0.21, boost: 0.5, flame: 0.22, fall: 0.5, rivalHit: 0.4, taunt: 0.35, riders: 0.22,
   count: 0.45, finish: 0.5, coin: 0.35, fire: 0.3, cave: 0.25, drip: 0.25, slam: 0.9, clock: 0.35,
 };
+const ECHO_S = 0.19, ECHO_FB = 0.42; // s between a tunnel's echoes, and how much of each comes back
+const TUNNEL_REV = 1.1; // the reverb's return under a tunnel roof (0.25 in the open)
 const FIRE_R = 45; // m: burning wrecks are heard from this close
 const DRIP_EVERY = [0.6, 2.2]; // s between drips in a tunnel
 const TAUNT_COOL = 8; // s: the rival's taunt at most this often
@@ -443,13 +445,33 @@ export class Sfx {
     this.master.connect(this.comp).connect(ctx.destination);
     this.ride = ctx.createGain();
     this.ride.gain.value = 0;
-    this.ride.connect(this.master);
+    this.rideOut = ctx.createGain();
+    this.ride.connect(this.rideOut).connect(this.master);
     this.ui = ctx.createGain();
     this.ui.connect(this.master);
     this.rev = ctx.createConvolver();
     this.revOut = ctx.createGain();
     this.revOut.gain.value = 0.25;
     this.rev.connect(this.revOut).connect(this.ride);
+    // a tunnel's slap-back: everything on the road comes back off the walls, darker each time
+    this.echoIn = ctx.createGain();
+    this.echoIn.gain.value = 0;
+    this.echo = ctx.createDelay(1);
+    this.echo.delayTime.value = ECHO_S;
+    const fb = ctx.createGain(), dark = ctx.createBiquadFilter();
+    fb.gain.value = ECHO_FB;
+    dark.type = 'lowpass';
+    dark.frequency.value = 1800;
+    this.ride.connect(this.echoIn).connect(this.echo).connect(dark).connect(fb).connect(this.echo);
+    dark.connect(this.master);
+    // and the open-air top end is swallowed: the tunnel's boom
+    this.boxy = ctx.createBiquadFilter();
+    this.boxy.type = 'peaking';
+    this.boxy.frequency.value = 220;
+    this.boxy.Q.value = 1.2;
+    this.boxy.gain.value = 0;
+    this.ride.disconnect(this.rideOut);
+    this.ride.connect(this.boxy).connect(this.rideOut);
     this.setVolume(this.volume);
     setTimeout(() => this.build(), 0); // made while the rest of the game loads
     this.hookUi();
@@ -468,11 +490,11 @@ export class Sfx {
     this.buf = {};
     for (const [k, v] of Object.entries(raw)) this.buf[k] = Array.isArray(v) ? v.map(toBuf) : toBuf(v);
     // the reverb: a second and a half of darkening noise, in stereo
-    const n = Math.round(1.5 * ctx.sampleRate), ir = ctx.createBuffer(2, n, ctx.sampleRate);
+    const n = Math.round(2.2 * ctx.sampleRate), ir = ctx.createBuffer(2, n, ctx.sampleRate);
     for (let c = 0; c < 2; c++) {
       const d = ir.getChannelData(c);
       let y = 0;
-      for (let i = 0; i < n; i++) { y += (noise() - y) * (0.6 - 0.5 * i / n); d[i] = y * Math.exp(-i / ctx.sampleRate * 3.2); }
+      for (let i = 0; i < n; i++) { y += (noise() - y) * (0.6 - 0.5 * i / n); d[i] = y * Math.exp(-i / ctx.sampleRate * 2.4); }
     }
     this.rev.buffer = ir;
     // the engine: a low loop and a high one, cross-faded with the revs, one tone control
@@ -615,7 +637,10 @@ export class Sfx {
     if (!riding || !o.player) return;
     const P = o.player, tun = o.tunnel || 0;
     this.cam = o.cam;
-    this.revOut.gain.setTargetAtTime(0.25 + 0.6 * tun, t, 0.2);
+    const roofK = o.roof || 0;
+    this.revOut.gain.setTargetAtTime(0.25 + (TUNNEL_REV - 0.25) * roofK + 0.2 * tun, t, 0.2);
+    this.echoIn.gain.setTargetAtTime(0.38 * roofK, t, 0.15);
+    this.boxy.gain.setTargetAtTime(5 * roofK, t, 0.2);
 
     // ---- engine ----
     const air = P.yAir > 0.3 || !!P.hop;
@@ -638,7 +663,7 @@ export class Sfx {
     this.engF.frequency.setTargetAtTime(700 + 2600 * this.thr + 1800 * this.rpm, t, 0.05);
     this.limG.gain.setTargetAtTime(limit ? lvl * 0.55 : 0, t, 0.01);
     this.limP.gain.setTargetAtTime(limit ? 0.05 * hz / 60 * PITCH : 0, t, 0.01);
-    this.engSend.gain.setTargetAtTime(0.06 + 0.4 * tun, t, 0.2);
+    this.engSend.gain.setTargetAtTime(0.06 + 0.25 * tun + 0.45 * (o.roof || 0), t, 0.2);
 
     // ---- tyres and the barrier ----
     const sk = Math.max(P.skid?.rear || 0, (P.skid?.front || 0) * 0.8);
