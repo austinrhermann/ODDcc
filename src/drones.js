@@ -58,10 +58,11 @@ const LATCH_TUGS = 3; // tugs before it rips
 const LATCH_T = 1.15; // s from the pounce to the rip
 const LATCH_DRAG = 0.35; // share of the bike's speed the tugging drags off each second
 // the timed attacks: mostly crashing drones, now and then a thief
-const THIEF_SHARE = 0.2; // chance a timed attack is a thief (was 0.5)
+const THIEF_SHARE = 0.14; // chance a timed attack is a thief (was 0.5, then 0.2)
+const THIEF_RATE = 0.7; // every other way a thief comes (after a crash streak, for a bot) happens this much as often as first tuned
 const HIT_LIFE = 3; // how much longer hit sparks and dashes stay up than the thief's grab dashes
-const BOT_THIEF_FIRST = [40, 80]; // s into a race before a bot's first thief
-const BOT_THIEF_EVERY = [70, 120]; // s between thieves after a bot's
+const BOT_THIEF_FIRST = [57, 114]; // s into a race before a bot's first thief
+const BOT_THIEF_EVERY = [100, 170]; // s between thieves after a bot's
 const ATTACK_GAP = 0.75; // the route's droneEvery is scaled by this: attacks come more often
 const MAX_FX = 320;
 const SPARK_MAX = 1200; // sparks in the air at once (one draw call for all of them)
@@ -454,7 +455,7 @@ export class Drones {
     const canThief = !haveThief && !this.stolen && P.hasPackage && onRoute && !sheltered && this.thiefCooldown <= 0;
     if (canThief && P.trouble >= 2 && P.v < this.thiefTop * 0.9) {
       this.thiefCooldown = 25;
-      this.spawnThief(P, events);
+      if (this.rng.chance(THIEF_RATE)) this.spawnThief(P, events);
     }
 
     // ---- one attack on a timer: a crashing drone or a thief, a coin toss which ----
@@ -1071,6 +1072,7 @@ export class Drones {
 
   /** A crashed drone's burning wreck on the road at (s, x), with its explosion (also for another RACE rider's crasher). */
   addWreck(impactS, impactX, P, events, remote = false) {
+    this.litter?.blast(impactS, impactX); // the impact throws the junk round it
     // leave the wreck on the road as a hazard
     const obj = new THREE.Group();
     const wreck = this.src.clone(true);

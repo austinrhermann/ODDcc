@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { megaCanvas, setMega } from './megafont.js';
-import { frameAt } from './track.js';
+import { frameAt, deckShape } from './track.js';
 
 // Colors sampled from the REF phone UI (UI.png packed in 010_anim.blend)
 const BLUE = '#1a5fd0';
@@ -14,6 +14,10 @@ const BOIL = 8; // times a second the chalk lines are redrawn, wobbling like han
 const CHALK = '#f2efe6';
 // the turn arrow: [least total turn (rad) for this level, the angle its arrow bends through]
 const TURN_LEVELS = [[0, 0], [0.12, 0.35], [0.45, 0.75], [0.95, Math.PI / 2], [1.85, 2.2], [2.6, Math.PI * 0.94]];
+const MAP_SCALE = 1.25; // px per m on the GPS map (was 0.9): a four-lane road is ~20 px wide
+const MAP_AHEAD = 200, MAP_BEHIND = 60; // m of road drawn ahead of and behind the courier
+const MAP_FILL = 0.28; // the road's fill, as a share of its edges' strength
+const MAP_SIDE = 0.45; // side decks and crossing roads, drawn fainter than the route
 const TURN_MIN = 0.12; // rad the road must swing from where you're heading to count as a bend
 const TURN_TIGHT = 0.028; // rad per m: a bend sharper than this (radius under ~35 m) gets a tight elbow
 const CRT_STEP = 9; // m ridden between arrow refreshes (at 30 m/s about 3 a second)
@@ -298,7 +302,7 @@ export class Hud {
     g.beginPath(); g.rect(gx, gy, gw, gh); g.clip();
     const F0 = frameAt(L, P.s, this.F);
     const cx = gx + gw / 2, cy = gy + gh * 0.68;
-    const sc = 0.9; // px per meter
+    const sc = MAP_SCALE; // px per meter
     const ch = Math.cos(F0.heading), sh = Math.sin(F0.heading);
     const toMap = (x, z) => {
       const dx = x - F0.pos.x, dz = z - F0.pos.z;
@@ -308,17 +312,84 @@ export class Hud {
       return [cx + rgt * sc, cy - fwd * sc];
     };
     const F = {};
-    for (const side of [-1, 1]) {
-      g.strokeStyle = YELLOW; g.lineWidth = 3;
+    const s0 = Math.max(0, P.s - MAP_BEHIND), s1 = Math.min(L.n - 1, P.s + MAP_AHEAD);
+    // a strip of road as a filled band with its edges inked: L and R are [x, z] edge points, in order
+    const band = (Lp, Rp, a) => {
+      if (Lp.length < 2) return;
+      g.globalAlpha = a * MAP_FILL;
+      g.fillStyle = YELLOW;
       g.beginPath();
-      for (let s = Math.max(0, P.s - 70); s < Math.min(L.n - 1, P.s + 240); s += 6) {
-        frameAt(L, s, F);
-        const p = F.pos.clone().addScaledVector(F.right, side * (F.half + 0.7));
-        const [mx, my] = toMap(p.x, p.z);
-        if (s === Math.max(0, P.s - 70)) g.moveTo(mx, my); else g.lineTo(mx, my);
+      Lp.forEach(([x, z], i) => { const [mx, my] = toMap(x, z); if (i) g.lineTo(mx, my); else g.moveTo(mx, my); });
+      for (let i = Rp.length - 1; i >= 0; i--) { const [mx, my] = toMap(Rp[i][0], Rp[i][1]); g.lineTo(mx, my); }
+      g.closePath(); g.fill();
+      g.globalAlpha = a;
+      g.strokeStyle = YELLOW; g.lineWidth = 3;
+      for (const E of [Lp, Rp]) {
+        g.beginPath();
+        E.forEach(([x, z], i) => { const [mx, my] = toMap(x, z); if (i) g.lineTo(mx, my); else g.moveTo(mx, my); });
+        g.stroke();
       }
-      g.stroke();
+      g.globalAlpha = 1;
+    };
+    // crossing highways: under the route first, over it last
+    const cross = (over) => {
+      for (const c of L.crossings) {
+        if (!!c.over !== over || c.s < s0 - 150 || c.s > s1 + 150) continue;
+        const Fc = frameAt(L, c.s, F);
+        let x0 = Fc.pos.x, z0 = Fc.pos.z;
+        if (c.off) { x0 += Fc.right.x * c.off; z0 += Fc.right.z * c.off; }
+        const fx = Math.sin(c.ang), fz = Math.cos(c.ang), rx = -Math.cos(c.ang), rz = Math.sin(c.ang), hw = c.lanes * 1.8 + 0.7;
+        const Lp = [], Rp = [];
+        for (const t of [-c.lenL, c.lenR]) {
+          Lp.push([x0 + fx * t - rx * hw, z0 + fz * t - rz * hw]);
+          Rp.push([x0 + fx * t + rx * hw, z0 + fz * t + rz * hw]);
+        }
+        band(Lp, Rp, MAP_SIDE);
+      }
+    };
+    // side decks and twin decks, as wide as they really are, where they really are
+    const decks = (low) => {
+      const D = {};
+      for (const par of L.parallels || []) {
+        if ((par.dy < 0) !== low || par.s1 < s0 || par.s0 > s1) continue;
+        const Lp = [], Rp = [];
+        for (let s = Math.max(s0, par.s0); s <= Math.min(s1, par.s1); s += 6) {
+          deckShape(L, par, s, D);
+          if (D.half < 0.3) continue;
+          frameAt(L, s, F);
+          const ox = F.pos.x + F.right.x * D.off, oz = F.pos.z + F.right.z * D.off, w = D.half + 0.7;
+          Lp.push([ox - F.right.x * w, oz - F.right.z * w]);
+          Rp.push([ox + F.right.x * w, oz + F.right.z * w]);
+        }
+        band(Lp, Rp, MAP_SIDE);
+      }
+    };
+    cross(false);
+    decks(true);
+    // the route itself, as wide as its lanes
+    {
+      const Lp = [], Rp = [];
+      for (let s = s0; s < s1; s += 6) {
+        frameAt(L, s, F);
+        const w = F.half + 0.7;
+        Lp.push([F.pos.x - F.right.x * w, F.pos.z - F.right.z * w]);
+        Rp.push([F.pos.x + F.right.x * w, F.pos.z + F.right.z * w]);
+      }
+      band(Lp, Rp, 1);
+      // holes through the deck, as black bites out of it
+      g.fillStyle = '#000';
+      for (const gp of L.gaps || []) {
+        if (gp.s1 < s0 || gp.s0 > s1) continue;
+        g.beginPath();
+        const pts = [];
+        for (let s = gp.s0; s <= gp.s1; s += 2) { frameAt(L, s, F); pts.push([F.pos.x + F.right.x * (gp.xc - gp.hw), F.pos.z + F.right.z * (gp.xc - gp.hw)]); }
+        for (let s = gp.s1; s >= gp.s0; s -= 2) { frameAt(L, s, F); pts.push([F.pos.x + F.right.x * (gp.xc + gp.hw), F.pos.z + F.right.z * (gp.xc + gp.hw)]); }
+        pts.forEach(([x, z], i) => { const [mx, my] = toMap(x, z); if (i) g.lineTo(mx, my); else g.moveTo(mx, my); });
+        g.closePath(); g.fill();
+      }
     }
+    decks(false);
+    cross(true);
     // saboteur drones
     for (const d of drones.list) {
       if (d.kind === 'rival' || !d.g.visible) continue;

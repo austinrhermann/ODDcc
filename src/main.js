@@ -92,6 +92,7 @@ resize();
   const riderTemplate = cloneSkinned(assets.gltf.courier_bike.scene);
   player = new Player(scene, assets.gltf.courier_bike);
   drones = new Drones(scene, assets.gltf.drone);
+  drones.litter = world.litter; // a crashing drone scatters the junk where it lands
   drones.cam = rig.cam;
   boostFlame = new BoostFlame(scene);
   weather = new Weather(scene, { phone: input.isTouch });
@@ -216,7 +217,7 @@ function prepareLevel(Lp, racing = false) {
   world.prewarm(player.s);
   player.update(0.001, { steer: 0, gas: false, brake: false }, []);
   rig.snap(L, player);
-  lighting.follow(player.root.position);
+  lighting.follow(player.root.position, player.F?.fwd);
   renderer.compile(scene, rig.cam);
 }
 
@@ -417,8 +418,8 @@ function loop(now) {
   boostFlame.update(state === 'play' ? dt : 0, performance.now() / 1000, state === 'play' && player.boosting,
     player.exhaustPos, player.exhaustDir, player.v, rig.cam, Math.max(lighting.darkNow, lighting.tunnelDim || 0));
   drones.updateFlame(state === 'play' ? dt : 0, performance.now() / 1000, rig.cam, Math.max(lighting.darkNow, lighting.tunnelDim || 0));
-  // center the shadow map between the courier and the stretch of road the camera looks down
-  lighting.follow(shadowFocus.lerpVectors(player.root.position, rig.look, 0.6));
+  // the shadow box starts at the courier and runs on down the way the camera looks
+  lighting.follow(player.root.position, shadowFocus.subVectors(rig.look, rig.cam.position));
   updateCutout(e);
   fpvK = e;
   drones.fpv = e;
@@ -493,7 +494,8 @@ function step(dt) {
   scrapeT -= dt;
   if (player.scrape && player.v > 8 && scrapeT <= 0) { scrapeT = 0.07; drones.impactFx(player, player.scrape, 0); } // scrape is the side the barrier is on
   if (player.boosting) drones.exhaust(player.exhaustPos, player.F.fwd, player.v, dt);
-  for (const p of world.litter.update(dt, player)) {
+  const riders = raceMode ? [...race.ghosts.values()].map((g) => g.bike) : [];
+  for (const p of world.litter.update(dt, player, riders, drones.list)) {
     if (p.cls.wake === 0 || p.name === 'ribs' || p.name === 'skull') drones.dust(p, player.v);
     // running over something solid jolts the camera (it never slows the bike)
     if (p.cls.wake === 0 || p.name === 'ribs') rig.shake = Math.max(rig.shake, 0.16);

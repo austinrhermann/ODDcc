@@ -168,7 +168,7 @@ export class World {
       slab: toonMaterial({ map: rep(T.barrier, 1, 1), color: 0xd8d2c4 }),
       // jump ramps are painted safety orange so they read at a glance
       ramp: toonMaterial({ map: rep(T.barrier, 1, 1), color: 0xf07a1e }),
-      water: toonMaterial({ color: 0x2f5a72 }, { water: true }),
+      water: toonMaterial({ color: 0x2f5a72 }, { water: true, still: true }), // its waves roll smoothly instead of jumping between snapped pixels
       // REF moss is black strands whose density lives in alpha: blend it so the wisps show
       moss: enableCutout(toonMaterial({ name: 'hanging moss', map: T.hanging_moss, transparent: true, depthWrite: false, alphaTest: 0.03, side: THREE.DoubleSide }, { foliage: true })),
     };
@@ -223,7 +223,9 @@ export class World {
     t.repeat.set(24, 24);
     t.needsUpdate = true;
     this.groundTex = t;
-    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(960, 960), toonMaterial({ map: t, color: 0xc2bca8 }));
+    // still: the ground is one 960 m square of two triangles, which the PS1 snap and texture warp
+    // shook and swam across (worst looking down at it from the on- and off-ramps)
+    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(960, 960), toonMaterial({ map: t, color: 0xc2bca8 }, { still: true }));
     this.ground.rotation.x = -Math.PI / 2;
     this.ground.position.y = GROUND_Y;
     this.ground.receiveShadow = true;
@@ -929,8 +931,9 @@ export class World {
     if (hits(Math.floor(sHint - 170), Math.ceil(sHint + 170))) return false;
     // the on- and off-ramps loop back on themselves, well outside that window: near either end of
     // the route, keep clear of the whole loop (a block used to stand through the off-ramp)
-    if (sHint < L.rampUpS + RAMP_CLEAR && hits(0, L.rampUpS + 40)) return false;
-    if (sHint > L.rampDownS - RAMP_CLEAR && hits(L.rampDownS - 40, L.n - 1)) return false;
+    // (the blocks round a loop reach back along the freeway itself too, past that window)
+    if (sHint < L.rampUpS + RAMP_CLEAR && hits(0, L.rampUpS + RAMP_CLEAR)) return false;
+    if (sHint > L.rampDownS - RAMP_CLEAR && hits(L.rampDownS - RAMP_CLEAR, L.n - 1)) return false;
     return this.clearOfPar(x, z, r, sHint) && !this.inCrossing(x, z, r, sHint, skip);
   }
 
@@ -948,9 +951,13 @@ export class World {
 
   inCrossing(x, z, r, sHint, skip = null) {
     for (const c of this.L.crossings) {
-      if (c === skip || Math.abs(c.s - sHint) > 260) continue;
+      if (c === skip) continue;
       const cf = c.frame || (c.frame = this.crossingFrame(c));
       const dx = x - cf.C.x, dz = z - cf.C.z;
+      // judged by real distance, not by s: a crossing road runs up to 260 m out to each side, so one
+      // well down the route can still pass by here (a ramp-loop block stood through one)
+      const reach = Math.max(c.lenL, c.lenR) + 40 + r;
+      if (dx * dx + dz * dz > reach * reach) continue;
       const t = dx * cf.fwd.x + dz * cf.fwd.z;
       if (t < -c.lenL - 12 - r || t > c.lenR + 12 + r) continue;
       const lat = Math.abs(dx * cf.right.x + dz * cf.right.z);

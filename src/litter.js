@@ -29,6 +29,10 @@ const KICK_AHEAD = 1.2;
 // ...and up at this many m/s (plus up to 2.4, scaled by how hard it was hit), high enough to cross the
 // handlebar view
 const KICK_LIFT = 2.4;
+const WASH_ALT = 5; // m: a drone lower than this blows the light litter about
+const WASH = 0.55; // how hard its downwash throws a piece, right under it (a front-wheel hit is 1)
+const WASH_R = 2.6; // m round the drone the downwash reaches
+const BLAST_R = 7; // m round a crashing drone's impact that litter is thrown
 const HIT_W = 0.75; // m either side of the bike's line (plus the piece's radius) that counts as a direct hit
 
 const C = {
@@ -651,6 +655,7 @@ export class Litter {
     this.T = new THREE.Vector3();
     this.col = new THREE.Color();
     this.hits = [];
+    this.fan = { v: 0, xdot: 0 }; // what a drone's downwash or crash kicks with, standing in for a bike
     this.t = 0;
   }
 
@@ -815,7 +820,7 @@ export class Litter {
   }
 
   /** Throw a piece: strength 1 for a direct hit, less for the wake of a bike passing close by. */
-  kick(p, P, dx, strength) {
+  kick(p, P, dx, strength, own = true) {
     const c = p.cls, v = P.v;
     const k = Math.min(1.2, v / 25) * c.kick * strength;
     if (k < 0.04) return;
@@ -841,7 +846,7 @@ export class Litter {
     this.active.add(p);
     this.release(p);
     // only the first punt jolts the camera: dribbling it on down the road shouldn't keep shaking
-    if (strength > 0.9 && !p.punted) { p.punted = true; this.hits.push(p); }
+    if (own && strength > 0.9 && !p.punted) { p.punted = true; this.hits.push(p); }
   }
 
   /** Whatever rested on p loses its footing: it slides off and drops, and so on up the stack. */
@@ -877,27 +882,58 @@ export class Litter {
   }
 
   /** Hit-test against the bike and fly whatever was hit. Returns pieces hit hard this frame. */
-  update(dt, P) {
+  /** The pieces whose s lies in [a, b] (they're sorted by s). */
+  *near(a, b) {
+    const list = this.pieces;
+    let lo = 0, hi = list.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (list[m].s < a) lo = m + 1; else hi = m; }
+    for (let i = lo; i < list.length && list[i].s < b; i++) yield list[i];
+  }
+
+  /** A bike riding through: the front wheel, the forks and the footpegs all punt it on. own: the
+   * courier's bike (its punts jolt the camera); bots and other RACE riders scatter it just the same. */
+  sweep(P, own) {
+    if (P.falling || (P.yAir || 0) >= 0.5 || !(P.v >= 2)) return;
+    for (const p of this.near(P.s - 6, P.s + 6)) {
+      const ds = p.s - P.s;
+      if (ds < -1.1 || ds > 1.3 || p.cool > 0 || p.h > 1.7) continue;
+      const dx = p.x - P.x, ax = Math.abs(dx);
+      if (ax < HIT_W + p.r) this.kick(p, P, dx, 1, own);
+      else if (ax < 1.5 + p.r && P.v > 10 && p.cls.wake) this.kick(p, P, dx, p.cls.wake, own);
+    }
+  }
+
+  /** A drone flying low: its downwash blows the light stuff (paper, bags, cans) out from under it. */
+  wash(d) {
+    if (d.state === 'gone' || !(d.alt < WASH_ALT)) return;
+    const k = WASH * (1 - d.alt / WASH_ALT);
+    this.fan.v = Math.max(d.v || 0, 14);
+    for (const p of this.near(d.s - WASH_R, d.s + WASH_R)) {
+      const dx = p.x - d.x;
+      if (p.cool > 0 || !p.cls.wake || Math.abs(dx) > WASH_R || Math.abs(p.s - d.s) > WASH_R) continue;
+      this.kick(p, this.fan, dx, k * p.cls.wake, false);
+    }
+  }
+
+  /** A crashed drone hitting the road: everything within r m is thrown out and up from (s, x). */
+  blast(s, x, r = BLAST_R) {
+    this.fan.v = 30;
+    for (const p of this.near(s - r, s + r)) {
+      const ds = p.s - s, dx = p.x - x, d = Math.hypot(ds, dx);
+      if (d > r) continue;
+      this.kick(p, this.fan, dx, 1.2 * (1 - d / r) + 0.3, false);
+      p.vs = (ds >= 0 ? 1 : -1) * (4 + Math.random() * 6) * (1 - d / r) + p.vs * 0.2; // out from the hit, not on down the road
+    }
+  }
+
+  update(dt, P, bikes = [], drones = []) {
     this.t += dt;
     this.hits.length = 0;
     if (!this.L) return this.hits;
     this.cull(P.s);
-    const onRoad = !P.falling && (P.yAir || 0) < 0.5;
-    if (onRoad && P.v >= 2) {
-      // pieces are sorted by s: jump to the ones around the bike
-      const list = this.pieces;
-      let lo = 0, hi = list.length;
-      while (lo < hi) { const m = (lo + hi) >> 1; if (list[m].s < P.s - 6) lo = m + 1; else hi = m; }
-      for (let i = lo; i < list.length && list[i].s < P.s + 6; i++) {
-        const p = list[i];
-        const ds = p.s - P.s;
-        if (ds < -1.1 || ds > 1.3 || p.cool > 0 || p.h > 1.7) continue;
-        const dx = p.x - P.x, ax = Math.abs(dx);
-        // the front wheel, the forks and the footpegs all punt it on
-        if (ax < HIT_W + p.r) this.kick(p, P, dx, 1);
-        else if (ax < 1.5 + p.r && P.v > 10 && p.cls.wake) this.kick(p, P, dx, p.cls.wake);
-      }
-    }
+    this.sweep(P, true);
+    for (const b of bikes) if (b && b !== P) this.sweep(b, false);
+    for (const d of drones) this.wash(d);
     for (const p of this.active) {
       const c = p.cls;
       p.cool -= dt;
