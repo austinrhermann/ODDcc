@@ -1,4 +1,5 @@
-// The soundtrack: the owner's REFOCC track, cut on its bar lines into loops that build with the ride.
+// The soundtrack: the owner's two tracks, REFOCC and Race Line Break, taking turns ride by ride, each
+// cut on its bar lines into loops that build with the ride. (The rest of this note is about REFOCC.)
 // public/assets/music/music.m4a holds both parts of the song back to back: part A (the low-energy half,
 // 174 BPM, 40 bars) then part B (the high-energy finale, 172 BPM, 40 bars and the song's ending).
 // Each part has three loops: 16 bars, 16 bars, then 8 bars at its loudest. The menus loop A's first 16
@@ -8,23 +9,37 @@
 // Cut from REFOCC.m4a (48 kHz): part A is 0.518 s + 40 bars at 174.04 BPM, part B runs from 62.902 s
 // to 121.6 s with a 0.4 s fade; both start just before a downbeat's attack.
 
-const URL_MUSIC = 'assets/music/music.m4a';
-const BAR_A = 240 / 174.04; // s per bar, part A
-const BAR_B = 240 / 172.0; // s per bar, part B
-const B_AT = 55.159729; // s into the file where part B starts (part A is exactly 40 bars)
-const OUT_LEN = 2.884; // s: part B's last bar and the decay after it
-// [start s, length s] of each loop in the file, low to high energy
-const LOOPS = [
-  [0, 16 * BAR_A], // A1: the groove, also the menus
-  [16 * BAR_A, 16 * BAR_A], // A2: the brighter half of part A, ending on its break
-  [32 * BAR_A, 8 * BAR_A], // A3: part A at full tilt
-  [B_AT, 16 * BAR_B], // B1: the finale starts
-  [B_AT + 16 * BAR_B, 16 * BAR_B], // B2
-  [B_AT + 32 * BAR_B, 8 * BAR_B], // B3: the peak, for the run to the off-ramp
+const BAR_A = 240 / 174.04; // s per bar, REFOCC part A
+const BAR_B = 240 / 172.0; // s per bar, REFOCC part B
+const B_AT = 55.159729; // s into music.m4a where part B starts (part A is exactly 40 bars)
+const BAR_R = 240 / 174; // s per bar, Race Line Break
+// each track: its file, its loops low to high energy ([start s, length s, s per bar]), its ending,
+// and the share of the ride (on-ramp top to delivery) at which each loop becomes the one to move up to
+const TRACKS = [
+  {
+    url: 'assets/music/music.m4a', // REFOCC
+    loops: [
+      [0, 16 * BAR_A, BAR_A], // A1: the groove, also the menus
+      [16 * BAR_A, 16 * BAR_A, BAR_A], // A2: the brighter half of part A, ending on its break
+      [32 * BAR_A, 8 * BAR_A, BAR_A], // A3: part A at full tilt
+      [B_AT, 16 * BAR_B, BAR_B], // B1: the finale starts
+      [B_AT + 16 * BAR_B, 16 * BAR_B, BAR_B], // B2
+      [B_AT + 32 * BAR_B, 8 * BAR_B, BAR_B], // B3: the peak, for the run to the off-ramp
+    ],
+    outro: [B_AT + 40 * BAR_B, 2.884, BAR_B], // part B's last bar and the decay after it
+    at: [0, 0.14, 0.3, 0.45, 0.62, 0.8],
+  },
+  {
+    // Race Line Break, cut from the owner's mp3 at its first downbeat (0.022 s): 174 BPM, three
+    // 16-bar phrases of its lower half (the third ends on the pickup into the top), then its bright
+    // 16 bars, then the ending
+    url: 'assets/music/race_line_break.m4a',
+    loops: [[0, 16 * BAR_R, BAR_R], [16 * BAR_R, 16 * BAR_R, BAR_R], [32 * BAR_R, 16 * BAR_R, BAR_R], [48 * BAR_R, 16 * BAR_R, BAR_R]],
+    outro: [64 * BAR_R, 1.746, BAR_R],
+    at: [0, 0.22, 0.45, 0.68],
+  },
 ];
-const OUTRO = [B_AT + 40 * BAR_B, OUT_LEN];
-// share of the ride (on-ramp top to delivery) at which each loop becomes the one to move up to
-const AT = [0, 0.14, 0.3, 0.45, 0.62, 0.8];
+const OUT = -1; // the loop index that means a track's ending
 const AHEAD = 2; // s: loops are queued this far ahead, so a slow frame never leaves a gap
 const EDGE = 0.004; // s fade on every cut, so loop seams don't click
 const PAUSE_DUCK = 0.45; // gain while paused
@@ -33,11 +48,13 @@ export class Music {
   constructor() {
     this.volume = 0.7;
     this.ctx = null;
-    this.buf = null;
+    this.bufs = [];
     this.mode = 'menu';
+    this.track = 0; // the ride's track (the menus are always REFOCC's groove)
+    this.rides = 0;
     this.target = 0; // the loop the ride has earned
-    this.cur = -1; // loop playing (-1 none, 6 the outro)
-    this.queue = []; // scheduled { node, gain, t0, t1, loop }
+    this.cur = null; // { tr, i } playing (i = OUT for a track's ending)
+    this.queue = []; // scheduled { node, gain, t0, t1, seg, bar }
     this.nextT = 0;
     this.load();
     // browsers only let sound start from a tap or a key
@@ -56,12 +73,17 @@ export class Music {
       this.out = this.ctx.createGain();
       this.out.connect(this.ctx.destination);
       this.setVolume(this.volume);
-      const data = await (await fetch(URL_MUSIC)).arrayBuffer();
-      this.buf = await new Promise((ok, no) => this.ctx.decodeAudioData(data, ok, no));
+      // one after the other: the menus' track first
+      for (let i = 0; i < TRACKS.length; i++) {
+        const data = await (await fetch(TRACKS[i].url)).arrayBuffer();
+        this.bufs[i] = await new Promise((ok, no) => this.ctx.decodeAudioData(data, ok, no));
+      }
     } catch (e) {
-      console.warn('music off:', e);
+      console.warn('music:', e);
     }
   }
+
+  get buf() { return this.bufs[0]; }
 
   unlock() {
     if (!this.ctx || this.ctx.state === 'running' && this.unlocked) return;
@@ -86,12 +108,13 @@ export class Music {
       const was = this.mode;
       this.mode = mode;
       if (mode === 'ride') this.target = 0;
-      // out of a ride that got past the groove: the song's ending, then the menu loop
-      else if (was === 'ride' && this.cur > 0) this.cutTo(6);
+      // out of a ride that got past the menus' groove: the song's ending, then the menu loop
+      else if (was === 'ride' && this.cur && this.cur.i !== OUT && (this.cur.tr !== 0 || this.cur.i > 0)) this.cutTo({ tr: this.cur.tr, i: OUT });
     }
     if (mode === 'ride') {
+      const at = TRACKS[this.track].at;
       let t = 0;
-      while (t < AT.length - 1 && progress >= AT[t + 1]) t++;
+      while (t < at.length - 1 && progress >= at[t + 1]) t++;
       this.target = Math.max(this.target, t);
     }
     this.out.gain.setTargetAtTime(this.volume * this.volume * (paused ? PAUSE_DUCK : 1), now, 0.15);
@@ -100,23 +123,35 @@ export class Music {
     this.queue = this.queue.filter((q) => q.t1 > now);
   }
 
-  /** A ride starts: back to the groove, through the song's ending if the last ride got past it. */
+  /**
+   * A ride starts: the two tracks take turns, ride by ride. Back to the start of this ride's track,
+   * through the last song's ending if the last ride got past its first loop.
+   */
   newRide() {
-    if (this.buf && this.ctx.state === 'running' && this.cur > 0 && this.cur !== 6) this.cutTo(6);
+    this.rides++;
+    this.track = (this.rides - 1) % TRACKS.length;
+    if (!this.bufs[this.track]) this.track = 0; // not loaded yet
     this.mode = 'ride';
     this.target = 0;
+    if (!this.buf || this.ctx.state !== 'running' || !this.cur) return;
+    const c = this.cur;
+    if (c.i !== OUT && c.i > 0) this.cutTo({ tr: c.tr, i: OUT });
+    else if (c.i !== OUT && c.tr !== this.track) this.cutTo({ tr: this.track, i: 0 }); // same tempo: straight across on the bar
   }
 
   /** The loop to play after the current one ends. */
   pick() {
-    if (this.mode === 'menu' || this.cur < 0 || this.cur === 6) return 0;
-    return Math.max(this.cur, this.mode === 'ride' ? this.target : 0);
+    const c = this.cur;
+    if (this.mode === 'menu') return { tr: 0, i: 0 };
+    if (!c || c.i === OUT || c.tr !== this.track) return { tr: this.track, i: 0 };
+    return { tr: c.tr, i: Math.max(c.i, this.target) };
   }
 
-  play(loop, t) {
-    const [off, len] = loop === 6 ? OUTRO : LOOPS[loop];
+  play(seg, t) {
+    const T = TRACKS[seg.tr];
+    const [off, len, bar] = seg.i === OUT ? T.outro : T.loops[Math.min(seg.i, T.loops.length - 1)];
     const node = this.ctx.createBufferSource();
-    node.buffer = this.buf;
+    node.buffer = this.bufs[seg.tr];
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(0, t);
     gain.gain.linearRampToValueAtTime(1, t + EDGE);
@@ -124,19 +159,18 @@ export class Music {
     gain.gain.linearRampToValueAtTime(0, t + len);
     node.connect(gain).connect(this.out);
     node.start(t, off, len);
-    this.queue.push({ node, gain, t0: t, t1: t + len, loop });
-    this.cur = loop;
+    this.queue.push({ node, gain, t0: t, t1: t + len, seg, bar });
+    this.cur = seg;
     this.nextT = t + len;
   }
 
-  /** Drop what's queued and play `loop` from the next bar line of what's playing now. */
-  cutTo(loop) {
+  /** Drop what's queued and play `seg` from the next bar line of what's playing now. */
+  cutTo(seg) {
     const now = this.ctx.currentTime + 0.08;
     const on = this.queue.find((q) => q.t0 <= now && q.t1 > now);
     let at = now;
     if (on) {
-      const bar = on.loop >= 3 ? BAR_B : BAR_A;
-      at = on.t0 + Math.ceil((now - on.t0) / bar) * bar;
+      at = on.t0 + Math.ceil((now - on.t0) / on.bar) * on.bar;
       if (at >= on.t1 - 1e-3) at = on.t1;
     }
     for (const q of this.queue) {
@@ -150,6 +184,6 @@ export class Music {
       }
     }
     this.queue = this.queue.filter((q) => q.t0 < at);
-    this.play(loop, at);
+    this.play(seg, at);
   }
 }
