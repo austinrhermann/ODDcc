@@ -13,7 +13,7 @@ import * as THREE from 'three';
  */
 export const PSX = {
   enabled: true,
-  internalHeight: 312, // render height in px (the PS1's 240, 30% sharper); width follows the screen's aspect
+  internalHeight: 374, // render height in px (the PS1's 240, 30% sharper, then 20% more); width follows the screen's aspect
   vertexSnap: true, // vertex jitter
   snapScale: 1.0, // 1 = snap to the internal pixel grid; 0.5 = coarser and wobblier
   affineStrength: 1.0, // 0 = perspective-correct, 1 = full PS1 affine warping
@@ -268,7 +268,7 @@ export class PsxPass {
 
   /**
    * Meshes drawn a second time over the finished picture at full resolution, when `overlayOn`: the
-   * handlebar phone's screen, which is unreadable at 312 lines. Stand-ins share the meshes' geometry
+   * handlebar phone's screen, which is unreadable at 374 lines. Stand-ins share the meshes' geometry
    * and material and copy their place each frame.
    */
   setOverlay(meshes) {
