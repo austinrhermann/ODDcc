@@ -8,6 +8,8 @@ import { Skids } from './skids.js';
 import { LITTER_LAYER } from './litter.js';
 
 const WHEELIE_MAX = Math.PI / 4; // 45°
+const HOLE_GRACE = 1.0; // m in from either side of a hole that you still ride over it (was 0.3)
+const HOLE_GRACE_K = 0.3; // ...or this share of the hole's width there, if that's more
 // where the rear tyre touches the road, in the bike's own space: the wheelie pivot
 // the REF bike's tyres reach 12-15 cm below its origin; lift it so only the rubber meets the road
 const RIDE_LIFT = 0.14;
@@ -652,7 +654,10 @@ export class Player {
     for (const g of L.gaps) {
       if (g.s0 > this.s) break;
       const sp = gapSpan(g, this.s);
-      if (sp && this.x > sp[0] + 0.3 && this.x < sp[1] - 0.3) return this.fall(g, 0);
+      // only the middle of a hole takes you down: clipping its edge is a near miss, not a fall
+      // (a narrow one keeps a 0.7 m core, so a caved-in chute side still drops you)
+      const m = sp && Math.min(Math.max(HOLE_GRACE, (sp[1] - sp[0]) * HOLE_GRACE_K), (sp[1] - sp[0]) / 2 - 0.35);
+      if (sp && this.x > sp[0] + m && this.x < sp[1] - m) return this.fall(g, 0);
     }
     const w = F.half + SHOULDER;
     for (const e of L.edges) {

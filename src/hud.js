@@ -14,8 +14,9 @@ const BOIL = 8; // times a second the chalk lines are redrawn, wobbling like han
 const CHALK = '#f2efe6';
 // the turn arrow: [least total turn (rad) for this level, the angle its arrow bends through]
 const TURN_LEVELS = [[0, 0], [0.12, 0.35], [0.45, 0.75], [0.95, Math.PI / 2], [1.85, 2.2], [2.6, Math.PI * 0.94]];
-const MAP_SCALE = 1.25; // px per m on the GPS map (was 0.9): a four-lane road is ~20 px wide
-const MAP_AHEAD = 200, MAP_BEHIND = 60; // m of road drawn ahead of and behind the courier
+const MAP_SCALE = 2.5; // px per m on the GPS map (was 0.9, then 1.25): a four-lane road is ~40 px wide
+const MAP_AT = 0.8; // how far down the map the courier sits (0 top, 1 bottom), leaving the most room ahead
+const MAP_AHEAD = 120, MAP_BEHIND = 30; // m of road drawn ahead of and behind the courier
 const MAP_FILL = 0.28; // the road's fill, as a share of its edges' strength
 const MAP_SIDE = 0.45; // side decks and crossing roads, drawn fainter than the route
 const TURN_MIN = 0.12; // rad the road must swing from where you're heading to count as a bend
@@ -301,7 +302,7 @@ export class Hud {
     g.save();
     g.beginPath(); g.rect(gx, gy, gw, gh); g.clip();
     const F0 = frameAt(L, P.s, this.F);
-    const cx = gx + gw / 2, cy = gy + gh * 0.68;
+    const cx = gx + gw / 2, cy = gy + gh * MAP_AT;
     const sc = MAP_SCALE; // px per meter
     const ch = Math.cos(F0.heading), sh = Math.sin(F0.heading);
     const toMap = (x, z) => {
