@@ -206,5 +206,6 @@ export class Lighting {
     this.scene.fog.density = this.fogNow;
     this.scene.background.copy(w.sky).lerp(dark, k);
     toonUniforms.uSkyCol.value.copy(this.scene.background);
+    toonUniforms.uHazeCol.value.copy(this.scene.background);
   }
 }

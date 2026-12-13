@@ -44,6 +44,11 @@ export const toonUniforms = {
   uWind: { value: 0.15 },
   uWindDir: { value: new THREE.Vector2(1, 0) },
   uSkyCol: { value: new THREE.Color(0.6, 0.6, 0.6) },
+  // distance haze (HAZE_GLSL): far things fade into the sky colour itself, so they come out of the
+  // distance instead of popping in as fog-coloured blocks against a sky of another colour
+  uHazeCol: { value: new THREE.Color(0.6, 0.6, 0.6) },
+  uHazeNear: { value: 90 }, // m where the haze starts
+  uHazeFar: { value: 250 }, // m where everything is sky (the world is built out to ~300 m along the road)
 };
 
 /**
@@ -366,6 +371,24 @@ export const MATERIALS = new Set();
 
 // still: no PS1 vertex snap or affine warp. For the tall buildings, whose walls are single big
 // panels: the warp swam across them as the camera moved
+/**
+ * three's fog, plus a haze with distance. The fog's colour slides to the sky's as it thickens, and
+ * past uHazeNear everything fades to the sky whatever the fog, reaching it at uHazeFar: whatever is
+ * built at the far end of the world appears out of the sky.
+ */
+const HAZE_GLSL = /* glsl */ `
+#ifdef USE_FOG
+  #ifdef FOG_EXP2
+    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+  #else
+    float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
+  #endif
+  float _hz = smoothstep(uHazeNear, uHazeFar, vFogDepth);
+  vec3 _fc = mix(fogColor, uHazeCol, max(_hz, smoothstep(0.55, 1.0, fogFactor)));
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, _fc, max(fogFactor, _hz));
+#endif
+`;
+
 export function toonify(mat, { road = false, foliage = false, water = false, weather = true, still = false } = {}) {
   if (mat.userData.toon) return mat;
   mat.userData.toon = true;
@@ -384,8 +407,10 @@ export function toonify(mat, { road = false, foliage = false, water = false, wea
         uniform vec3 uShadowTint; uniform vec3 uLightTint; uniform float uRampLo; uniform float uRampHi; uniform float uPosterize; uniform vec3 uFoliageDark; uniform vec3 uFoliageLit;
         uniform float uCutOn; uniform vec2 uCutPx; uniform float uCutR; uniform float uCutDepth; uniform float uTime;
         uniform vec2 uCutAhead; uniform float uCutR2; uniform float uCutDepth2;
-        uniform vec3 uBoostPos; uniform vec3 uBoostCol; uniform float uBoostR;`
+        uniform vec3 uBoostPos; uniform vec3 uBoostCol; uniform float uBoostR;
+        uniform vec3 uHazeCol; uniform float uHazeNear; uniform float uHazeFar;`
       )
+      .replace('#include <fog_fragment>', HAZE_GLSL)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${cut ? CUT_GLSL : ''}`)
       .replace(
         'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;',

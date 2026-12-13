@@ -111,6 +111,7 @@ URL parameters:
     Never use a raw Lambert or Standard material for anything in the world.
   - `toonUniforms` hold global tints and effects, so lighting changes apply live without
     recompiling shaders.
+  - Fog is three's, plus a distance haze (`HAZE_GLSL`, `uHazeNear`/`uHazeFar`): far things fade into the sky colour, not the fog colour, so what streams in at the far end of the world comes out of the sky instead of popping in.
   - Weathering (moss and drips) is on by default. It's off for foliage, water, the bike, drones and
     litter.
   - `enableCutout` makes a material see-through around the courier.
