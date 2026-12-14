@@ -22,7 +22,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { Net, COLORS, cleanName } from './net.js';
 import { Race, paintRider, startSpot, RIDER_HEX, COUNTDOWN, BOT_NAMES } from './race.js';
 import { Music } from './music.js';
-import { Sfx } from './sfx.js';
+import { Sfx, MIX, TUNE, MIX_DEFAULT } from './sfx.js';
 
 const $ = (id) => document.getElementById(id);
 const SCREENS = ['loading', 'title', 'route', 'race', 'podium', 'how', 'settings', 'camera', 'pause', 'death', 'done'];
@@ -896,6 +896,7 @@ function buildSettingsUI() {
   $('s-psx').onchange = (e) => setPsx(e.target.checked);
   sync();
   buildCameraUI();
+  buildMixerUI();
 }
 
 /** Third-person camera sliders, live on the paused ride, with a readout to send back. */
@@ -919,6 +920,88 @@ function buildCameraUI() {
   };
   const selectReadout = () => { const r = document.createRange(); r.selectNodeContents($('cam-readout')); getSelection().removeAllRanges(); getSelection().addRange(r); };
   commit();
+}
+
+/**
+ * Desktop only: a level and a pitch slider for every sound effect (sfx.js MIX and TUNE), live over a
+ * running ride (M toggles it), kept between visits, and a Copy of the whole mix to send back to be
+ * made the defaults. Paste loads a copied mix.
+ */
+const MIX_KEY = 'oddcc-mix';
+function buildMixerUI() {
+  if (matchMedia('(pointer: coarse)').matches) return;
+  const panel = $('mixer'), rows = $('mix-rows'), keys = Object.keys(MIX_DEFAULT);
+  const apply = (o) => {
+    for (const k of keys) if (typeof o?.mix?.[k] === 'number') MIX[k] = o.mix[k];
+    for (const k of Object.keys(TUNE)) if (typeof o?.pitch?.[k] === 'number') TUNE[k] = o.pitch[k];
+  };
+  try { apply(JSON.parse(localStorage.getItem(MIX_KEY))); } catch { /* nothing saved */ }
+  const text = () => {
+    const pitch = Object.fromEntries(Object.entries(TUNE).filter(([, v]) => v !== 1));
+    return 'sfx mix ' + JSON.stringify({ mix: { ...MIX }, pitch });
+  };
+  const cells = {};
+  for (const h of ['sound', 'level', '', 'pitch', '', '']) { const d = document.createElement('span'); d.className = 'head'; if (h) setMega(d, h); rows.appendChild(d); }
+  const slider = (min, max, v, on) => {
+    const r = document.createElement('input');
+    Object.assign(r, { type: 'range', min, max, step: 0.01, value: v });
+    r.oninput = () => on(parseFloat(r.value));
+    r.onchange = () => r.blur(); // the arrow keys go back to the bike
+    return r;
+  };
+  for (const k of ['all', ...keys]) {
+    const name = document.createElement('span');
+    setMega(name, k === 'all' ? 'ALL' : k.replace(/([A-Z])/g, ' $1'));
+    const lv = document.createElement('span'), pv = document.createElement('span');
+    lv.className = pv.className = 'val';
+    const level = k === 'all' ? document.createElement('span') : slider(0, 3, MIX[k], (v) => { MIX[k] = v; save(); });
+    const pitch = slider(0.5, 2, TUNE[k], (v) => { TUNE[k] = v; save(); });
+    const play = document.createElement('button');
+    play.textContent = '▶';
+    play.dataset.raw = '';
+    if (k === 'all') play.style.visibility = 'hidden';
+    else play.onclick = () => { play.blur(); sfx.audition(k); };
+    rows.append(name, level, lv, pitch, pv, play);
+    cells[k] = { level, lv, pitch, pv };
+  }
+  const sync = () => {
+    for (const [k, c] of Object.entries(cells)) {
+      if (k !== 'all') { c.level.value = MIX[k]; c.lv.textContent = MIX[k].toFixed(2); c.lv.classList.toggle('off', MIX[k] !== MIX_DEFAULT[k]); }
+      c.pitch.value = TUNE[k]; c.pv.textContent = TUNE[k].toFixed(2); c.pv.classList.toggle('off', TUNE[k] !== 1);
+    }
+    const changed = keys.filter((k) => MIX[k] !== MIX_DEFAULT[k]).map((k) => `${k} ${MIX[k]}`)
+      .concat(Object.entries(TUNE).filter(([, v]) => v !== 1).map(([k, v]) => `${k} pitch ${v}`));
+    $('mix-readout').textContent = changed.length ? changed.join(' · ') : 'defaults';
+  };
+  // only what differs from the defaults is kept, so a new default in sfx.js still reaches this browser
+  const save = () => {
+    const mix = Object.fromEntries(keys.filter((k) => MIX[k] !== MIX_DEFAULT[k]).map((k) => [k, MIX[k]]));
+    const pitch = Object.fromEntries(Object.entries(TUNE).filter(([, v]) => v !== 1));
+    localStorage.setItem(MIX_KEY, JSON.stringify({ mix, pitch }));
+    sync();
+  };
+  const flash = (id, word) => { setMega($(id), word); setTimeout(() => setMega($(id), id === 'mix-copy' ? 'Copy' : 'Paste'), 1400); };
+  $('mix-copy').onclick = () => {
+    const t = text();
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(() => flash('mix-copy', 'Copied'), () => prompt('Copy the mix', t));
+    else prompt('Copy the mix', t);
+  };
+  const load = (t) => {
+    if (!t) return;
+    try { apply(JSON.parse(t.slice(t.indexOf('{')))); save(); flash('mix-paste', 'Loaded'); } catch { flash('mix-paste', 'Bad mix'); }
+  };
+  $('mix-paste').onclick = () => {
+    if (navigator.clipboard?.readText) navigator.clipboard.readText().then(load, () => load(prompt('Paste a mix')));
+    else load(prompt('Paste a mix'));
+  };
+  $('mix-reset').onclick = () => { Object.assign(MIX, MIX_DEFAULT); for (const k of Object.keys(TUNE)) TUNE[k] = 1; save(); };
+  const toggle = (on = panel.classList.contains('hidden')) => { panel.classList.toggle('hidden', !on); if (on) sync(); };
+  $('mix-close').onclick = () => toggle(false);
+  $('btn-mixer').onclick = () => toggle(true);
+  for (const id of ['mix-copy', 'mix-paste', 'mix-reset', 'mix-close']) setMega($(id), $(id).textContent);
+  setMega(panel.querySelector('h2'), 'Sound mixer');
+  addEventListener('keydown', (e) => { if ((e.key === 'm' || e.key === 'M') && !e.repeat && e.target.tagName !== 'INPUT') toggle(); });
+  sync();
 }
 
 function fmtTime(s) {

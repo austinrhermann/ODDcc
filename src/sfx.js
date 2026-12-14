@@ -8,17 +8,36 @@ import { mulberry32 } from './rng.js';
 import { GEARS } from './player.js';
 
 const SR = 22050; // Hz, the samples' rate
-const PITCH = 0.75; // every sound plays this much lower than it was made
+const PITCH = 0.75; // every sound plays this much lower than it was made (TUNE.all scales it live)
 const REF_D = 14; // m: a sound this far from the camera plays at full level
 const FAR = 160; // m: past this, nothing
 // the bike's own crashes and bumps (into wrecks, other riders, debris) over MIX.bash
 const HIT_LOUD = 2;
-// how loud each sound sits in the mix (0..1, before the SFX slider)
-const MIX = {
+// how loud each sound sits in the mix (0..1, before the SFX slider); the desktop mixer (main.js) changes it live
+export const MIX = {
   engine: 0.43, tyre: 0.32, scrape: 0.4, bash: 0.85, debris: 0.6, land: 0.5, shift: 0.8,
   drone: 0.3, rival: 0.18, beep: 0.16, crasher: 0.5, boom: 1, thunder: 1.3, rain: 0.64, wind: 0.44, rush: 0.16, spray: 0.2,
   thief: 0.45, ui: 0.21, boost: 1.5, flame: 0.54, fall: 0.5, rivalHit: 0.4, taunt: 0.35, riders: 0.29,
   count: 0.45, finish: 0.5, coin: 0.35, fire: 0.3, cave: 0.25, drip: 0.25, slam: 0.9, clock: 0.35,
+};
+// each sound's pitch over PITCH, by its MIX name (1 = as made); `all` moves everything
+export const TUNE = Object.fromEntries(['all', ...Object.keys(MIX)].map((k) => [k, 1]));
+export const MIX_DEFAULT = { ...MIX };
+const tune = (k) => TUNE.all * (TUNE[k] ?? 1);
+// which MIX name each one-shot sample answers to, where it isn't its own
+const KEY_OF = {
+  bashHeavy: 'bash', bashLight: 'bash', hover: 'thief', latched: 'thief', tug: 'thief', stolen: 'thief', recovered: 'thief',
+  shook: 'thief', lost: 'thief', countGo: 'count', deliver: 'finish', boostOn: 'boost', respawn: 'fall',
+  bone: 'debris', glass: 'debris', tin: 'debris', wood: 'debris', rock: 'debris', soft: 'debris',
+  click: 'ui', tick: 'ui', select: 'ui', back: 'ui', go: 'ui',
+};
+// a sample to audition each MIX name with in the mixer
+export const SAMPLE_OF = {
+  engine: 'engHi', tyre: 'tyre', scrape: 'scrape', bash: 'bashHeavy', debris: 'rock', land: 'land', shift: 'shift',
+  drone: 'fan', rival: 'fan', beep: 'beep', crasher: 'fan', boom: 'boom', thunder: 'thunder', rain: 'rain', wind: 'wind',
+  rush: 'wind', spray: 'spray', thief: 'thief', ui: 'select', boost: 'boostOn', flame: 'flame', fall: 'fall',
+  rivalHit: 'rivalHit', taunt: 'taunt', riders: 'engLo', count: 'count', finish: 'finish', coin: 'coin', fire: 'fire',
+  cave: 'wind', drip: 'drip', slam: 'land', clock: 'clock',
 };
 const ECHO_S = 0.19, ECHO_FB = 0.42; // s between a tunnel's echoes, and how much of each comes back
 const TUNNEL_REV = 1.1; // the reverb's return under a tunnel roof (0.25 in the open)
@@ -403,8 +422,9 @@ const DEBRIS = {
 // ---------------- playing ----------------
 
 class Loop {
-  constructor(ctx, buffer, out, filter = false) {
+  constructor(ctx, buffer, out, k, filter = false) {
     this.ctx = ctx;
+    this.k = k; // its MIX name, for its pitch
     this.src = ctx.createBufferSource();
     this.src.buffer = buffer;
     this.src.loop = true;
@@ -420,7 +440,7 @@ class Loop {
   set(gain, rate = 1, pan = 0, tc = 0.05) {
     const t = this.ctx.currentTime;
     this.g.gain.setTargetAtTime(gain, t, tc);
-    this.src.playbackRate.setTargetAtTime(rate * PITCH, t, tc);
+    this.src.playbackRate.setTargetAtTime(rate * PITCH * tune(this.k), t, tc);
     this.p.pan.setTargetAtTime(pan, t, tc);
   }
 }
@@ -508,8 +528,8 @@ export class Sfx {
     this.engSend = ctx.createGain();
     this.engSend.gain.value = 0;
     this.eng.connect(this.engSend).connect(this.rev);
-    this.lo = new Loop(ctx, this.buf.engLo, this.engF);
-    this.hi = new Loop(ctx, this.buf.engHi, this.engF);
+    this.lo = new Loop(ctx, this.buf.engLo, this.engF, 'engine');
+    this.hi = new Loop(ctx, this.buf.engHi, this.engF, 'engine');
     // the rev limiter: a square wave that chops the level and bounces the pitch
     this.lfo = ctx.createOscillator();
     this.lfo.type = 'square';
@@ -523,18 +543,18 @@ export class Sfx {
     this.limP.connect(this.lo.src.playbackRate);
     this.limP.connect(this.hi.src.playbackRate);
     this.lfo.start();
-    this.tyre = new Loop(ctx, this.buf.tyre, this.ride);
-    this.scrape = new Loop(ctx, this.buf.scrape, this.ride);
-    this.fans = [0, 1, 2].map(() => new Loop(ctx, this.buf.fan, this.ride));
-    this.rain = new Loop(ctx, this.buf.rain, this.ride, true);
-    this.wind = new Loop(ctx, this.buf.wind, this.ride);
-    this.rush = new Loop(ctx, this.buf.wind, this.ride);
-    this.spray = new Loop(ctx, this.buf.spray, this.ride);
-    this.flame = new Loop(ctx, this.buf.flame, this.ride);
-    this.fire = new Loop(ctx, this.buf.fire, this.ride);
-    this.cave = new Loop(ctx, this.buf.wind, this.ride, true);
+    this.tyre = new Loop(ctx, this.buf.tyre, this.ride, 'tyre');
+    this.scrape = new Loop(ctx, this.buf.scrape, this.ride, 'scrape');
+    this.fans = [0, 1, 2].map(() => new Loop(ctx, this.buf.fan, this.ride, 'drone'));
+    this.rain = new Loop(ctx, this.buf.rain, this.ride, 'rain', true);
+    this.wind = new Loop(ctx, this.buf.wind, this.ride, 'wind');
+    this.rush = new Loop(ctx, this.buf.wind, this.ride, 'rush');
+    this.spray = new Loop(ctx, this.buf.spray, this.ride, 'spray');
+    this.flame = new Loop(ctx, this.buf.flame, this.ride, 'flame');
+    this.fire = new Loop(ctx, this.buf.fire, this.ride, 'fire');
+    this.cave = new Loop(ctx, this.buf.wind, this.ride, 'cave', true);
     this.cave.f.frequency.value = 500;
-    this.riders = [0, 1].map(() => new Loop(ctx, this.buf.engLo, this.ride, true));
+    this.riders = [0, 1].map(() => new Loop(ctx, this.buf.engLo, this.ride, 'riders', true));
     for (const r of this.riders) r.f.frequency.value = 1400;
     this.ready = true;
     console.info(`sfx made in ${Math.round(performance.now() - t0)} ms`);
@@ -545,14 +565,29 @@ export class Sfx {
     if (this.master) this.master.gain.setTargetAtTime(v * v, this.ctx.currentTime, 0.05);
   }
 
+  /** The mixer's ▶: a second and a half of the sound a MIX name stands for, at its level and pitch. */
+  audition(k) {
+    if (!this.ready || this.ctx.state !== 'running') return;
+    let b = this.buf[SAMPLE_OF[k]];
+    if (Array.isArray(b)) b = b[0];
+    const ctx = this.ctx, src = ctx.createBufferSource(), g = ctx.createGain(), t = ctx.currentTime;
+    src.buffer = b;
+    src.playbackRate.value = PITCH * tune(k) * (k === 'engine' ? 3 : k === 'riders' ? 4 : 1); // the engine loops at mid revs
+    g.gain.setValueAtTime(MIX[k] * (k === 'crasher' ? MIX.drone : 1), t);
+    g.gain.setTargetAtTime(0, t + 1.3, 0.06);
+    src.connect(g).connect(this.ui);
+    src.start(t);
+    src.stop(t + 1.7);
+  }
+
   /** Play a one-shot (a random one of its variants) now or after `delay` s. */
-  play(name, { gain = 1, rate = 1, pan = 0, send = 0.15, delay = 0, bus = this.ride } = {}) {
+  play(name, { gain = 1, rate = 1, pan = 0, send = 0.15, delay = 0, bus = this.ride, k = KEY_OF[name] || name } = {}) {
     if (!this.ready || this.ctx.state !== 'running') return;
     let b = this.buf[name];
     if (Array.isArray(b)) b = b[Math.floor(Math.random() * b.length)];
     const ctx = this.ctx, src = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner();
     src.buffer = b;
-    src.playbackRate.value = rate * PITCH;
+    src.playbackRate.value = rate * PITCH * tune(k);
     g.gain.value = gain;
     p.pan.value = pan;
     src.connect(g).connect(p).connect(bus);
@@ -581,12 +616,12 @@ export class Sfx {
       case 'bump': this.play('bashLight', { gain: MIX.bash * 0.75 * HIT_LOUD, rate: v() }); break;
       case 'bash': this.play(ev.hard ? 'bashHeavy' : 'bashLight', { gain: MIX.bash * (ev.hard ? 0.9 : 0.7) * HIT_LOUD, rate: v() * 1.1 }); break;
       case 'rival-bump':
-        this.play('bashLight', { gain: MIX.bash * 0.6, rate: v() * 0.8, pan: (ev.at || 0) * 0.5 });
+        this.play('bashLight', { gain: MIX.bash * 0.6, rate: v() * 0.8, pan: (ev.at || 0) * 0.5, k: 'rivalHit' });
         this.play('rivalHit', { gain: MIX.rivalHit, rate: v(), pan: (ev.at || 0) * 0.5 });
         break;
       case 'land':
         // (the air time is read before this frame's landing: it may have just been cleared)
-        if (Math.max(this.airT, this.airLast || 0) > BIG_AIR) { this.play('land', { gain: MIX.slam, rate: 0.72 }); this.play('bashHeavy', { gain: MIX.slam * 0.35, rate: 0.55, send: 0.3 }); }
+        if (Math.max(this.airT, this.airLast || 0) > BIG_AIR) { this.play('land', { gain: MIX.slam, rate: 0.72, k: 'slam' }); this.play('bashHeavy', { gain: MIX.slam * 0.35, rate: 0.55, send: 0.3, k: 'slam' }); }
         else this.play('land', { gain: MIX.land, rate: v() });
         this.airLast = 0;
         break;
@@ -664,7 +699,7 @@ export class Sfx {
     this.eng.gain.setTargetAtTime(lvl, t, limit ? 0.04 : 0.02);
     this.engF.frequency.setTargetAtTime(700 + 2600 * this.thr + 1800 * this.rpm, t, 0.05);
     this.limG.gain.setTargetAtTime(limit ? lvl * 0.55 : 0, t, 0.01);
-    this.limP.gain.setTargetAtTime(limit ? 0.05 * hz / 60 * PITCH : 0, t, 0.01);
+    this.limP.gain.setTargetAtTime(limit ? 0.05 * hz / 60 * PITCH * tune('engine') : 0, t, 0.01);
     this.engSend.gain.setTargetAtTime(0.06 + 0.25 * tun + 0.45 * (o.roof || 0), t, 0.2);
 
     // ---- tyres and the barrier ----
@@ -685,6 +720,7 @@ export class Sfx {
       const e = ds[i];
       if (!e) return f.set(0);
       const { d, a } = e;
+      f.k = d.kind === 'rival' ? 'rival' : d.kind === 'crasher' ? 'crasher' : 'drone';
       const rate = 1 + i * 0.04 + (d.kind === 'crasher' ? 0.5 * Math.min(1, d.t / d.dur) : 0) + (d.kind === 'thief' && d.state === 'escape' ? 0.25 : 0);
       f.set((d.kind === 'rival' ? MIX.rival : MIX.drone) * (d.kind === 'crasher' ? MIX.crasher : 1) * a.gain, rate, a.pan, 0.08);
     });
@@ -761,7 +797,7 @@ export class Sfx {
     const ui = (name, rate = 1) => this.play(name, { gain: MIX.ui, rate, bus: this.ui, send: 0 });
     addEventListener('click', (e) => {
       const b = e.target.closest?.('button');
-      if (!b || b.disabled) return;
+      if (!b || b.disabled || b.closest('[data-quiet]')) return; // the mixer's own buttons stay out of what it's mixing
       if (b.classList.contains('back')) ui('back');
       else if (b.classList.contains('go') || /btn-(start|route-go|race-go)/.test(b.id)) ui('go');
       else ui('select');
@@ -769,7 +805,7 @@ export class Sfx {
     let lastTick = 0;
     addEventListener('input', (e) => {
       const el = e.target;
-      if (el.type !== 'range' || performance.now() - lastTick < 45) return;
+      if (el.type !== 'range' || el.closest('[data-quiet]') || performance.now() - lastTick < 45) return;
       lastTick = performance.now();
       const k = (el.value - el.min) / ((el.max - el.min) || 1);
       ui('tick', 0.75 + 0.7 * k);

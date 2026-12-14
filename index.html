@@ -107,7 +107,7 @@
       <label class="row"><input type="checkbox" id="s-shadows" /> Real-time shadows</label>
       <label class="row"><input type="checkbox" id="s-hq" /> High resolution</label>
       <label class="row"><input type="checkbox" id="s-psx" /> PS1 look</label>
-      <div class="set-buttons"><button id="btn-how">How to ride</button><button class="back go">Done</button></div>
+      <div class="set-buttons"><button id="btn-how">How to ride</button><button id="btn-mixer" class="desk-only">Sound mixer</button><button class="back go">Done</button></div>
       </div>
     </div>
   </section>
@@ -130,6 +130,16 @@
     </div>
   </section>
 
+
+  <!-- desktop only: every sound effect's level and pitch, live over the ride (M), with a copy to send back -->
+  <div id="mixer" class="panel mixer hidden" data-quiet>
+    <h2>Sound mixer</h2>
+    <div id="mix-rows" class="mix-rows"></div>
+    <p class="readout" id="mix-readout" data-raw></p>
+    <div class="cam-buttons">
+      <button id="mix-copy">Copy</button><button id="mix-paste">Paste</button><button id="mix-reset">Reset</button><button id="mix-close" class="primary">Close</button>
+    </div>
+  </div>
 
   <section id="screen-pause" class="screen bg-dim hidden">
     <div class="panel narrow">

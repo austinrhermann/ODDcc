@@ -331,3 +331,15 @@ button:hover { filter: brightness(1.1); }
   .set-buttons { margin-top: 8px; }
   .gps-panel .set-buttons button { padding: 8px; font-size: 14px; }
 }
+
+/* the desktop sound mixer: floats over the ride, which keeps running under it */
+.mixer { position: fixed; right: 10px; top: 10px; z-index: 30; width: 440px; max-height: calc(100vh - 20px); padding: 12px 14px; background: rgba(24,22,18,.88); }
+.mixer h2 { font-size: 18px; margin: 0 0 6px; }
+.mix-rows { display: grid; grid-template-columns: 70px 1fr 34px 1fr 34px 24px; gap: 1px 6px; align-items: center; font-size: 11px; color: var(--paper); }
+.mix-rows .head { color: var(--acid); opacity: .8; }
+.mix-rows input[type=range] { margin: 0; height: 14px; accent-color: var(--acid); width: 100%; }
+.mix-rows .val { color: var(--acid); text-align: right; font: 10px ui-monospace, Menlo, monospace; }
+.mix-rows .val.off { color: #ff9a5a; }
+.mix-rows button { padding: 0 !important; min-width: 0 !important; height: 18px; font-size: 10px !important; margin: 0 !important; }
+.mixer .readout { font-size: 10px; max-height: 60px; overflow: auto; word-break: break-all; }
+@media (pointer: coarse) { .desk-only, .mixer { display: none !important; } }
