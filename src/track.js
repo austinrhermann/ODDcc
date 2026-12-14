@@ -39,11 +39,14 @@ const ROUTE_LEN = 0.7; // scales how many turns and tunnels a route has, so its 
 /**
  * How the three routes on the route pick (A, B, C = tier 0, 1, 2) differ beyond their level:
  * harder ones turn tighter and further, add quick S-bends, run narrower and pack the wrecks closer.
+ * A is the gentlest: wrecks further apart, half the holes and broken edges, and fewer clusters of
+ * cars (jams, pairs, scattered traffic). `holes` and `crowd` scale those weights; `slack` lowers the
+ * average speed the time limit expects, for the twistier routes.
  */
 const TIERS = [
-  { ang: [22, 62], radius: [95, 210], sBend: 0, lanes: { 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }, spacing: 1 },
-  { ang: [35, 85], radius: [55, 120], sBend: 0.3, lanes: { 2: 4, 3: 4, 4: 2, 5: 1 }, spacing: 0.85 },
-  { ang: [50, 110], radius: [32, 70], sBend: 0.55, lanes: { 2: 5, 3: 3, 4: 1 }, spacing: 0.7 },
+  { ang: [22, 62], radius: [95, 210], sBend: 0, lanes: { 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }, spacing: 1.7, holes: 0.5, crowd: 0.35, slack: 0 },
+  { ang: [22, 62], radius: [95, 210], sBend: 0, lanes: { 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }, spacing: 1, slack: 0 },
+  { ang: [35, 85], radius: [55, 120], sBend: 0.3, lanes: { 2: 4, 3: 4, 4: 2, 5: 1 }, spacing: 0.85, slack: 0.05 },
 ];
 
 function difficulty(level) {
@@ -219,6 +222,7 @@ export function generateLevel(level, seed, tier = 0) {
   const ROOM = { 1: 1.9, 2: 1.45, 3: 1.0, 4: 0.75, 5: 0.62, 6: 0.55 };
 
   const gaps = [], edges = [];
+  const HOLES = T.holes ?? 1, CROWD = T.crowd ?? 1;
   let hs = rampUpS + 200; // once the on-ramp's approach has widened to the freeway
   while (hs < rampDownS - 70) {
     hs = Math.round(hs); // typed-array lookups need integer indices
@@ -238,9 +242,9 @@ export function generateLevel(level, seed, tier = 0) {
     // no holes inside tunnels: round a blind bend into one and there is no way to react.
     // Narrow or winding roads get single cars; wide open freeway gets strewn abandoned traffic.
     let kind = rng.weighted({
-      gap: L >= 2 && sec !== SEC.TUNNEL ? 15 : 0, edge: sec === SEC.ROAD ? 12 : 0, car: 26,
-      truck: L >= 3 && !winding ? 9 : 0, row: L >= 3 && !winding ? ROW_W : 0, ramp: 14 * RAMP_SHARE,
-      pair: L >= 3 && !winding ? 12 : 0, scatter: open ? 36 : L >= 2 && !winding ? 16 : 0,
+      gap: (L >= 2 && sec !== SEC.TUNNEL ? 15 : 0) * HOLES, edge: (sec === SEC.ROAD ? 12 : 0) * HOLES, car: 26,
+      truck: L >= 3 && !winding ? 9 : 0, row: (L >= 3 && !winding ? ROW_W : 0) * CROWD, ramp: 14 * RAMP_SHARE,
+      pair: (L >= 3 && !winding ? 12 : 0) * CROWD, scatter: (open ? 36 : L >= 2 && !winding ? 16 : 0) * CROWD,
     });
     if (sec === SEC.TUNNEL && (kind === 'row' || kind === 'ramp')) kind = 'car';
     // half the wrecks in tunnels: in the dark there is less room to see them coming
@@ -514,7 +518,7 @@ export function generateLevel(level, seed, tier = 0) {
   hazards.sort((a, b) => a.s - b.s);
 
   // scenery seed per chunk is derived from the level seed
-  const avgSpeed = D.vmax * 0.66 * (1 - 0.05 * tier); // a little slack for the twistier routes
+  const avgSpeed = D.vmax * 0.66 * (1 - T.slack); // a little slack for the twistier routes
   const timeLimit = Math.ceil(exitS / avgSpeed + 14);
   // the 0-MEGA drone is twice as quick as it used to be: beating it is a bonus, not the goal
   const rivalTime = (timeLimit * 0.8) / 1.2; // the 0-MEGA drone gets there in two-thirds of the delivery window

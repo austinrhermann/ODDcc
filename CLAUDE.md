@@ -43,7 +43,7 @@ npm run dev
 Open http://localhost:5173. `npm run build` puts the static site in `dist/`, with a relative base.
 
 URL parameters:
-- `?level=N` picks the route number (route A on the route screen; B and C are 2 and 4 harder).
+- `?level=N` picks the route number (route A on the route screen; B is the same route number on a harder tier, C 2 harder).
 - `?seed=N` makes the route reproducible.
 - `?fpv` forces the handlebar view.
 
@@ -52,7 +52,7 @@ URL parameters:
 | File | What it owns |
 |---|---|
 | `main.js` | Renderer, screen flow (start > route pick A/B/C > ride), the frame loop, the settings and camera panels, the menus' CRT snow and glitches (`menuStatic`, `GLITCH_*`), shader warm-up, and the `window.oddcc` debug handle |
-| `track.js` | `generateLevel(level, seed, tier)` builds the route `L` (`tier` 0–2 is route A–C: tighter turns, S-bends, fewer lanes, closer wrecks; see `TIERS`); `frameAt(L, s)` gives the road's position, heading and width at distance `s` |
+| `track.js` | `generateLevel(level, seed, tier)` builds the route `L` (`tier` 0–2 is route A–C: A has fewer wrecks, holes and car clusters; B and C tighter turns, S-bends, fewer lanes, closer wrecks; see `TIERS`); `frameAt(L, s)` gives the road's position, heading and width at distance `s` |
 | `world.js` | Streams the route in 80 m chunks: deck, barriers, holes, tunnels, pillars, twin decks, crossings, city, water, vegetation, wrecks and set pieces |
 | `player.js` | The bike: speed, boost tank, a five-speed box (`GEARS`, as shares of `vmax`): first to third changed by the real speed up to top speed, then two very tall gears, each after `CRUISE_SHIFT` s there and each adding a little top speed (`TALL_TOP`, 5% in fifth); `gear` and `rpm` drive the engine sound; each change up cuts the drive, throws the rider forward, kicks the front up and jolts the camera for `SHIFT_T`; a hard corner drops a gear and holds it, `CORNER_*`; the boost never changes up, so it runs into the limiter, and kicks down after `KICKDOWN` s; only the boost and the air reach the limiter), wheelies, jumps and falls, crashes, headlight, skids and exhaust. Riding pose after REF 010_anim (`pose`, `ride`): lean from the road's bend (atan(v²/R / g)) plus swerves and input, bars that counter-steer and turn in only on hard bends or when slow (Fork bone), hips hanging off, upper body in, head level and looking through the bend, inside knee out, tuck at speed, hands kept on the grips by two-bone IK (`ik2`). Tune with the `LEAN_*`, `BARS_*` constants |
 | `drones.js` | The rival (`paceRival`, `steerRival`), package thieves (their coming, searching and leaving sped up by `THIEF_QUICK`), crashers (some hunt the courier: `CRASH_HUNT`, evaded by a boost, swerve, brake or jump before they commit), bombers, and the puff, flash and debris effects |

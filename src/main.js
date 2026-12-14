@@ -137,7 +137,7 @@ resize();
 
 // ---------------- levels ----------------
 // The route pick offers three drops, A to C, each this many routes harder than where you are
-const ROUTE_STEP = [0, 2, 4];
+const ROUTE_STEP = [0, 0, 2]; // A is the gentlest tier of this route; B the old A, C the old B
 let picks = [];
 let pick = 0;
 
