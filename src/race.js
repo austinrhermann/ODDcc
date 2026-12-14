@@ -6,7 +6,8 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { frameAt, gapSpan, edgeBite } from './track.js';
-import { Player, CORNER_GRIP } from './player.js';
+import { Player, CORNER_GRIP, EXHAUST_HOLES, BOOST_JET } from './player.js';
+import { BoostFlame } from './fires.js';
 import { toonify } from './materials.js';
 
 export const RIDER_HEX = { yellow: '#e2cf1e', blue: '#2f6fe4', orange: '#f0781e' };
@@ -135,6 +136,9 @@ export class Race {
       const st = startSpot(L, i);
       bike.s = st.s; bike.x = st.x;
       const g = { bike, net: { ...st, y: 0, v: 0, xd: 0, sv: 0, wh: 0, cr: 0, fl: 0, rx: 0, bo: 0, at: performance.now() }, xd: 0, cool: 0 };
+      // the courier's own boost flame: two streams fixed to the tailpipe (no light of its own)
+      g.flame = new BoostFlame(this.scene, { light: false });
+      g.flame.mount(bike.lean, EXHAUST_HOLES, BOOST_JET);
       // a bot is ridden here on the host; everyone else sees it through the host's reports
       if (p.bot && net.isHost) {
         const k = (i * 0.37 + ((L.seed || 0) % 97) / 97) % 1;
@@ -152,6 +156,7 @@ export class Race {
       this.scene.remove(g.bike.root);
       if (g.bike.pkgGlow) this.scene.remove(g.bike.pkgGlow);
       g.bike.root.traverse((o) => o.isMesh && o.geometry?.dispose?.());
+      g.flame?.dispose();
     }
     this.ghosts.clear();
     if (this.drones) this.drones.bots = [];
@@ -207,7 +212,15 @@ export class Race {
     b.trackExhaust();
     b.root.visible = Math.abs(b.s - (this.localS ?? b.s)) < 220;
     if (b.boosting && b.root.visible && dt > 0) this.drones.exhaust(b.exhaustPos, F.fwd, b.v, dt, `ex${b.root.id}`);
+    this.flame(g, dt);
     g.cool = Math.max(0, g.cool - dt);
+  }
+
+  /** A rider's boost flame, on while they boost and in sight. */
+  flame(g, dt) {
+    const b = g.bike, cam = this.drones?.cam;
+    if (!g.flame || !cam) return;
+    g.flame.update(dt, performance.now() / 1000, b.boosting && b.root.visible, b.exhaustPos, b.exhaustDir, b.v, cam, 0.3);
   }
 
   /** Host, on the podium: the bots still out there keep riding to the line. */
@@ -238,6 +251,7 @@ export class Race {
     b.events.length = 0;
     b.root.visible = Math.abs(b.s - (this.localS ?? b.s)) < 220;
     if (b.boosting && b.root.visible && dt > 0) this.drones.exhaust(b.exhaustPos, b.F.fwd, b.v, dt, `ex${b.root.id}`);
+    this.flame(g, dt);
     g.cool = Math.max(0, g.cool - dt);
     g.xd = b.xdot;
     this.botContacts(id, g, dt);
@@ -449,7 +463,7 @@ export class Race {
       this.onResults?.();
     } else if (m.t === 'left') {
       const g = this.ghosts.get(m.from);
-      if (g) { this.scene.remove(g.bike.root); this.ghosts.delete(m.from); }
+      if (g) { this.scene.remove(g.bike.root); g.flame?.dispose(); this.ghosts.delete(m.from); }
       if (this.players) this.players = this.players.filter((p) => p.id !== m.from || this.order.some((o) => o.id === p.id));
       this.onResults?.();
     }

@@ -267,6 +267,18 @@ export class BoostFlame {
     this.jets = [];
   }
 
+  /** Take it out of the scene (a RACE rider who left, or the race's end). */
+  dispose() {
+    for (const s of this.jets) s.parent?.remove(s);
+    this.core.parent?.remove(this.core);
+    for (const g of this.streams || []) {
+      g.parent?.remove(g);
+      g.children[0].material.map.dispose();
+      g.children[0].material.dispose();
+    }
+    this.streams = null;
+  }
+
   /** tip and dir (unit, out of the pipe) in world space; v is the bike's speed; dim 0..1 is dark/fog. */
   update(dt, t, on, tip, dir, v, cam, dim) {
     this.k = on ? Math.min(1, this.k + dt / 0.07) : Math.max(0, this.k - dt / 0.12);
