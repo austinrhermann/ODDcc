@@ -201,6 +201,8 @@ export class Fires {
  * exhaust, with a hot core glow and a warm light (a toon-shader term, see materials.js) on the
  * back of the bike, the rider and the road.
  */
+const FLAME_LONG = 2; // the boost flame's length over its first tuning
+
 export class BoostFlame {
   /** light: whether it lights the world (one flame can: the bike's); size scales the sprites. */
   constructor(scene, { light = true, size = 1 } = {}) {
@@ -257,7 +259,7 @@ export class BoostFlame {
     const unit = Math.hypot((c.x - a.x) * asp, c.y - a.y) || 1;
     const fore = THREE.MathUtils.clamp(Math.hypot(dx, dy) / unit, 0.3, 1);
     const rot = Math.atan2(dy, dx) - Math.PI / 2;
-    const len = (0.85 + Math.min(1, v / 45) * 0.6) * k * flick * this.size;
+    const len = (0.85 + Math.min(1, v / 45) * 0.6) * FLAME_LONG * k * flick * this.size;
     this.jets.forEach((s, i) => {
       const m = s.material;
       m.rotation = rot;
