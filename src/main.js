@@ -8,7 +8,7 @@ import { Lighting, PRESETS, loadSettings, saveSettings } from './lighting.js';
 import { Weather, WEATHER, STORMS } from './weather.js';
 import { generateLevel, SEC, frameAt } from './track.js';
 import { World } from './world.js';
-import { Player } from './player.js';
+import { Player, EXHAUST_HOLES, BOOST_JET } from './player.js';
 import { vehicleMaterial, useCars } from './vehicles.js';
 import { Drones } from './drones.js';
 import { BoostFlame, Fires } from './fires.js';
@@ -104,6 +104,7 @@ resize();
   drones.litter = world.litter; // a crashing drone scatters the junk where it lands
   drones.cam = rig.cam;
   boostFlame = new BoostFlame(scene);
+  boostFlame.mount(player.lean, EXHAUST_HOLES, BOOST_JET); // fixed to the tailpipe, turning with the bike
   weather = new Weather(scene, { phone: input.isTouch });
   weather.set(settings.weather, settings.storm);
   race = new Race(scene, riderTemplate, assets.gltf.courier_bike.animations, drones);

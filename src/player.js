@@ -20,6 +20,10 @@ const FRONT_CONTACT = new THREE.Vector3(0.08, 0.0, 0.85);
 // up and back, not flat
 const EXHAUST = new THREE.Vector3(0.244, 0.607, -0.588);
 const EXHAUST_DIR = new THREE.Vector3(-0.13, 0.64, -0.76).normalize(); // out of the muffler, along its length
+// the muffler's two outlet holes, stacked on its slanted end (measured off the mesh), and the way the
+// boost fire streams out of them: back from the bike, tipped up about 20° toward the pipe's sweep
+export const EXHAUST_HOLES = [new THREE.Vector3(0.25, 0.587, -0.598), new THREE.Vector3(0.227, 0.656, -0.532)];
+export const BOOST_JET = new THREE.Vector3(-0.07, 0.34, -0.94).normalize();
 // boost: a full tank lasts this many seconds of holding the button, and refills on its own after a pause
 const BOOST_TIME = 5;
 const PKG_FLASH = 1.3; // s the snatched-back boxes glow and flash on the rack

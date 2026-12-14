@@ -202,6 +202,7 @@ export class Fires {
  * back of the bike, the rider and the road.
  */
 const FLAME_LONG = 2; // the boost flame's length over its first tuning
+const STREAM_W = 0.22; // m across each stream of fire fixed to the bike's tailpipe holes
 
 export class BoostFlame {
   /** light: whether it lights the world (one flame can: the bike's); size scales the sprites. */
@@ -233,12 +234,46 @@ export class BoostFlame {
     this.up = new THREE.Vector3();
   }
 
+  /**
+   * Fix the flame to a bike instead: a stream of fire out of each tailpipe hole (`holes`, in the
+   * space of `parent`, the bike's lean group), all along `dir` in that space, so they turn, lean and
+   * pitch with the bike and never swing round with the camera. Each stream is two crossed planes of
+   * the pixel flame, its base on the hole.
+   */
+  mount(parent, holes, dir) {
+    for (const s of this.jets) s.parent?.remove(s);
+    const base = flameSheet();
+    const geo = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0); // base at the origin, up = along the jet
+    const along = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+    this.streams = holes.map((h, i) => {
+      const map = base.clone();
+      map.repeat.set(1 / FRAMES, 1);
+      map.userData.phase = i * 3.3;
+      const mat = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+      const g = new THREE.Group();
+      g.position.copy(h);
+      g.quaternion.copy(along);
+      for (const turn of [0, Math.PI / 2]) {
+        const m = new THREE.Mesh(geo, mat);
+        m.rotation.y = turn;
+        m.renderOrder = 5;
+        m.castShadow = false;
+        g.add(m);
+      }
+      g.visible = false;
+      parent.add(g);
+      return g;
+    });
+    this.jets = [];
+  }
+
   /** tip and dir (unit, out of the pipe) in world space; v is the bike's speed; dim 0..1 is dark/fog. */
   update(dt, t, on, tip, dir, v, cam, dim) {
     this.k = on ? Math.min(1, this.k + dt / 0.07) : Math.max(0, this.k - dt / 0.12);
     const k = this.k;
     const show = k > 0.01;
     for (const s of this.jets) s.visible = show;
+    if (this.streams) for (const g of this.streams) g.visible = show;
     this.core.visible = show;
     const flick = 1 + Math.sin(t * 31) * 0.08 + Math.sin(t * 57 + 1.3) * 0.06;
     cam.updateMatrixWorld();
@@ -249,6 +284,15 @@ export class BoostFlame {
       toonUniforms.uBoostR.value = 4.5 + 1.5 * dim;
     }
     if (!show) return;
+    if (this.streams) {
+      const len = (0.85 + Math.min(1, v / 45) * 0.6) * FLAME_LONG * k * this.size;
+      this.streams.forEach((g, i) => {
+        const map = g.children[0].material.map;
+        map.offset.x = (Math.floor(t * 18 + map.userData.phase) % FRAMES) / FRAMES;
+        const f = 1 + Math.sin(t * 31 + i * 2.1) * 0.08 + Math.sin(t * 57 + 1.3 + i) * 0.06;
+        g.scale.set(STREAM_W * (0.6 + 0.4 * k) * this.size, len * f * (i ? 0.85 : 1), STREAM_W * (0.6 + 0.4 * k) * this.size);
+      });
+    }
     // point the flames along the pipe as it reads on screen, shortened when it points at the camera
     const a = this.a.copy(tip).project(cam);
     const b = this.b.copy(tip).add(dir).project(cam);
