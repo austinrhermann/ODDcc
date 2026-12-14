@@ -22,10 +22,20 @@ const CRASH_HIT = [32, 55]; // m ahead of the courier where it lands (judged at 
 const CRASH_MIN_AHEAD = 16; // m: if they speed up it lands further on, never on top of them
 const CRASH_ALT = 9; // m up when it shows
 const CRASH_IN_LANE = 0.55; // chance it comes down in the courier's lane
+// some crashers hunt: they aim to come down on the courier, re-aiming as they fall, but only so
+// fast, and they commit for the last moment. A boost outruns the aim, a swerve, a brake or a jump
+// in that last moment slips it; riding on steady takes the hit.
+const CRASH_HUNT = 0.3; // chance a crasher hunts
+const CRASH_AIM_S = 8; // m/s it can move its aim along the road
+const CRASH_AIM_X = 4; // m/s ...and across it
+const CRASH_COMMIT = 0.7; // s before the impact its aim locks
 const GRAB_T = 0.85; // s under the claw to take the package (was 1.23)
 const THIEF_TOP = 0.78; // its top speed as a share of the bike's: riding faster than this shakes it
 const THIEF_SWOOP = 1.3; // it dives in this much faster than its top speed, then has to hold on at that speed
 const THIEF_AHEAD = 50; // m up the road where a thief appears, turned to face the courier
+// how much quicker than first tuned a thief comes in, searches over the rider and leaves (the
+// steal and the chase with the package keep their pace)
+const THIEF_QUICK = 1 / 0.6;
 // it rides along just under the courier's pace, so they close on each other slowly and see it coming
 const THIEF_CLOSE = [5, 12]; // m/s the gap closes at: the most when far, the least when lining up
 const THIEF_REACH = 3.0; // m: how close the claw has to be (was 2.7)
@@ -37,12 +47,12 @@ const THIEF_HOLD_TOP = 1.04;
 const THIEF_TEASE = 11;
 // before it grabs, the thief circles the rider; then it settles over them and reaches down. Its
 // sideways speed is limited, so a hard weave slips the claw, and it can't keep up with a boost.
-const ORBIT_T = 2.4; // s it circles before it reaches down
+const ORBIT_T = 2.4 / THIEF_QUICK; // s it circles before it reaches down
 const ORBIT_R = 2.4; // m from the rider
-const ORBIT_SPIN = 2.6; // rad/s round the rider
+const ORBIT_SPIN = 2.6 * THIEF_QUICK; // rad/s round the rider
 const HOVER_SIDE = 7.5; // m/s: the fastest it moves sideways over the road (was 6; a hard weave is about 10)
 const HOVER_ACC = 10; // m/s²: how quickly it changes sideways direction; a zig-zag outruns that, a straight line never does
-const HOVER_GIVEUP = 9; // s over the rider before it gives up
+const HOVER_GIVEUP = 9 / THIEF_QUICK; // s over the rider before it gives up
 // with the package it always stays ahead: it weaves, its lead swings in and out so the rider gets
 // chances to snatch the box back, and it dashes ahead again if the rider ever gets past it
 const ESCAPE_LEAD = [2, 14]; // m ahead, at its closest and furthest
@@ -789,13 +799,16 @@ export class Drones {
   spawnCrasher(P, events) {
     const R = this.rng;
     const v = Math.max(P.v, 10);
-    const hit = P.s + v * CRASH_DUR + R.range(...CRASH_HIT); // where on the road it comes down
+    const hunt = R.chance(CRASH_HUNT);
+    // where on the road it comes down: ahead of the courier, or for a hunter where they'll be
+    const hit = P.s + v * CRASH_DUR + (hunt ? 0 : R.range(...CRASH_HIT));
     const half = frameAt(this.L, hit, this.F).half;
     const edge = Math.max(0.5, half - 1.1);
     const d = {
       ...this.makeDrone(false), kind: 'crasher', state: 'fall', t: 0, dur: CRASH_DUR,
       s0: hit + CRASH_FLY * CRASH_DUR, x0: R.range(-half, half) * 0.8, alt0: CRASH_ALT, hitS: hit,
-      impactX: THREE.MathUtils.clamp(R.chance(CRASH_IN_LANE) ? P.x + R.range(-1, 1) : R.range(-edge, edge), -edge, edge),
+      impactX: THREE.MathUtils.clamp(hunt ? P.x : R.chance(CRASH_IN_LANE) ? P.x + R.range(-1, 1) : R.range(-edge, edge), -edge, edge),
+      hunt, edge,
     };
     d.s = d.s0; d.x = d.x0; d.alt = d.alt0;
     // its only lights are the red strobe
@@ -829,30 +842,31 @@ export class Drones {
       // Either way it only holds a courier below its top speed
       const dz = P.s + 0.4 - d.s;
       const ahead = dz < -3;
-      const want = ahead ? P.v - THREE.MathUtils.clamp(-dz * 0.25, THIEF_CLOSE[0], THIEF_CLOSE[1]) : P.v + THREE.MathUtils.clamp(dz * 1.2, -4, 14);
-      d.v += (THREE.MathUtils.clamp(want, 0, top * THIEF_SWOOP) - d.v) * Math.min(1, dt * 2.5);
+      const Q = THIEF_QUICK;
+      const want = ahead ? P.v - THREE.MathUtils.clamp(-dz * 0.25 * Q, THIEF_CLOSE[0] * Q, THIEF_CLOSE[1] * Q) : P.v + THREE.MathUtils.clamp(dz * 1.2 * Q, -4 * Q, 14 * Q);
+      d.v += (THREE.MathUtils.clamp(want, 0, top * THIEF_SWOOP * Q) - d.v) * Math.min(1, dt * 2.5 * Q);
       d.s += d.v * dt;
-      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * (ahead ? 2.5 : 7.5) * dt;
-      d.alt += ((dz < -25 ? 7 : 4.2) - d.alt) * Math.min(1, dt * 1.2);
+      d.x += THREE.MathUtils.clamp(P.x - d.x, -1, 1) * (ahead ? 2.5 : 7.5) * Q * dt;
+      d.alt += ((dz < -25 ? 7 : 4.2) - d.alt) * Math.min(1, dt * 1.2 * Q);
       // nose toward the courier while it waits for them, round to face the way they ride for the grab
-      d.yaw += ((ahead ? Math.PI : 0) - d.yaw) * Math.min(1, dt * 2.5);
+      d.yaw += ((ahead ? Math.PI : 0) - d.yaw) * Math.min(1, dt * 2.5 * Q);
       d.pitch = ahead ? -0.08 : 0.14;
       if (Math.abs(dz) < 3 && d.alt < 6 && d.v > P.v * 0.7) { d.state = 'hover'; d.t = 0; d.claw.reset().play(); events.push({ type: 'thief-hover' }); }
       else if (dz > 60) { this.leave(d); events.push({ type: 'shook' }); }
-      else if (sheltered || d.t > 30) this.leave(d);
+      else if (sheltered || d.t > 30 / THIEF_QUICK) this.leave(d);
     } else if (d.state === 'hover') {
       // circle the rider for a moment, then settle over them; it never flies faster than its top
       // speed or slides sideways faster than HOVER_SIDE, so a boost or a hard weave slips it
       const orbit = d.t < ORBIT_T;
       const a = d.t * ORBIT_SPIN + (d.orbitA ?? (d.orbitA = Math.atan2(d.x - P.x, d.s - P.s)));
-      const r = orbit ? ORBIT_R * Math.min(1, d.t * 2) : 0;
+      const r = orbit ? ORBIT_R * Math.min(1, d.t * 2 * THIEF_QUICK) : 0;
       const ts = P.s + 0.3 + Math.cos(a) * r, tx = P.x + Math.sin(a) * r;
       const hold = Math.max(top, this.L.D.vmax * THIEF_HOLD_TOP);
-      d.s += Math.min(P.v + THREE.MathUtils.clamp((ts - d.s) * 3, -6, 8), hold) * dt;
+      d.s += Math.min(P.v + THREE.MathUtils.clamp((ts - d.s) * 3 * THIEF_QUICK, -6 * THIEF_QUICK, 8 * THIEF_QUICK), hold) * dt;
       const vxWant = THREE.MathUtils.clamp((tx - d.x) * 5, -HOVER_SIDE, HOVER_SIDE);
       d.vx = (d.vx || 0) + THREE.MathUtils.clamp(vxWant - (d.vx || 0), -HOVER_ACC * dt, HOVER_ACC * dt);
       d.x += d.vx * dt;
-      d.alt += ((orbit ? 4.4 : 3.6) - d.alt) * Math.min(1, dt * 2);
+      d.alt += ((orbit ? 4.4 : 3.6) - d.alt) * Math.min(1, dt * 2 * THIEF_QUICK);
       d.pitch = 0;
       d.yaw *= 1 - Math.min(1, dt * 3);
       d.roll = orbit ? -Math.sin(a) * 0.25 : 0;
@@ -908,8 +922,8 @@ export class Drones {
         if (this.race) { H.chase = null; this.leave(d); }
       }
     } else if (d.state === 'leave') {
-      d.s += (P.v + 6) * dt;
-      d.alt += 9 * dt;
+      d.s += (P.v + 6 * THIEF_QUICK) * dt;
+      d.alt += 9 * THIEF_QUICK * dt;
       d.pitch = -0.1;
       if (d.alt > 40) d.state = 'gone';
     }
@@ -1043,7 +1057,13 @@ export class Drones {
     const e = k * k * (3 - 2 * k);
     // flies back down the road toward the courier, but always comes down in front of them: if they
     // speed up, where it lands slides on ahead
-    d.hitS = Math.max(d.hitS, P.s + CRASH_MIN_AHEAD + Math.max(0, P.v) * (d.dur - d.t));
+    // (a hunter re-aims at where they'll be, at its own pace, until it commits)
+    const left = d.dur - d.t;
+    if (!d.hunt) d.hitS = Math.max(d.hitS, P.s + CRASH_MIN_AHEAD + Math.max(0, P.v) * left);
+    else if (left > CRASH_COMMIT) {
+      d.hitS += THREE.MathUtils.clamp(P.s + Math.max(0, P.v) * left - d.hitS, -CRASH_AIM_S * dt, CRASH_AIM_S * dt);
+      d.impactX = THREE.MathUtils.clamp(d.impactX + THREE.MathUtils.clamp(P.x - d.impactX, -CRASH_AIM_X * dt, CRASH_AIM_X * dt), -d.edge, d.edge);
+    }
     d.s = d.s0 + (d.hitS - d.s0) * k;
     d.x = d.x0 + (d.impactX - d.x0) * e;
     d.alt = d.alt0 * (1 - Math.pow(k, 1.8)) + Math.sin(d.t * 3.1) * 0.7 * (1 - k);
