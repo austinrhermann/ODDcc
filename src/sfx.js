@@ -11,11 +11,13 @@ const SR = 22050; // Hz, the samples' rate
 const PITCH = 0.75; // every sound plays this much lower than it was made
 const REF_D = 14; // m: a sound this far from the camera plays at full level
 const FAR = 160; // m: past this, nothing
+// the bike's own crashes and bumps (into wrecks, other riders, debris) over MIX.bash
+const HIT_LOUD = 2;
 // how loud each sound sits in the mix (0..1, before the SFX slider)
 const MIX = {
   engine: 0.43, tyre: 0.32, scrape: 0.4, bash: 0.85, debris: 0.6, land: 0.5, shift: 0.8,
   drone: 0.3, rival: 0.18, beep: 0.16, crasher: 0.5, boom: 1, thunder: 1.3, rain: 0.64, wind: 0.44, rush: 0.16, spray: 0.2,
-  thief: 0.45, ui: 0.21, boost: 0.5, flame: 0.18, fall: 0.5, rivalHit: 0.4, taunt: 0.35, riders: 0.29,
+  thief: 0.45, ui: 0.21, boost: 1.5, flame: 0.54, fall: 0.5, rivalHit: 0.4, taunt: 0.35, riders: 0.29,
   count: 0.45, finish: 0.5, coin: 0.35, fire: 0.3, cave: 0.25, drip: 0.25, slam: 0.9, clock: 0.35,
 };
 const ECHO_S = 0.19, ECHO_FB = 0.42; // s between a tunnel's echoes, and how much of each comes back
@@ -575,9 +577,9 @@ export class Sfx {
   event(ev) {
     const v = () => 0.92 + Math.random() * 0.16;
     switch (ev.type) {
-      case 'crash': case 'hit-by-drone': this.play('bashHeavy', { gain: MIX.bash, rate: v(), send: 0.3 }); break;
-      case 'bump': this.play('bashLight', { gain: MIX.bash * 0.75, rate: v() }); break;
-      case 'bash': this.play(ev.hard ? 'bashHeavy' : 'bashLight', { gain: MIX.bash * (ev.hard ? 0.9 : 0.7), rate: v() * 1.1 }); break;
+      case 'crash': case 'hit-by-drone': this.play('bashHeavy', { gain: MIX.bash * HIT_LOUD, rate: v(), send: 0.3 }); break;
+      case 'bump': this.play('bashLight', { gain: MIX.bash * 0.75 * HIT_LOUD, rate: v() }); break;
+      case 'bash': this.play(ev.hard ? 'bashHeavy' : 'bashLight', { gain: MIX.bash * (ev.hard ? 0.9 : 0.7) * HIT_LOUD, rate: v() * 1.1 }); break;
       case 'rival-bump':
         this.play('bashLight', { gain: MIX.bash * 0.6, rate: v() * 0.8, pan: (ev.at || 0) * 0.5 });
         this.play('rivalHit', { gain: MIX.rivalHit, rate: v(), pan: (ev.at || 0) * 0.5 });

@@ -15,9 +15,11 @@ const HOLE_GRACE_K = 0.3; // ...or this share of the hole's width there, if that
 const RIDE_LIFT = 0.14;
 const REAR_CONTACT = new THREE.Vector3(0.07, 0.02, -0.76);
 const FRONT_CONTACT = new THREE.Vector3(0.08, 0.0, 0.85);
-// tip of the exhaust (rear of the Metal001 pipe, on the bike's left), in lean space
-const EXHAUST = new THREE.Vector3(0.32, 0.51, -0.64);
-const EXHAUST_DIR = new THREE.Vector3(0, 0.08, -1).normalize(); // out of the muffler, along its length
+// tip of the exhaust in lean space: the centre of the rear ring of the Metal001 muffler, and its
+// axis (measured off the mesh): it sweeps up at about 40°, so from behind the flame comes off it
+// up and back, not flat
+const EXHAUST = new THREE.Vector3(0.244, 0.607, -0.588);
+const EXHAUST_DIR = new THREE.Vector3(-0.13, 0.64, -0.76).normalize(); // out of the muffler, along its length
 // boost: a full tank lasts this many seconds of holding the button, and refills on its own after a pause
 const BOOST_TIME = 5;
 const PKG_FLASH = 1.3; // s the snatched-back boxes glow and flash on the rack

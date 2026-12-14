@@ -13,7 +13,9 @@ import * as THREE from 'three';
  */
 export const PSX = {
   enabled: true,
-  internalHeight: 374, // render height in px (the PS1's 240, 30% sharper, then 20% more); width follows the screen's aspect
+  // render height in px (the PS1's 240, 30% sharper, then 20% more; a desktop screen gets
+  // 480 lines, since it's seen bigger); width follows the screen's aspect
+  internalHeight: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 374 : 480,
   vertexSnap: true, // vertex jitter
   snapScale: 1.0, // 1 = snap to the internal pixel grid; 0.5 = coarser and wobblier
   affineStrength: 1.0, // 0 = perspective-correct, 1 = full PS1 affine warping
