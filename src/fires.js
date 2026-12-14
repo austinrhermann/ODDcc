@@ -201,7 +201,7 @@ export class Fires {
  * exhaust, with a hot core glow and a warm light (a toon-shader term, see materials.js) on the
  * back of the bike, the rider and the road.
  */
-const FLAME_LONG = 2; // the boost flame's length over its first tuning
+const FLAME_LONG = 1; // the boost flame's length over its first tuning (doubled, then halved back)
 const STREAM_W = 0.22; // m across each stream of fire fixed to the bike's tailpipe holes
 
 export class BoostFlame {
