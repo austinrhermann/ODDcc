@@ -22,6 +22,16 @@ export const toonUniforms = {
   uBoostPos: { value: new THREE.Vector3() },
   uBoostCol: { value: new THREE.Color(0, 0, 0) },
   uBoostR: { value: 5 },
+  // the courier's headlight, worked out per pixel after the toon ramp so it lights the level in its
+  // own warm colour instead of being flattened to the ramp's two tones (view space; colour times
+  // strength, black when off). Cone: cosines of the outer and inner edge. Bands > 0 steps it in rings.
+  uHeadPos: { value: new THREE.Vector3() },
+  uHeadDir: { value: new THREE.Vector3(0, 0, -1) },
+  uHeadUp: { value: new THREE.Vector3(0, 1, 0) }, // world up, in view space: the low beam's cut-off
+  uHeadCol: { value: new THREE.Color(0, 0, 0) },
+  uHeadCone: { value: new THREE.Vector2(0.9, 0.97) },
+  uHeadRange: { value: 40 },
+  uHeadBands: { value: 0 },
   uCutPx: { value: new THREE.Vector2() },
   uCutR: { value: 100 },
   uCutDepth: { value: 0 },
@@ -326,6 +336,19 @@ const TOON_GLSL = /* glsl */ `
   float _br = length(_bd);
   float _ba = 1.0 - smoothstep(0.0, uBoostR, _br);
   outgoingLight += diffuseColor.rgb * uBoostCol * (_ba * _ba * (0.35 + 0.65 * max(dot(normal, _bd / max(_br, 1e-3)), 0.0)));
+  // the headlight: a cone with a soft edge and a hot centre, falling off with distance like a real lamp
+  vec3 _hd = uHeadPos + vViewPosition;
+  float _hr = length(_hd);
+  vec3 _hl = _hd / max(_hr, 1e-3);
+  float _hcos = dot(-_hl, uHeadDir);
+  float _hc = smoothstep(uHeadCone.x, uHeadCone.y, _hcos) * (0.55 + 0.45 * smoothstep(uHeadCone.y, 1.0, _hcos));
+  // a low beam: hardly any light thrown above level, so it lands on the road, not the sky or a roof
+  _hc *= 1.0 - 0.85 * smoothstep(-0.02, 0.1, dot(-_hl, uHeadUp));
+  float _hf = (1.0 - smoothstep(uHeadRange * 0.5, uHeadRange, _hr)) / (1.0 + _hr * _hr * 0.006);
+  // (wrapped: the road is lit at a grazing angle, and still has to read as lit)
+  float _hi = _hc * _hf * (0.45 + 0.55 * max(dot(normal, _hl), 0.0));
+  if (uHeadBands > 0.5) _hi = floor(_hi * uHeadBands + 0.5) / uHeadBands;
+  outgoingLight += diffuseColor.rgb * uHeadCol * _hi;
 `;
 
 /**
@@ -408,6 +431,7 @@ export function toonify(mat, { road = false, foliage = false, water = false, wea
         uniform float uCutOn; uniform vec2 uCutPx; uniform float uCutR; uniform float uCutDepth; uniform float uTime;
         uniform vec2 uCutAhead; uniform float uCutR2; uniform float uCutDepth2;
         uniform vec3 uBoostPos; uniform vec3 uBoostCol; uniform float uBoostR;
+        uniform vec3 uHeadPos; uniform vec3 uHeadDir; uniform vec3 uHeadUp; uniform vec3 uHeadCol; uniform vec2 uHeadCone; uniform float uHeadRange; uniform float uHeadBands;
         uniform vec3 uHazeCol; uniform float uHazeNear; uniform float uHazeFar;`
       )
       .replace('#include <fog_fragment>', HAZE_GLSL)
@@ -523,7 +547,45 @@ export function toonifyScene(root, { shadows = true, weather = true } = {}) {
 }
 
 // ---- lights: soft additive glows (bike lamps, drone nav lights) and the headlight's pool on the road ----
-let _glowTex = null, _beamTex = null;
+let _glowTex = null, _beamTex = null, _flareTex = null, _shaftTex = null;
+
+/** A four-point star with a soft core, for a lamp seen head-on (PS1 lens flare). */
+export function flareTexture() {
+  if (_flareTex) return _flareTex;
+  const N = 128, c = document.createElement('canvas');
+  c.width = c.height = N;
+  const g = c.getContext('2d'), img = g.createImageData(N, N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const dx = (x + 0.5) / N * 2 - 1, dy = (y + 0.5) / N * 2 - 1, r = Math.hypot(dx, dy);
+    const core = Math.max(0, 1 - r * 2.6) ** 2;
+    const streak = Math.max(0, 1 - Math.abs(dy) * 30) * Math.max(0, 1 - Math.abs(dx)) ** 2 + Math.max(0, 1 - Math.abs(dx) * 30) * Math.max(0, 1 - Math.abs(dy)) ** 2 * 0.6;
+    const i = (y * N + x) * 4;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+    img.data[i + 3] = Math.round(Math.min(1, core + streak) * 255);
+  }
+  g.putImageData(img, 0, 0);
+  _flareTex = new THREE.CanvasTexture(c);
+  _flareTex.colorSpace = THREE.SRGBColorSpace;
+  return _flareTex;
+}
+
+/** The light shaft's fade: bright at the lamp (v = 1), gone at the far end (v = 0). */
+export function shaftTexture() {
+  if (_shaftTex) return _shaftTex;
+  const W = 32, H = 64, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d'), img = g.createImageData(W, H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const v = 1 - y / (H - 1);
+    const i = (y * W + x) * 4;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = 255;
+    img.data[i + 3] = Math.round(v ** 2.2 * 255);
+  }
+  g.putImageData(img, 0, 0);
+  _shaftTex = new THREE.CanvasTexture(c);
+  _shaftTex.colorSpace = THREE.SRGBColorSpace;
+  return _shaftTex;
+}
 export function glowTexture() {
   if (_glowTex) return _glowTex;
   const c = document.createElement('canvas');

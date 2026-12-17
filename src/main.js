@@ -443,6 +443,7 @@ function loop(now) {
   world.update(player.s, player.root.position);
   world.fires.update(performance.now() / 1000, Math.max(lighting.darkNow, lighting.tunnelDim || 0, THREE.MathUtils.clamp(settings.fog, 0, 1)));
   const e = rig.update(state === 'play' ? dt : 0.0001, L, player);
+  player.updateHead(rig.cam);
   boostFlame.update(state === 'play' ? dt : 0, performance.now() / 1000, state === 'play' && player.boosting,
     player.exhaustPos, player.exhaustDir, player.v, rig.cam, Math.max(lighting.darkNow, lighting.tunnelDim || 0));
   drones.updateFlame(state === 'play' ? dt : 0, performance.now() / 1000, rig.cam, Math.max(lighting.darkNow, lighting.tunnelDim || 0));

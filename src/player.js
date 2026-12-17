@@ -3,7 +3,7 @@
 // painted pool on the road) and exhaust. Moves along the route in track space (s along, x across).
 import * as THREE from 'three';
 import { frameAt, SHOULDER, GROUND_Y, LANE_W, gapSpan, edgeBite, deckShape, BLOCK_LEAD, WRECK_SCALE, BARRIER_H, BARRIER_W, SEC } from './track.js';
-import { toonMaterial, glowMaterial, glowSprite, beamTexture } from './materials.js';
+import { toonMaterial, glowMaterial, glowSprite, beamTexture, flareTexture, shaftTexture, toonUniforms, MATERIALS } from './materials.js';
 import { Skids } from './skids.js';
 import { LITTER_LAYER } from './litter.js';
 
@@ -33,7 +33,20 @@ const HEAD_BRIGHT = 1.3; // the headlight's pool, light and glow, over the first
 const HEAD_CONE = 0.42, HEAD_CONE_FPV = 0.62; // rad: the spot's half-angle, wider in the handlebar view
 const BEAM_WIDE_FPV = 1.6; // the pool on the road is this much wider in the handlebar view
 const BEAM_REACH = 1.15; // the beam reaches this much further down the road than it first did
-const BEAM_DOWN = Math.atan2(1.05, 8.9 * BEAM_REACH); // the lamp's aim below level: its pool lands about 10 m ahead
+const HEAD_FWD = 2; // m further down the road the beam reaches than BEAM_REACH alone
+const BEAM_DOWN = Math.atan2(1.05, 8.9 * BEAM_REACH + HEAD_FWD); // the lamp's aim below level: its pool lands about 12 m ahead
+// the headlight's own light in the toon shader (materials.js uHead*): colour, strength by day and
+// by night, cone half-angles (outer, inner, rad) and reach (m)
+const HEAD_COL = new THREE.Color('#ffd9a0');
+const HEAD_DAY = 0.9, HEAD_NIGHT = 7;
+const HEAD_OUTER = 0.5, HEAD_INNER = 0.22, HEAD_RANGE = 42;
+// looks to choose from: light bands (0 smooth), halo round the lamp, a light shaft in the air,
+// a star flare, and how much of the painted pool on the road is kept
+export const HEAD_STYLES = {
+  clean: { bands: 0, halo: 0.35, shaft: 0, flare: 0, pool: 0.5 },
+  halo: { bands: 0, halo: 1, shaft: 1, flare: 0, pool: 0.35 },
+  retro: { bands: 4, halo: 0.6, shaft: 0, flare: 1, pool: 0 },
+};
 
 const FPS = 24;
 // The frame of the REF riding animation (REF/010_anim.blend, see tools/blender/export_bike.py) the
@@ -231,6 +244,26 @@ export class Player {
     // shadowed stretches (added once, so shaders compile once), and a red tail light.
     this.headGlow = glowSprite(glowMaterial('#ffe7b8', 0.9), 0.9);
     this.headGlow.position.set(0.02, 1.03, 0.88); // on the bike's centre line, like the headlight box
+    // a wide soft halo and a star flare round the lamp (glow sprites share one shader)
+    this.headHalo = glowSprite(glowMaterial('#ffd29a', 0.3), 1.8);
+    const fm = new THREE.SpriteMaterial({ map: flareTexture(), color: '#fff0d0', opacity: 0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false });
+    MATERIALS.add(fm);
+    this.headFlare = glowSprite(fm, 2.6);
+    this.lean.add(this.headHalo, this.headFlare);
+    // the beam seen in the air: a faint cone of light from the lamp, strongest in the dark
+    const len = 16, cone = new THREE.ConeGeometry(Math.tan(HEAD_OUTER * 0.8) * len, len, 20, 1, true)
+      .translate(0, -len / 2, 0).rotateX(-Math.PI / 2);
+    const sm = new THREE.MeshBasicMaterial({ map: shaftTexture(), color: HEAD_COL, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false, toneMapped: false });
+    MATERIALS.add(sm);
+    this.shaft = new THREE.Mesh(cone, sm);
+    this.shaft.renderOrder = 3;
+    this.shaft.scale.set(1, 0.3, 1); // flattened: a low beam spreads sideways and hardly rises
+    this.shaft.visible = false;
+    if (!remote) this.root.add(this.shaft);
+    this.headStyle = 'halo';
+    this.lampW = new THREE.Vector3();
+    this.lampDirW = new THREE.Vector3(0, 0, 1);
+    this.lampFlat = new THREE.Vector3(0, 0, 1); // which way the lamp faces, level
     this.tailGlow = glowSprite(glowMaterial('#ff3b2a', 0.85), 0.55);
     this.tailGlow.position.set(0.12, 0.8, -1.14);
     this.lean.add(this.headGlow, this.tailGlow);
@@ -240,12 +273,12 @@ export class Player {
     this.lampLocal = this.rig.fork.worldToLocal(this.headGlow.getWorldPosition(new THREE.Vector3()));
     this.lampDir = new THREE.Vector3(0, 0, 1).applyQuaternion(this.lean.getWorldQuaternion(new THREE.Quaternion()))
       .applyQuaternion(this.rig.fork.getWorldQuaternion(new THREE.Quaternion()).invert());
-    this.beam = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 16 * BEAM_REACH), new THREE.MeshBasicMaterial({
+    this.beam = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 16 * BEAM_REACH + HEAD_FWD), new THREE.MeshBasicMaterial({
       map: beamTexture(), color: '#ffe2a8', transparent: true, opacity: 0.3, depthWrite: false,
       blending: THREE.AdditiveBlending, fog: false, toneMapped: false,
     }));
     this.beam.rotation.x = -Math.PI / 2;
-    this.beam.position.set(0, 0, 8 * BEAM_REACH);
+    this.beam.position.set(0, 0, 8 * BEAM_REACH + HEAD_FWD / 2);
     this.beam.renderOrder = 3;
     // the pool hangs off a rig at the lamp so it can follow the bike's lean and wheelie
     this.beamRig = new THREE.Group();
@@ -288,7 +321,7 @@ export class Player {
     // the lamp rides the wheelie pivot; place() carries it round with the lean and swings its aim
     // exactly like the pool on the road, so the bright centre and the pool turn together
     this.spot.position.set(0.16, RIDE_LIFT + 1.05, 0.9);
-    this.spot.target.position.set(0.16, RIDE_LIFT, 14 * BEAM_REACH);
+    this.spot.target.position.set(0.16, RIDE_LIFT, 14 * BEAM_REACH + HEAD_FWD);
     this.body.add(this.spot, this.spot.target);
     // the headlight throws shadows of the road litter only (a cheap pass: one small batched mesh)
     this.spot.castShadow = true;
@@ -1217,7 +1250,8 @@ export class Player {
 
   /** dark: 0 in daylight, 1 at night or deep in a tunnel. Lights read stronger the darker it is. */
   setLights(dark) {
-    this.beamBase = (0.16 + 0.5 * dark) * HEAD_BRIGHT;
+    this.dark = dark;
+    this.beamBase = (0.16 + 0.5 * dark) * HEAD_BRIGHT * (HEAD_STYLES[this.headStyle]?.pool ?? 0.5);
     if (this.spot) this.spot.intensity = (12 + 60 * dark) * HEAD_BRIGHT;
     this.headGlow.material.opacity = Math.min(1, (0.65 + 0.35 * dark) * HEAD_BRIGHT);
   }
@@ -1242,10 +1276,14 @@ export class Player {
       R.position.set(lr.x, 0.06 - Math.max(0, this.yAir), lr.z);
       R.rotation.y = Math.atan2(dr.x, dr.z);
       this.lean.worldToLocal(this.headGlow.position.copy(lw));
+      this.headHalo.position.copy(this.headGlow.position);
+      this.headFlare.position.copy(this.headGlow.position);
+      this.lampW.copy(lw);
+      this.lampFlat.copy(dw);
       if (this.spot) {
         // the light itself: at the lamp, aimed where its pool lands down the road
         this.body.worldToLocal(this.spot.position.copy(lw));
-        const tw = _v2.copy(lw).addScaledVector(dw, 13.1 * BEAM_REACH);
+        const tw = _v2.copy(lw).addScaledVector(dw, 13.1 * BEAM_REACH + HEAD_FWD);
         tw.y -= 1.05;
         this.body.worldToLocal(this.spot.target.position.copy(tw));
       }
@@ -1266,6 +1304,46 @@ export class Player {
     this.root.rotation.y = F.heading + yawRel;
     const pitch = this.yAir > 0 || this.hop ? -Math.atan2(this.vy, Math.max(this.v, 5)) * 0.5 : -Math.atan(F.slope);
     this.root.rotation.x += (pitch - this.root.rotation.x) * 0.25;
+  }
+
+  /**
+   * The headlight's light for this frame, into the toon shader (view space, so it needs the camera),
+   * and its glows: brighter in the dark, out in a fall, swung up off the road in a wheelie.
+   */
+  updateHead(cam) {
+    if (this.remote) return;
+    const st = HEAD_STYLES[this.headStyle] || HEAD_STYLES.halo, dark = this.dark ?? 0.3;
+    const aim = BEAM_DOWN - this.wheelie;
+    const dw = this.lampFlat;
+    const dir = _v.copy(dw).multiplyScalar(Math.cos(aim)).setY(-Math.sin(aim)).normalize();
+    this.lampDirW.copy(dir);
+    const U = toonUniforms;
+    const on = this.falling ? 0 : 1;
+    U.uHeadCol.value.copy(HEAD_COL).multiplyScalar((HEAD_DAY + (HEAD_NIGHT - HEAD_DAY) * dark) * on);
+    U.uHeadPos.value.copy(this.lampW).applyMatrix4(cam.matrixWorldInverse);
+    U.uHeadDir.value.copy(dir).transformDirection(cam.matrixWorldInverse);
+    U.uHeadUp.value.set(0, 1, 0).transformDirection(cam.matrixWorldInverse);
+    const wide = this.headHidden ? 1.35 : 1;
+    U.uHeadCone.value.set(Math.cos(HEAD_OUTER * wide), Math.cos(HEAD_INNER * wide));
+    U.uHeadRange.value = HEAD_RANGE;
+    U.uHeadBands.value = st.bands;
+    // the glows: the halo is a soft bloom round the lamp; the flare shows most when the lamp faces the camera
+    const toCam = _v2.copy(cam.position).sub(this.lampW).normalize();
+    const along = toCam.dot(dir), facing = Math.max(0, along);
+    this.headHalo.material.opacity = st.halo * (0.12 + 0.3 * dark) * on;
+    this.headHalo.visible = !this.headHidden && st.halo > 0;
+    this.headFlare.material.opacity = st.flare * (0.25 + 0.75 * dark) * (0.3 + 0.7 * facing ** 2) * on;
+    this.headFlare.visible = !this.headHidden && st.flare > 0;
+    this.headFlare.material.rotation = 0;
+    // the shaft: from the lamp along the beam, faint by day
+    this.shaft.visible = st.shaft > 0 && on > 0;
+    if (this.shaft.visible) {
+      // seen from behind (the chase view) the cone is a disc in the air: show it mostly from the side
+      const side = 1 - along * along;
+      this.root.worldToLocal(this.shaft.position.copy(this.lampW));
+      this.shaft.lookAt(_v2.copy(this.lampW).add(dir));
+      this.shaft.material.opacity = st.shaft * (0.03 + 0.13 * dark) * (0.25 + 0.75 * side) * (this.headHidden ? 0.4 : 1);
+    }
   }
 
   get speedKmh() { return this.v * 3.6; }
