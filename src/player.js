@@ -106,9 +106,10 @@ const SHIFT_UP = 0.97; // share of a gear's top the bike changes up at
 const SHIFT_DOWN = 0.8; // ...and down, as a share of the gear below's top
 const SHIFT_T = 0.4; // s each change up takes: the drive cuts and the rider lurches
 const SHIFT_PULL = 0.25; // share of the acceleration left while it does
-const SHIFT_BACK = 0.15; // rad the rider is thrown back as the next gear bites (was a lurch forward)
-const BOOST_BACK = 0.2; // rad the boost pulls the rider back, arms out to hold on: most as it fires, then settling to BOOST_HOLD of it
+const SHIFT_BACK = 0.18; // rad the rider is thrown back as the next gear bites (was a lurch forward; 0.15, then 20% more)
+const BOOST_BACK = 0.24; // (0.2, then 20% more) rad the boost pulls the rider back, arms out to hold on: most as it fires, then settling to BOOST_HOLD of it
 const BOOST_HOLD = 0.55;
+const BRAKE_BACK = 0.096; // rad the rider braces back on the brakes (0.08, then 20% more)
 const SHIFT_DIP = 0.108; // rad the front kicks up
 const TUCK = 0.08; // rad the rider folds down over the tank at top speed (more boosting; was 0.16)
 const UPRIGHT = 0.45; // rad the rider sits up from the REF frame's crouch (~65° off upright), to about 45° at speed
@@ -1202,7 +1203,7 @@ export class Player {
     r.pelvis.position.copy(r.pelvis.parent.worldToLocal(pw));
     // upper body: into the turn, folded down at speed, braced back on the brakes, and thrown back by
     // the drive as a gear bites and as the boost fires (the hands stay on the grips, so the arms stretch)
-    const tuck = (TUCK * speedK - (this.braking ? 0.08 : 0) - (this.shiftT > 0 ? Math.sin(Math.PI * this.shiftT / SHIFT_T) * SHIFT_BACK : 0) - (this.boostLean || 0)) * own;
+    const tuck = (TUCK * speedK - (this.braking ? BRAKE_BACK : 0) - (this.shiftT > 0 ? Math.sin(Math.PI * this.shiftT / SHIFT_T) * SHIFT_BACK : 0) - (this.boostLean || 0)) * own;
     const body = roll * BODY_IN * own;
     this.turnBone(r.spine, Z_AXIS, body * 0.45);
     this.turnBone(r.spine, X_AXIS, tuck * 0.5 - UPRIGHT * own * 0.5);
