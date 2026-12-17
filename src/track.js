@@ -19,6 +19,11 @@ const OPEN_GAP = 0.85; // spacing between hazards on open road, against the firs
 const ROW_W = 8; // weight of a stalled jam among the hazard kinds (was a 15-weight straight queue)
 const SHOULDER_CAR = 0.5; // chance of a wreck pulled onto the hard shoulder after each hazard
 const TUNNEL_CAR_SKIP = 0.5; // share of tunnel wreck spots left empty
+const MIN_STEP = 14; // m from one hazard spot to the next, at least
+const PAIR_STAGGER = [6, 14]; // m a pair's second wreck sits ahead of or behind the first, never side by side
+// every wreck leaves a clear line at least CLEAR_W wide past it and anything within PASS_M of it
+// (nose to tail); one that wouldn't is moved on up to SLIDE_TRIES times by SLIDE m, or left out
+const CLEAR_W = 3.0, PASS_M = 12, SLIDE = [9, 16], SLIDE_TRIES = 3;
 export const KICK_HW = 1.3; // m from an up-ramp's centre to the barrier it's pushed against
 export const BARRIER_W = 0.45;
 // Side decks: other freeways you jump onto from a kicker ramp, and which lead back to the route.
@@ -35,6 +40,7 @@ export const WATER_Y = GROUND_Y + 1.4;
 const SPEED = 1.045; // scales every top speed (was 1.2; cut 20%, then 10% more, then 10% back up, then 10% more)
 const BOOST_TOP = 1.7; // boost top speed over cruising top speed (was 2; cut 15%)
 const ROUTE_LEN = 0.7; // scales how many turns and tunnels a route has, so its length (cut 30%)
+// and per tier (A, B, C): B and C run 30% longer (1.33 turns and tunnels: the fixed on- and off-ramp dilute it)
 
 /**
  * How the three routes on the route pick (A, B, C = tier 0, 1, 2) differ beyond their level:
@@ -44,24 +50,24 @@ const ROUTE_LEN = 0.7; // scales how many turns and tunnels a route has, so its 
  * average speed the time limit expects, for the twistier routes.
  */
 const TIERS = [
-  { ang: [22, 62], radius: [95, 210], sBend: 0, lanes: { 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }, spacing: 1.7, holes: 0.5, crowd: 0.35, slack: 0 },
-  { ang: [22, 62], radius: [95, 210], sBend: 0, lanes: { 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }, spacing: 1, slack: 0 },
-  { ang: [35, 85], radius: [55, 120], sBend: 0.3, lanes: { 2: 4, 3: 4, 4: 2, 5: 1 }, spacing: 0.85, slack: 0.05 },
+  { ang: [22, 62], radius: [95, 210], sBend: 0, lanes: { 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }, spacing: 1.7, holes: 0.5, crowd: 0.35, slack: 0, len: 1 },
+  { ang: [22, 62], radius: [95, 210], sBend: 0, lanes: { 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }, spacing: 1, slack: 0, len: 1.33 },
+  { ang: [35, 85], radius: [55, 120], sBend: 0.3, lanes: { 2: 4, 3: 4, 4: 2, 5: 1 }, spacing: 0.85, slack: 0.05, len: 1.33 },
 ];
 
-function difficulty(level) {
+function difficulty(level, len = 1) {
   const k = level - 1;
   return {
     // routes are twice as long as they first were: twice the turns and twice the tunnels/chutes
     // (+1 on the first routes, whose fixed on-ramp and exit make up more of the distance)
-    turns: Math.max(3, Math.round((Math.min(3 + level, 12) * 2 + (level < 3 ? 1 : 0)) * ROUTE_LEN)),
+    turns: Math.max(3, Math.round((Math.min(3 + level, 12) * 2 + (level < 3 ? 1 : 0)) * ROUTE_LEN * len)),
     // top speed (everything else, the rival, the thieves and the delivery window, follows it)
     vmax: Math.min(30 + k * 2.6, 48) * SPEED,
     // the boost button takes the bike up to BOOST_TOP times its cruising top speed
     boostTop: Math.min(30 + k * 2.6, 48) * SPEED * BOOST_TOP,
     spacing: Math.max(15, 50 - k * 4.5),
     droneEvery: Math.max(6, 19 - k * 2),
-    specials: Math.max(1, Math.round(Math.min(1 + Math.floor(level / 2), 4) * 2 * ROUTE_LEN)),
+    specials: Math.max(1, Math.round(Math.min(1 + Math.floor(level / 2), 4) * 2 * ROUTE_LEN * len)),
     thiefShare: Math.min(0.35 + k * 0.05, 0.6),
   };
 }
@@ -72,8 +78,8 @@ function difficulty(level) {
  */
 export function generateLevel(level, seed, tier = 0) {
   const rng = mulberry32(seed);
-  const D = difficulty(level);
   const T = TIERS[tier] || TIERS[0];
+  const D = difficulty(level, T.len);
   D.spacing *= T.spacing;
 
   // ---- 1) segment plan ----
@@ -269,9 +275,10 @@ export function generateLevel(level, seed, tier = 0) {
       hs += len;
     } else if (kind === 'car' || kind === 'pair') {
       const lanesUsed = kind === 'pair' ? pickDistinct(rng, L, 2) : [lane];
-      for (const li of lanesUsed) {
+      const ahead = rng.range(...PAIR_STAGGER) * (rng.chance(0.5) ? 1 : -1);
+      for (const [k, li] of lanesUsed.entries()) {
         const yaw = rng.range(-0.45, 0.45);
-        hazards.push({ type: 'car', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs + rng.range(-2, 2), x: laneX(L, li) + rng.range(-0.4, 0.4), hl: 2.3 * WRECK_SCALE, hw: (0.95 + Math.abs(Math.sin(yaw)) * 1.3) * WRECK_SCALE, rot: yaw });
+        hazards.push({ type: 'car', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs + (k ? ahead : 0) + rng.range(-1.5, 1.5), x: laneX(L, li) + rng.range(-0.4, 0.4), hl: 2.3 * WRECK_SCALE, hw: (0.95 + Math.abs(Math.sin(yaw)) * 1.3) * WRECK_SCALE, rot: yaw });
       }
     } else if (kind === 'truck') {
       const yaw = rng.range(-0.2, 0.2);
@@ -307,9 +314,52 @@ export function generateLevel(level, seed, tier = 0) {
       const hw = (0.95 + Math.abs(Math.sin(yaw)) * 1.3) * WRECK_SCALE;
       hazards.push({ type: 'car', model: rng.chance(0.65) ? 'car_sedan' : 'car_suv', s: hs + rng.range(4, 14), x: side * (half + SHOULDER - hw - 0.15), hl: 2.3 * WRECK_SCALE, hw, rot: yaw });
     }
-    hs += Math.round(D.spacing * ROOM[L] * (winding ? 1.4 : OPEN_GAP) * rng.range(0.6, 1.4));
+    hs += Math.max(MIN_STEP, Math.round(D.spacing * ROOM[L] * (winding ? 1.4 : OPEN_GAP) * rng.range(0.6, 1.4)));
   }
   hazards.sort((a, b) => a.s - b.s);
+  // never a wall: wrecks thrown down by neighbouring spots (a jam, a pair, a shoulder car, the next
+  // spot's scatter) can line up across every lane. Keep a clear line past each one, moving it on
+  // down the road (staggering it) when it would close the last gap, or leaving it out
+  {
+    const kept = [];
+    const widest = (s, h) => {
+      const si = Math.max(0, Math.min(n - 1, Math.round(s)));
+      const half = lanes[si] * LANE_W / 2 + SHOULDER;
+      const iv = [[h.x - h.hw, h.x + h.hw]];
+      for (let j = kept.length - 1; j >= 0 && kept[j].s > s - 40; j--) {
+        const o = kept[j];
+        if (Math.abs(o.s - s) < o.hl + PASS_M) iv.push([o.x - o.hw, o.x + o.hw]);
+      }
+      for (const g of gaps) { const sp = gapSpan(g, s); if (sp) iv.push(sp); }
+      iv.sort((a, b) => a[0] - b[0]);
+      let x = -half, best = 0;
+      for (const [a, b] of iv) { best = Math.max(best, a - x); x = Math.max(x, b); }
+      return Math.max(best, half - x);
+    };
+    const clear = (h) => {
+      for (let s = h.s - h.hl - PASS_M; s <= h.s + h.hl + PASS_M; s += 2) if (widest(s, h) < CLEAR_W) return false;
+      return true;
+    };
+    const queue = hazards.splice(0);
+    while (queue.length) {
+      const h = queue.shift();
+      if (h.type !== 'car' || h.alt) { hazards.push(h); continue; }
+      let ok = clear(h);
+      for (let t = 0; !ok && t < SLIDE_TRIES; t++) {
+        const s2 = Math.round(h.s + rng.range(...SLIDE));
+        if (s2 > rampDownS - 70 || stableLanes(s2) !== stableLanes(Math.round(h.s)) || nearSection(s2, 20)) break;
+        h.s = s2;
+        ok = clear(h);
+      }
+      if (!ok) continue;
+      // keep \`kept\` in road order: a moved wreck can land past ones not yet checked
+      let i = kept.length;
+      while (i > 0 && kept[i - 1].s > h.s) i--;
+      kept.splice(i, 0, h);
+      hazards.push(h);
+    }
+    hazards.sort((a, b) => a.s - b.s);
+  }
   // wrecks thrown down from different kinds can land on each other: keep the first of any two that overlap
   for (let i = hazards.length - 1; i > 0; i--) {
     const h = hazards[i];
