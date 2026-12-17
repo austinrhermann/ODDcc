@@ -67,7 +67,7 @@ const DRESS = {
 // the blocks packed around the on- and off-ramp loops (buildRampBlocks)
 const RAMP_CITY_R = 190; // m from the loop's middle
 const RAMP_CITY_STEP = 21; // m between blocks on the street grid
-const RAMP_SLAB_W = 2.53; // m: the orange jump slab's width (10% over the first 2.3)
+const RAMP_SLAB_W = 3.4; // m: the orange jump slab's width (2.3 at first, widened so it's easy to hit at an angle)
 const RAMP_CLEAR = 450; // m from either end of the route where buildings also keep clear of the whole ramp loop
 const RAMP_PAD = 1.5; // m more room buildings leave the ramp roads
 

@@ -29,17 +29,19 @@ const BOOST_TIME = 5;
 const PKG_FLASH = 1.3; // s the snatched-back boxes glow and flash on the rack
 const BOOST_REFILL = 10;
 const BOOST_DELAY = 0.8;
-const HEAD_BRIGHT = 1.3; // the headlight's pool, light and glow, over the first tuning
+const HEAD_BRIGHT = 1.43; // (1.3, then 10% brighter)
+// // the headlight's pool, light and glow, over the first tuning
 const HEAD_CONE = 0.42, HEAD_CONE_FPV = 0.62; // rad: the spot's half-angle, wider in the handlebar view
 const BEAM_WIDE_FPV = 1.6; // the pool on the road is this much wider in the handlebar view
-const BEAM_REACH = 1.15; // the beam reaches this much further down the road than it first did
-const HEAD_FWD = 2; // m further down the road the beam reaches than BEAM_REACH alone
+const BEAM_REACH = 1.2075; // (1.15, then 5% further)
+// // the beam reaches this much further down the road than it first did
+const HEAD_FWD = 2.1; // m further down the road the beam reaches than BEAM_REACH alone
 const BEAM_DOWN = Math.atan2(1.05, 8.9 * BEAM_REACH + HEAD_FWD); // the lamp's aim below level: its pool lands about 12 m ahead
 // the headlight's own light in the toon shader (materials.js uHead*): colour, strength by day and
 // by night, cone half-angles (outer, inner, rad) and reach (m)
 const HEAD_COL = new THREE.Color('#ffd9a0');
-const HEAD_DAY = 0.9, HEAD_NIGHT = 7;
-const HEAD_OUTER = 0.5, HEAD_INNER = 0.22, HEAD_RANGE = 42;
+const HEAD_DAY = 0.99, HEAD_NIGHT = 7.7; // (10% over 0.9 and 7)
+const HEAD_OUTER = 0.5, HEAD_INNER = 0.22, HEAD_RANGE = 44;
 // looks to choose from: light bands (0 smooth), halo round the lamp, a light shaft in the air,
 // a star flare, and how much of the painted pool on the road is kept
 export const HEAD_STYLES = {
@@ -83,7 +85,8 @@ const BODY_IN = 0.32; // share of the bike's lean the upper body adds, into the 
 const HEAD_LEVEL = 0.62; // share of the lean the head takes back out, toward the horizon
 const LOOK_IN = 0.55; // how far the head turns to look through the bend
 const KNEE_OUT = 0.22; // rad the inside knee opens at full lean
-const RAMP_CATCH = 1.375; // m either side of a ramp's centre that launches you (follows the slab's width)
+const RAMP_CATCH = 1.8; // m either side of a ramp's centre that launches you: the slab's width and a little over, so an angled run at it still takes off
+const RAMP_EARLY = 1.2; // m before the slab's foot that still counts as riding onto it
 const KNEE_GAP = 0.04; // m the outside knee keeps out past where it sits upright, at full lean
 // a five-speed box, for the engine's sound and a jolt at each change up: the share of the route's
 // normal top speed (vmax) each gear revs out at. First to third are changed by the real speed, third
@@ -135,7 +138,11 @@ const LAND_MARGIN = 0.2; // m past a deck's edge that still counts as landing on
 // and it flies off the level. Ramps and kickers push it up, never sideways: hit one at an angle
 // and it carries on along that angle (onto a side deck if it reaches, back down where it took off
 // if not, or into the gap between); hit it straight and it carries on straight.
-const AIR_STEER = 0.18;
+const AIR_STEER = 0.28; // (was 0.18)
+// crests: the tyres can only hold the bike down on a hill's crown this hard (m/s²); ride over one
+// faster than that and it leaves the road on the line it was climbing, and lands down the far side
+const CREST_G = 14;
+const CREST_MIN_V = 8; // m/s: slower than this it never lifts
 
 /** Freeze one frame of a clip into a single-key pose clip (robust to float32 key times). */
 function poseClip(clip, name, frame) {
@@ -179,6 +186,14 @@ function ik2(arm, fore, hand, goal) {
   turn(arm, _ax, acab1 - acab0);
   turn(fore, _ax, babc1 - babc0);
   if (_ax1.lengthSq() > 1e-10) turn(arm, _ax1.normalize(), acat0);
+}
+
+/** The route's grade and its curvature at s, smoothed over a metre either side (L.py is per metre). */
+function roadCurve(L, s) {
+  const i = Math.max(1, Math.min(L.n - 3, Math.floor(s))), f = s - i, y = L.py;
+  const g0 = (y[i + 1] - y[i - 1]) / 2, g1 = (y[i + 2] - y[i]) / 2;
+  const c0 = y[i + 1] - 2 * y[i] + y[i - 1], c1 = y[i + 2] - 2 * y[i + 1] + y[i];
+  return { grade: g0 + (g1 - g0) * f, curve: c0 + (c1 - c0) * f };
 }
 
 export class Player {
@@ -395,6 +410,7 @@ export class Player {
     this.yawPrev = null;
     this.yAir = 0;
     this.vy = 0;
+    this.crest = false;
     this.boost = 0; // brief top-speed bump after landing a jump
     this.nitro = 1; // boost tank, 0..1
     this.tank = 1; // tank size, as a share of BOOST_TIME (RACE bots get a smaller one)
@@ -619,18 +635,31 @@ export class Player {
     this.steerIn = air ? 0 : steer * Math.min(1, this.v / 8);
 
     // ---- vertical (jumps) ----
+    // the road under the bike: its grade (vy is the bike's own climb; yAir is over the road, which rises and falls under it)
+    const rc = roadCurve(L, this.s);
+    const roadVy = Math.max(0, this.v) * rc.grade;
+    if (!air && !this.deck && !this.falling && this.v > CREST_MIN_V && -rc.curve * this.v * this.v > CREST_G) {
+      // over a crest too fast for the tyres to hold: it leaves the road climbing as the road was
+      this.vy = roadVy;
+      this.yAir = 0.02;
+      this.crest = true;
+    }
     if (this.yAir > 0 || this.vy > 0 || this.hop) {
+      // (vy is world-vertical off a crest; a ramp or a hop throws it relative to the road as before)
+      if (this.crest) this.yAir += (this.vy - roadVy) * dt;
       this.vy -= G * dt;
-      this.yAir += this.vy * dt;
+      if (!this.crest) this.yAir += this.vy * dt;
       // (the rider's own leap judges its landing itself: below the deck it aimed for is still the air over the freeway)
       if (this.hop?.free && this.freeLanding(F)) return;
-      if (!this.hop?.free && this.yAir <= 0 && this.vy <= 0) {
+      // (off a crest it lands as soon as the road comes up to meet it, even climbing: the far side may be a rise)
+      if (!this.hop?.free && this.yAir <= 0 && (this.vy <= 0 || this.crest)) {
         if (this.hop && this.hop.vx !== undefined && !this.hopLands(F)) { this.gapFall(); return; }
         this.hop = null;
         this.yAir = 0;
         this.vy = 0;
-        this.boost = 7;
-        this.v = Math.max(this.v, Math.min(this.v + 5, this.vmax + 7));
+        // a ramp jump's landing gives a kick; coming down off a crest doesn't
+        if (!this.crest) { this.boost = 7; this.v = Math.max(this.v, Math.min(this.v + 5, this.vmax + 7)); }
+        this.crest = false;
         this.emit('land');
       }
     }
@@ -751,6 +780,7 @@ export class Player {
     this.hop = null; // the landing just after (in update) finishes it
     this.yAir = 0;
     this.vy = 0;
+    this.crest = false;
     return false;
   }
 
@@ -886,6 +916,7 @@ export class Player {
     this.xdot = 0;
     this.yAir = 0;
     this.vy = 0;
+    this.crest = false;
     this.invuln = 1.6;
     this.trouble += 1;
     this.root.rotation.x = 0;
@@ -915,8 +946,9 @@ export class Player {
       if (h.type === 'ramp') {
         // the slab runs from h.back to h.slabTop (metres along the road from the wreck's centre)
         const back = h.back ?? -5.8, top = h.slabTop ?? 0.4;
-        if (!h.used && !this.deck && Math.abs(dx) < RAMP_CATCH && ds > back - 0.4 && ds < top - 0.6 && this.yAir < 0.4) {
+        if (!h.used && !this.deck && Math.abs(dx) < RAMP_CATCH && ds > back - RAMP_EARLY && ds < top - 0.6 && this.yAir < 0.4) {
           h.used = true;
+          this.crest = false;
           const up = THREE.MathUtils.clamp((ds - back) / (top - back), 0, 1);
           const y0 = 0.01 + (h.rise || 1.3) * up;
           if (h.alt) {
@@ -1302,7 +1334,7 @@ export class Player {
     // (in the air the bike points exactly where it's going, so a straight flight over a bend reads as one)
     const yawRel = Math.atan2(-this.xdot, Math.max(this.v, 4)) * (this.yAir > 0.05 || this.hop ? 1 : 0.8);
     this.root.rotation.y = F.heading + yawRel;
-    const pitch = this.yAir > 0 || this.hop ? -Math.atan2(this.vy, Math.max(this.v, 5)) * 0.5 : -Math.atan(F.slope);
+    const pitch = this.crest ? -Math.atan2(this.vy, Math.max(this.v, 5)) : this.yAir > 0 || this.hop ? -Math.atan2(this.vy, Math.max(this.v, 5)) * 0.5 : -Math.atan(F.slope);
     this.root.rotation.x += (pitch - this.root.rotation.x) * 0.25;
   }
 
