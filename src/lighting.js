@@ -46,7 +46,7 @@ const TUNNEL_DARK = new THREE.Color(0.05, 0.05, 0.06);
 const TUNNEL_LIGHT = new THREE.Color(0.75, 0.68, 0.55);
 
 export function loadSettings() {
-  const base = { preset: 'dusk', ...PRESETS.dusk, weather: 'cycle', storm: 'thunder', shadows: true, music: 0.7, sfx: 0.8, hq: !matchMedia('(pointer: coarse)').matches };
+  const base = { preset: 'dusk', ...PRESETS.dusk, weather: 'cycle', storm: 'thunder', shadows: true, music: 0.7, sfx: 0.8, fps: 61, hq: !matchMedia('(pointer: coarse)').matches };
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (s) return { ...base, ...s };

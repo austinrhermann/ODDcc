@@ -32,7 +32,7 @@ export const BLOCK_LEAD = 20; // m before its end where a fallen building's rubb
 export const SEC = { ROAD: 0, TUNNEL: 1, NARROW: 2, RAMP_UP: 3, RAMP_DOWN: 4 };
 export const WATER_Y = GROUND_Y + 1.4;
 
-const SPEED = 0.95; // scales every top speed (was 1.2; cut 20%, then 10% more, then 10% back up)
+const SPEED = 1.045; // scales every top speed (was 1.2; cut 20%, then 10% more, then 10% back up, then 10% more)
 const BOOST_TOP = 1.7; // boost top speed over cruising top speed (was 2; cut 15%)
 const ROUTE_LEN = 0.7; // scales how many turns and tunnels a route has, so its length (cut 30%)
 

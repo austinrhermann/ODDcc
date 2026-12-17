@@ -49,8 +49,8 @@ const POSE = { neutral: 105 };
 const CUT_HARD = 0.8; // full stick: this much more sideways speed than a straight-line share of the stick
 const CUT_SNAP = 6; // 1/s quicker response at full stick
 const RAMP_KICK = 5; // m/s added as the bike leaves a ramp jump (the landing adds its own)
-const TURN_ACC = 18.2; // m/s²: sideways pull from full stick (before CUT_HARD); a bend needs v²/R of it (13, then 40% more)
-const TURN_GRIP = 2.08; // share of CORNER_GRIP the stick can use before the tyres let go (1.15, then 40% more, then 30% more)
+const TURN_ACC = 20.02; // m/s²: sideways pull from full stick (before CUT_HARD); a bend needs v²/R of it (13, then 40% more, then 10% more)
+const TURN_GRIP = 2.288; // share of CORNER_GRIP the stick can use before the tyres let go (1.15, then 40% more, then 30% more, then 10% more)
 const PSI_MAX = 1.0; // rad: most the bike can point off the road's direction
 const LEAN_GAIN = 0.55; // share of the physical lean angle in a bend, atan(v²/R / g)
 const LEAN_INPUT = 0.18; // rad of lean from full stick at speed, before the bike even turns
@@ -92,7 +92,8 @@ const SHIFT_T = 0.4; // s each change up takes: the drive cuts and the rider lur
 const SHIFT_PULL = 0.25; // share of the acceleration left while it does
 const SHIFT_LURCH = 0.96; // rad the rider rocks forward over the tank at the change
 const SHIFT_DIP = 0.108; // rad the front kicks up
-const TUCK = 0.16; // rad the rider folds down over the tank at top speed (more boosting)
+const TUCK = 0.08; // rad the rider folds down over the tank at top speed (more boosting; was 0.16)
+const UPRIGHT = 0.45; // rad the rider sits up from the REF frame's crouch (~65° off upright), to about 45° at speed
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const _lw = new THREE.Vector3(), _ld = new THREE.Vector3(), _lr = new THREE.Vector3();
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -1044,9 +1045,9 @@ export class Player {
     const tuck = (TUCK * speedK + (this.boosting ? TUCK * 0.8 : 0) - (this.braking ? 0.08 : 0) + (this.shiftT > 0 ? Math.sin(Math.PI * this.shiftT / SHIFT_T) * SHIFT_LURCH : 0)) * own;
     const body = roll * BODY_IN * own;
     this.turnBone(r.spine, Z_AXIS, body * 0.45);
-    this.turnBone(r.spine, X_AXIS, tuck * 0.5);
+    this.turnBone(r.spine, X_AXIS, tuck * 0.5 - UPRIGHT * own * 0.5);
     this.turnBone(r.ribcage, Z_AXIS, body * 0.55);
-    this.turnBone(r.ribcage, X_AXIS, tuck * 0.5);
+    this.turnBone(r.ribcage, X_AXIS, tuck * 0.5 - UPRIGHT * own * 0.5);
     // head: back toward level, and turned to look through the bend
     const level = -(roll + body) * HEAD_LEVEL;
     const look = -(roll * LOOK_IN + this.bars * 0.6);
@@ -1054,7 +1055,7 @@ export class Player {
     this.turnBone(r.neck, Y_AXIS, look * 0.4);
     this.turnBone(r.head, Z_AXIS, level * 0.6);
     this.turnBone(r.head, Y_AXIS, look * 0.6);
-    this.turnBone(r.head, X_AXIS, -tuck * 0.7); // eyes stay on the road when folded down
+    this.turnBone(r.head, X_AXIS, -tuck * 0.7 + UPRIGHT * own * 0.6); // eyes stay on the road, folded down or sat up
     // the inside knee opens toward the road; the outside one is dragged in with the hips, so it swings
     // back out to where it sat, clear of the tank and frame
     if (L > 0) { this.turnBone(r.thighR, Y_AXIS, -aL * KNEE_OUT); this.clearKnee(r.thighL, 1, kneeL + KNEE_GAP * aL); }

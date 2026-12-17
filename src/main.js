@@ -71,6 +71,7 @@ let L = null;
 let level = 1;
 let t = 0;
 let endTimer = 0;
+const FPS_MAX = 61; // the frame-rate slider's top stop: no cap
 const OUTRO_SPEED = 29.4; // m/s up the on-ramp and down the off-ramp (40% over the REF 050 animation's pace)
 let pendingEnd = null;
 let fpvK = 0;
@@ -408,9 +409,15 @@ function resume() {
 }
 
 // ---------------- main loop ----------------
-let last = performance.now();
+let last = performance.now(), due = 0;
 function loop(now) {
   requestAnimationFrame(loop);
+  // the frame-rate cap (settings.fps, FPS_MAX is none): skip screen refreshes until the next frame is due
+  if (settings.fps < FPS_MAX) {
+    const gap = 1000 / settings.fps;
+    if (now < due - 2) return; // 2 ms early is close enough: refreshes don't land on the gap exactly
+    due = now - due > gap ? now + gap : due + gap; // fell behind: start counting again from now
+  }
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   // the host's bots ride on to the line after the host has finished
@@ -861,7 +868,8 @@ function buildSettingsUI() {
   const pre = $('presets');
   const fields = [['az', 'v-az', (v) => `${v}°`], ['el', 'v-el', (v) => `${v}°`], ['int', 'v-int', (v) => (+v).toFixed(2)],
     ['warm', 'v-warm', (v) => `${Math.round(v * 100)}%`], ['shadow', 'v-shadow', (v) => `${Math.round(v * 100)}%`], ['fog', 'v-fog', (v) => `${Math.round(v * 100)}%`],
-    ['music', 'v-music', (v) => `${Math.round(v * 100)}%`], ['sfx', 'v-sfx', (v) => `${Math.round(v * 100)}%`]];
+    ['music', 'v-music', (v) => `${Math.round(v * 100)}%`], ['sfx', 'v-sfx', (v) => `${Math.round(v * 100)}%`],
+    ['fps', 'v-fps', (v) => (v >= FPS_MAX ? 'Max' : `${v}`)]];
   const sync = () => {
     for (const [k, lab, f] of fields) { $(`s-${k}`).value = settings[k]; setMega($(lab), f(settings[k])); }
     $('s-shadows').checked = settings.shadows;
