@@ -50,6 +50,7 @@ function haloMaterial(o) {
 
 // the fire's glow: a wide, faint haze with a small hot core (additive) inside it.
 // size in metres, op = opacity in daylight and the extra added in dark or fog, y above the roof
+const HILL_HIDE = 0.6; // m over the road's height a sight line must clear (the deck and its kerb)
 const GLOW = [
   { color: '#ff6a1c', size: 17, op: [0.1, 0.32], y: 0.4, pull: 0.4 },
   { color: '#ffb04a', size: 4.6, op: [0.21, 0.27], y: 0.2, pull: 0.5, add: true },
@@ -175,11 +176,28 @@ export class Fires {
       obj.add(halo);
       return halo;
     });
-    this.live.add({ parts, pool, halos, poolSize: long * 4.2, seed: (hz.s * 7.13) % 6.28, obj });
+    this.live.add({ parts, pool, halos, poolSize: long * 4.2, seed: (hz.s * 7.13) % 6.28, obj, s: hz.s, top, vis: 1 });
+  }
+
+  /**
+   * Is the fire hidden from the camera behind a hill's crest? The halos are drawn pulled toward the
+   * camera (haloMaterial), so the road no longer hides them: check the sight line against the route's
+   * height instead. camS/camY: the camera's place along the route and height.
+   */
+  hidden(f, L, camS, camY) {
+    if (!L || f.s < camS + 8) return false;
+    const fy = f.obj.position.y + f.top;
+    for (let s = camS + 4; s < f.s - 4; s += 3) {
+      const k = (s - camS) / (f.s - camS);
+      if (camY + (fy - camY) * k < L.py[Math.floor(s)] + HILL_HIDE) return true;
+    }
+    return false;
   }
 
   /** Animate the flames and flicker their light; dim 0..1 says how dark or foggy it is (glow reads stronger). */
-  update(t, dim) {
+  update(t, dim, L, camS, camY) {
+    const dt = Math.min(0.1, t - (this.lastT ?? t));
+    this.lastT = t;
     for (const m of this.flames) m.map.offset.x = (Math.floor(t * 11 + m.map.userData.phase) % FRAMES) / FRAMES;
     for (const m of this.halos) m.opacity = m.userData.op[0] + m.userData.op[1] * dim;
     this.pool.opacity = 0.15 + 0.4 * dim;
@@ -191,7 +209,9 @@ export class Fires {
       const k = 1 + Math.sin(t * 9 + f.seed) * 0.06 + Math.sin(t * 23 + f.seed * 2) * 0.04;
       for (const s of f.parts) s.scale.set(s.userData.size * k, s.userData.size * (FH / FW) * k, 1);
       f.pool.scale.setScalar(f.poolSize * (0.94 + 0.06 * k));
-      for (const h of f.halos) h.scale.setScalar(h.material.userData.size * k);
+      // behind a crest the glow fades out, and back in as the fire comes into view
+      f.vis += ((this.hidden(f, L, camS, camY) ? 0 : 1) - f.vis) * Math.min(1, dt * 6);
+      for (const h of f.halos) { h.visible = f.vis > 0.02; h.scale.setScalar(h.material.userData.size * k * f.vis); }
     }
   }
 }

@@ -441,7 +441,7 @@ function loop(now) {
   scene.fog.density = lighting.fogNow * (1 - 0.7 * rig.o);
   player.setLights(Math.max(lighting.darkNow, tunnelDark));
   world.update(player.s, player.root.position);
-  world.fires.update(performance.now() / 1000, Math.max(lighting.darkNow, lighting.tunnelDim || 0, THREE.MathUtils.clamp(settings.fog, 0, 1)));
+  world.fires.update(performance.now() / 1000, Math.max(lighting.darkNow, lighting.tunnelDim || 0, THREE.MathUtils.clamp(settings.fog, 0, 1)), L, player.s - 6, rig.cam.position.y);
   const e = rig.update(state === 'play' ? dt : 0.0001, L, player);
   player.updateHead(rig.cam);
   boostFlame.update(state === 'play' ? dt : 0, performance.now() / 1000, state === 'play' && player.boosting,
