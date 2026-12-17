@@ -2,7 +2,7 @@
 // crashes (they cost speed, never end the run), skid marks, the headlight (a spot light plus a
 // painted pool on the road) and exhaust. Moves along the route in track space (s along, x across).
 import * as THREE from 'three';
-import { frameAt, SHOULDER, GROUND_Y, LANE_W, gapSpan, edgeBite, deckShape, BLOCK_LEAD, WRECK_SCALE } from './track.js';
+import { frameAt, SHOULDER, GROUND_Y, LANE_W, gapSpan, edgeBite, deckShape, BLOCK_LEAD, WRECK_SCALE, BARRIER_H, BARRIER_W, SEC } from './track.js';
 import { toonMaterial, glowMaterial, glowSprite, beamTexture } from './materials.js';
 import { Skids } from './skids.js';
 import { LITTER_LAYER } from './litter.js';
@@ -117,6 +117,12 @@ const CORNER_SLIDE = 0.35;
 const KICK_FULL = 0.75;
 const LEAP_POP = 1.0; // m/s of extra sideways push as the bike leaves an open edge
 const LAND_MARGIN = 0.2; // m past a deck's edge that still counts as landing on it
+// In the air the bike keeps the line it left on: the road bends away under it, and only a little
+// of the stick still turns it (AIR_STEER of TURN_ACC). Clear the barrier on the outside of a bend
+// and it flies off the level. A kicker pushes it only KICK_PUSH of the way to the side deck's
+// middle at full speed: steer toward the deck as you hit it, or come up short and fall in the gap.
+const AIR_STEER = 0.18;
+const KICK_PUSH = 0.7;
 
 /** Freeze one frame of a clip into a single-key pose clip (robust to float32 key times). */
 function poseClip(clip, name, frame) {
@@ -476,6 +482,7 @@ export class Player {
 
     // ---- lateral ----
     const steer = this.crashT > 0 ? 0 : input.steer;
+    this.free = !(input.auto || input.assist); // the rider's own bike, not the autopilot or a bot
     const latMax = (3.5 + Math.min(this.v, 45) * 0.17) * 1.2;
     // full stick cuts hard: the last of the stick's travel is worth much more than the first
     const cut = 1 + CUT_HARD * Math.abs(steer) ** 3;
@@ -494,9 +501,9 @@ export class Player {
       // stick turns it, as hard as the tyres grip (less on a wet road; past that it runs wide)
       const v = this.v, vk = Math.max(v, 3);
       let psi = Math.asin(THREE.MathUtils.clamp(this.xdot / vk, -0.95, 0.95)); // heading off the road's, right positive
-      const want = air ? 0 : steer * TURN_ACC * cut;
+      const want = steer * TURN_ACC * cut * (air ? AIR_STEER : 1);
       const grip = CORNER_GRIP * this.grip * TURN_GRIP;
-      const a = THREE.MathUtils.clamp(want, -grip, grip);
+      const a = air ? want : THREE.MathUtils.clamp(want, -grip, grip);
       this.slide = !air && Math.abs(want) > grip ? -Math.sign(want) * (Math.abs(want) - grip) * CORNER_SLIDE : 0;
       psi = THREE.MathUtils.clamp(psi + (curv * v + a / vk) * dt, -PSI_MAX, PSI_MAX);
       this.xdot = vk * Math.sin(psi);
@@ -514,7 +521,8 @@ export class Player {
       hp.t += dt;
       if (hp.vx !== undefined) {
         // a real leap: carried by the sideways speed it left with, steering only nudges; short of the far side, it falls
-        this.x = hp.xp + (hp.vx + this.xdot * 0.25) * dt;
+        // (the rider's bike adds its own sideways speed, bend and air steering included, to the push)
+        this.x = hp.xp + (hp.vx + this.xdot * (hp.free ? 1 : 0.25)) * dt;
         hp.xp = this.x;
       } else {
         const k = THREE.MathUtils.smoothstep(hp.t / (hp.T || HOP_TIME), 0, 1);
@@ -558,7 +566,17 @@ export class Player {
       // no barrier beside a lower side deck: ride off the edge and drop onto the deck
       const below = Math.abs(this.x) > lim ? this.dropTo(Math.sign(this.x)) : null;
       if (below) this.hopOn(below, (this.x - x0) / Math.max(dt, 1e-3) + Math.sign(this.x) * LEAP_POP);
-      else if (Math.abs(this.x) > lim && !open) this.wall(Math.sign(this.x) * lim, dt);
+      else if (Math.abs(this.x) > lim && !open) {
+        const side = Math.sign(this.x);
+        // past the barrier's far face
+        const beyond = Math.abs(this.x) > F.half + SHOULDER + BARRIER_W + 0.45;
+        if (this.free && (beyond || this.yAir > this.barrierH())) {
+          // flying over it (or already past it): a lower side deck there catches you, if you reach it; otherwise off the level
+          const deck = this.yAir > 0 ? this.deckBelow(side) : null;
+          if (deck) this.hopOn(deck, side * LEAP_POP);
+          else if (beyond && this.yAir < BARRIER_H) { this.fall({ s0: this.s, side }, side); this.falling.vx = this.xdot * 0.5; return; }
+        } else this.wall(side * lim, dt);
+      }
     }
     this.steerVis += (steer * Math.min(1, this.v / 8) - this.steerVis) * Math.min(1, dt * 6);
     this.steerIn = air ? 0 : steer * Math.min(1, this.v / 8);
@@ -619,6 +637,10 @@ export class Player {
     this.hop = { t: 0, x0: this.x, back: true, tx: side * (F.half - LANE_W * 0.55), T: HOP_TIME };
     // off a higher deck's open edge: a free leap that has to clear the gap back to the freeway
     if (vx !== undefined && this.yAir > 0.5) Object.assign(this.hop, { vx, xp: this.x, side });
+    const T = !rubble && this.yAir > 1.5 ? (1.5 + Math.sqrt(1.5 * 1.5 + 2 * G * this.yAir)) / G : HOP_TIME;
+    // the rider's bike keeps its own line: off an edge with a small pop, thrown back by rubble or a
+    // kicker toward where it would have been carried, and it lands only if that reaches the freeway
+    if (this.free) Object.assign(this.hop, { vx: vx !== undefined ? -side * LEAP_POP : (this.hop.tx - this.x) / T, xp: this.x, side, free: true });
     if (!rubble && this.yAir > 1.5) {
       // off a higher deck's edge: a little pop over the lip, then the drop, however long it takes
       this.vy = 1.5;
@@ -651,10 +673,10 @@ export class Player {
     this.deck = par;
     this.deckY = sh.dy;
     this.deckOff = undefined;
+    if (this.yAir <= 0.05) this.vy = 1.2; // off the edge; a flight over the barrier keeps its own
     this.yAir = Math.max(0, this.yAir) - sh.dy;
-    this.vy = 1.2;
     // a free leap: ride off the edge with enough sideways speed to clear the gap, or fall into it
-    this.hop = { t: 0, x0: this.x, vx, xp: this.x, side: par.side };
+    this.hop = { t: 0, x0: this.x, vx: this.free ? par.side * LEAP_POP : vx, xp: this.x, side: par.side, free: this.free };
     this.emit('jump');
   }
 
@@ -675,7 +697,7 @@ export class Player {
     this.deckY = 0;
     this.deckOff = undefined;
     this.fall({ s0: this.s, side: hp.side }, hp.side);
-    this.falling.vx = hp.vx * 0.4;
+    this.falling.vx = (hp.vx + (hp.free ? this.xdot : 0)) * 0.4;
   }
 
   /**
@@ -698,6 +720,21 @@ export class Player {
     this.x = at;
     this.xdot *= -0.2;
     this.v *= Math.pow(0.55, dt);
+  }
+
+  /** How high the freeway's side wall is here: tunnels and chutes can't be jumped out of. */
+  barrierH() {
+    const t = this.L.type[Math.floor(this.s)];
+    return t === SEC.TUNNEL || t === SEC.NARROW ? Infinity : BARRIER_H;
+  }
+
+  /** A lower side deck beside the freeway on this side here, to land on after flying the barrier. */
+  deckBelow(side) {
+    for (const par of this.L.parallels) {
+      if (par.side !== side || this.s < par.s0 + par.peel || this.s > par.s1 - 10) continue;
+      if (deckShape(this.L, par, this.s, this.sh || (this.sh = {})).dy < 0) return par;
+    }
+    return null;
   }
 
   /** Is the barrier missing on the side of x here (a broken-off edge)? */
@@ -815,7 +852,7 @@ export class Player {
             // how far across it carries depends on the speed it was hit at: too slow and it falls short into the gap
             const sh = deckShape(this.L, h.alt, this.s, this.sh || (this.sh = {}));
             const reach = Math.min(1.1, this.v / (this.vmax * KICK_FULL));
-            this.hop = { t: 0, x0: this.x, xp: this.x, side: h.alt.side, vx: ((sh.off - this.x) * reach) / HOP_TIME };
+            this.hop = { t: 0, x0: this.x, xp: this.x, side: h.alt.side, vx: ((sh.off - this.x) * reach * (this.free ? KICK_PUSH : 1)) / HOP_TIME, free: this.free };
             this.yAir = Math.max(this.yAir, y0) - this.deckY;
             this.vy = (G * HOP_TIME * HOP_TIME / 2 - this.yAir) / HOP_TIME;
           } else {
