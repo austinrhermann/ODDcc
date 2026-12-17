@@ -23,8 +23,9 @@ abandoned freeway before the timer and before the 0-MEGA rival drone.
   (`CORNER_GRIP` × `TURN_GRIP`, less when wet). Past that it runs wide (`player.slide`), so tight
   turns have to be taken slower. The ramp autopilot (`input.auto`) and the bots (`input.assist`) are
   carried round the bends instead. In the air the rider's bike keeps the line it left on (only `AIR_STEER` of the
-  stick turns it), so a jump into a bend can clear the outside barrier and fly off the level; kickers push
-  it only `KICK_PUSH` of the way to a side deck, the rest is the rider's own line.
+  stick turns it), so a jump into a bend can clear the outside barrier and fly off the level; ramps and
+  kickers only throw it up, never sideways (a side deck is reached by hitting the kicker angled toward it,
+  `freeLanding`), and the steering angle is kept through speed changes (`psi`).
 - **Crashes only cost speed;** they never end a run. Falling through a hole respawns you behind it.
   A run ends on a timeout, when a thief gets away with the package, or at the delivery.
 - **No test suite.** Check changes in the running game (see Debugging). Game-feel tuning such as

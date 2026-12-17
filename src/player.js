@@ -119,10 +119,10 @@ const LEAP_POP = 1.0; // m/s of extra sideways push as the bike leaves an open e
 const LAND_MARGIN = 0.2; // m past a deck's edge that still counts as landing on it
 // In the air the bike keeps the line it left on: the road bends away under it, and only a little
 // of the stick still turns it (AIR_STEER of TURN_ACC). Clear the barrier on the outside of a bend
-// and it flies off the level. A kicker pushes it only KICK_PUSH of the way to the side deck's
-// middle at full speed: steer toward the deck as you hit it, or come up short and fall in the gap.
+// and it flies off the level. Ramps and kickers push it up, never sideways: hit one at an angle
+// and it carries on along that angle (onto a side deck if it reaches, back down where it took off
+// if not, or into the gap between); hit it straight and it carries on straight.
 const AIR_STEER = 0.18;
-const KICK_PUSH = 0.7;
 
 /** Freeze one frame of a clip into a single-key pose clip (robust to float32 key times). */
 function poseClip(clip, name, frame) {
@@ -500,13 +500,17 @@ export class Player {
       // the rider's bike: it holds its own heading, so a bend curves away under it and only the
       // stick turns it, as hard as the tyres grip (less on a wet road; past that it runs wide)
       const v = this.v, vk = Math.max(v, 3);
-      let psi = Math.asin(THREE.MathUtils.clamp(this.xdot / vk, -0.95, 0.95)); // heading off the road's, right positive
+      // heading off the road's, right positive. Kept as an angle, not worked back from the sideways
+      // speed, so a change of speed (a ramp's kick, a landing, the boost) never swings the bike's line;
+      // only when something else set the sideways speed (a wall, a crash) is it read from that
+      let psi = this.xdot === this.xdotOut ? this.psi : Math.asin(THREE.MathUtils.clamp(this.xdot / vk, -0.95, 0.95));
       const want = steer * TURN_ACC * cut * (air ? AIR_STEER : 1);
       const grip = CORNER_GRIP * this.grip * TURN_GRIP;
       const a = air ? want : THREE.MathUtils.clamp(want, -grip, grip);
       this.slide = !air && Math.abs(want) > grip ? -Math.sign(want) * (Math.abs(want) - grip) * CORNER_SLIDE : 0;
       psi = THREE.MathUtils.clamp(psi + (curv * v + a / vk) * dt, -PSI_MAX, PSI_MAX);
-      this.xdot = vk * Math.sin(psi);
+      this.psi = psi;
+      this.xdot = this.xdotOut = vk * Math.sin(psi);
       this.x += this.xdot * dt;
       this.turnA = a;
     }
@@ -585,7 +589,9 @@ export class Player {
     if (this.yAir > 0 || this.vy > 0 || this.hop) {
       this.vy -= G * dt;
       this.yAir += this.vy * dt;
-      if (this.yAir <= 0 && this.vy <= 0) {
+      // (the rider's own leap judges its landing itself: below the deck it aimed for is still the air over the freeway)
+      if (this.hop?.free && this.freeLanding(F)) return;
+      if (!this.hop?.free && this.yAir <= 0 && this.vy <= 0) {
         if (this.hop && this.hop.vx !== undefined && !this.hopLands(F)) { this.gapFall(); return; }
         this.hop = null;
         this.yAir = 0;
@@ -628,7 +634,7 @@ export class Player {
    * hop down), or thrown up and over by the rubble of a building fallen across it.
    */
   hopBack(F, rubble, ramp = null, vx) {
-    const side = this.deck.side;
+    const side = this.deck.side, par = this.deck;
     if (ramp) { this.yAir += ramp.rise * 0.6; this.rampKick(); }
     this.yAir += this.deckY;
     this.deck = null;
@@ -640,7 +646,8 @@ export class Player {
     const T = !rubble && this.yAir > 1.5 ? (1.5 + Math.sqrt(1.5 * 1.5 + 2 * G * this.yAir)) / G : HOP_TIME;
     // the rider's bike keeps its own line: off an edge with a small pop, thrown back by rubble or a
     // kicker toward where it would have been carried, and it lands only if that reaches the freeway
-    if (this.free) Object.assign(this.hop, { vx: vx !== undefined ? -side * LEAP_POP : (this.hop.tx - this.x) / T, xp: this.x, side, free: true });
+    // (off a kicker: only its own line, so straight on lands back on the deck)
+    if (this.free) Object.assign(this.hop, { vx: vx !== undefined ? -side * LEAP_POP : ramp ? 0 : (this.hop.tx - this.x) / T, xp: this.x, side, free: true, par });
     if (!rubble && this.yAir > 1.5) {
       // off a higher deck's edge: a little pop over the lip, then the drop, however long it takes
       this.vy = 1.5;
@@ -676,8 +683,42 @@ export class Player {
     if (this.yAir <= 0.05) this.vy = 1.2; // off the edge; a flight over the barrier keeps its own
     this.yAir = Math.max(0, this.yAir) - sh.dy;
     // a free leap: ride off the edge with enough sideways speed to clear the gap, or fall into it
-    this.hop = { t: 0, x0: this.x, vx: this.free ? par.side * LEAP_POP : vx, xp: this.x, side: par.side, free: this.free };
+    this.hop = { t: 0, x0: this.x, vx: this.free ? par.side * LEAP_POP : vx, xp: this.x, side: par.side, free: this.free, par };
     this.emit('jump');
+  }
+
+  /**
+   * The rider's own leap between the freeway and a side deck: it comes down on whichever is under it
+   * (the deck it left, if it didn't go far enough sideways), or into the gap between them. Heights
+   * are tracked from the route, so a leap aimed at a deck that falls short drops on to the freeway.
+   * True when it fell.
+   */
+  freeLanding(F) {
+    const hp = this.hop, par = hp.par;
+    const H = this.yAir + this.deckY; // height over the route
+    let on = null, sy = 0;
+    if (par) {
+      const sh = deckShape(this.L, par, this.s, this.sh2 || (this.sh2 = {}));
+      if (par.side * this.x > Math.abs(sh.off) - sh.half - SHOULDER + sh.bite - LAND_MARGIN && this.s < par.s1) { on = par; sy = sh.dy; }
+    }
+    // (the freeway only out to where the bike rides along its barrier: past that, at an open edge, is the leap off it)
+    if (!on && Math.abs(this.x) < F.half + SHOULDER - 0.45) { on = 'road'; sy = 0; }
+    // into the side of a higher deck, or down past both into the gap
+    if ((on === par && on && H < sy - 0.8) || (!on && H < Math.min(0, par ? deckShape(this.L, par, this.s, this.sh2).dy : 0) - 0.5)) {
+      hp.vx += this.xdot; // gapFall throws it on with its whole sideways speed
+      hp.free = false;
+      this.gapFall();
+      return true;
+    }
+    if (!on || this.vy > 0 || H > sy) return false;
+    // touch down: the surface under it becomes the one the bike rides
+    this.deck = on === 'road' ? null : on;
+    this.deckY = sy;
+    this.deckOff = on === 'road' ? undefined : deckShape(this.L, on, this.s, this.sh || (this.sh = {})).off;
+    this.hop = null; // the landing just after (in update) finishes it
+    this.yAir = 0;
+    this.vy = 0;
+    return false;
   }
 
   /** At the end of a leap: is the bike over the deck it was jumping for (the freeway, on the way back)? */
@@ -852,7 +893,7 @@ export class Player {
             // how far across it carries depends on the speed it was hit at: too slow and it falls short into the gap
             const sh = deckShape(this.L, h.alt, this.s, this.sh || (this.sh = {}));
             const reach = Math.min(1.1, this.v / (this.vmax * KICK_FULL));
-            this.hop = { t: 0, x0: this.x, xp: this.x, side: h.alt.side, vx: ((sh.off - this.x) * reach * (this.free ? KICK_PUSH : 1)) / HOP_TIME, free: this.free };
+            this.hop = { t: 0, x0: this.x, xp: this.x, side: h.alt.side, vx: this.free ? 0 : ((sh.off - this.x) * reach) / HOP_TIME, free: this.free, par: h.alt };
             this.yAir = Math.max(this.yAir, y0) - this.deckY;
             this.vy = (G * HOP_TIME * HOP_TIME / 2 - this.yAir) / HOP_TIME;
           } else {
@@ -1220,7 +1261,8 @@ export class Player {
     if (this.spot) this.spot.angle = this.headHidden ? HEAD_CONE_FPV : HEAD_CONE;
     this.beam.material.opacity = this.beamBase * THREE.MathUtils.smoothstep(aim, BEAM_DOWN * 0.25, BEAM_DOWN * 0.85);
     this.beam.visible = !this.falling;
-    const yawRel = Math.atan2(-this.xdot, Math.max(this.v, 4)) * 0.8;
+    // (in the air the bike points exactly where it's going, so a straight flight over a bend reads as one)
+    const yawRel = Math.atan2(-this.xdot, Math.max(this.v, 4)) * (this.yAir > 0.05 || this.hop ? 1 : 0.8);
     this.root.rotation.y = F.heading + yawRel;
     const pitch = this.yAir > 0 || this.hop ? -Math.atan2(this.vy, Math.max(this.v, 5)) * 0.5 : -Math.atan(F.slope);
     this.root.rotation.x += (pitch - this.root.rotation.x) * 0.25;
