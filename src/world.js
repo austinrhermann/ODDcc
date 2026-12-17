@@ -605,7 +605,10 @@ export class World {
         const p = f.pos.clone().addScaledVector(f.right, x);
         const yaw = Math.atan2(f.fwd.x, f.fwd.z) + (r.chance(0.2) ? Math.PI : 0) + r.range(-0.3, 0.3);
         const v = pickVehicle(model, r);
-        cars.push([v.type, v.paint, new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(up, yaw), new THREE.Vector3(1, 1, 1))]);
+        // tipped to the hill's grade (nose up or down as it faces)
+        const grade = -Math.atan(frameAt(this.L, s, this._gradeF || (this._gradeF = {})).slope) * Math.cos(yaw - Math.atan2(f.fwd.x, f.fwd.z));
+        const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(grade, yaw, 0, 'YXZ'));
+        cars.push([v.type, v.paint, new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, 1, 1))]);
         grown.push(this.grownAt(v, p, yaw));
       }
       if (cars.length) group.add(vehicleBatch(cars), overgrowth(grown, r));
@@ -628,7 +631,7 @@ export class World {
     const obj = new THREE.Group();
     obj.position.copy(F.pos).addScaledVector(F.right, l.x);
     obj.position.y += sh.dy;
-    obj.rotation.y = F.heading;
+    obj.rotation.set(-Math.atan(F.slope), F.heading, 0, 'YXZ'); // tipped to the hill's grade
     const car = new THREE.Group();
     car.add(vehicleMesh(v.type, v.paint));
     const fit = rampFit(geo);
@@ -1166,7 +1169,8 @@ export class World {
       }
       if (burns) this.fires.ignite(obj, car, v.type, hz);
       obj.position.copy(p);
-      obj.rotation.y = F.heading;
+      // turned along the road and tipped to its grade, so on a steep hill it sits flat on the deck
+      obj.rotation.set(-Math.atan(F.slope), F.heading, 0, 'YXZ');
       obj.userData.hazard = hz;
       hz.obj = obj;
       group.add(obj);

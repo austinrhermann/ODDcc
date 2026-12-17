@@ -49,12 +49,12 @@ const BOOST_TOP = 1.7; // boost top speed over cruising top speed (was 2; cut 15
 const HILL_A0 = 0.8, HILL_A = 0.5, HILL_TIER = 0.25, HILL_TIER0 = 2, HILL_MAX = 12; // m
 const HILL_WAVE = [320, 760]; // m, wavelengths of the waves added together
 const HILL_DIP = 0.4, HILL_DEEP = 2.5;
-const HILL_GRADE = 0.025, HILL_GRADE_K = 0.005, HILL_GRADE_T = 0.008, HILL_GRADE_MAX = 0.3;
+const HILL_GRADE = 0.025, HILL_GRADE_K = 0.005, HILL_GRADE_T = 0.008, HILL_GRADE_MAX = 0.7;
 const HILL_EASE = 180; // m
-// routes B and C start from big hills: HILL_START m high on level 1 (0 keeps the formula above),
+// every route climbs HILL_GRADE_START steep from level 1; routes B and C start from big hills: HILL_START m high on level 1 (0 keeps the formula above),
 // going on up by the same HILL_A steps, and climb HILL_GRADE_START steep from the start (their waves
 // are shortened until they reach it, so the hills keep their height)
-const HILL_START = [0, 6, 8], HILL_GRADE_START = [0, 0.10, 0.25], HILL_TOP = 16; // m, m, grade, m
+const HILL_START = [0, 6, 8], HILL_GRADE_START = [0.10, 0.25, 0.60], HILL_TOP = 16; // m, m, grade, m
 const HILL_LONG = 0.5; // share longer each harder tier's waves run, so its hills grow taller as well as steeper
 const ROUTE_LEN = 0.7; // scales how many turns and tunnels a route has, so its length (cut 30%)
 // and per tier (A, B, C): B and C run 30% longer (1.33 turns and tunnels: the fixed on- and off-ramp dilute it)
@@ -239,7 +239,7 @@ export function generateLevel(level, seed, tier = 0) {
     const cap = Math.min(HILL_GRADE_MAX, Math.max(HILL_GRADE + HILL_GRADE_T * ht, HILL_GRADE_START[tier] || 0) + HILL_GRADE_K * (level - 1));
     let grade = build(1);
     // B and C: shorten the waves until the climbs are as steep as the cap (a few passes, as the ease and dips bend it)
-    for (let f = 1, it = 0; HILL_START[tier] && grade < cap * 0.98 && it < 4; it++) { f *= cap / grade; grade = build(f); }
+    for (let f = 1, it = 0; HILL_GRADE_START[tier] && grade < cap * 0.98 && it < 4; it++) { f *= cap / grade; grade = build(f); }
     const k = grade > cap ? cap / grade : 1;
     for (let i = s0; i <= s1; i++) py[i] += hill[i] * k;
   }
