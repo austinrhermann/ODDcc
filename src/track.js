@@ -39,6 +39,16 @@ export const WATER_Y = GROUND_Y + 1.4;
 
 const SPEED = 1.045; // scales every top speed (was 1.2; cut 20%, then 10% more, then 10% back up, then 10% more)
 const BOOST_TOP = 1.7; // boost top speed over cruising top speed (was 2; cut 15%)
+// Hills: the freeway rises and dips in long, gentle waves, more on later routes and harder tiers.
+// HILL_A m of rise per level step from HILL_A0 (and HILL_TIER more per tier), up to HILL_MAX;
+// dips go only HILL_DIP as deep as the crests are high, so crossings under the route keep their
+// clearance; the grade (rise per metre) never passes HILL_GRADE, plus HILL_GRADE_K per level step
+// and HILL_GRADE_T per tier, up to HILL_GRADE_MAX. Flat for HILL_EASE m off each ramp.
+const HILL_A0 = 0.8, HILL_A = 0.5, HILL_TIER = 0.25, HILL_MAX = 6; // m
+const HILL_WAVE = [320, 760]; // m, wavelengths of the waves added together
+const HILL_DIP = 0.4;
+const HILL_GRADE = 0.025, HILL_GRADE_K = 0.005, HILL_GRADE_T = 0.008, HILL_GRADE_MAX = 0.085;
+const HILL_EASE = 180; // m
 const ROUTE_LEN = 0.7; // scales how many turns and tunnels a route has, so its length (cut 30%)
 // and per tier (A, B, C): B and C run 30% longer (1.33 turns and tunnels: the fixed on- and off-ramp dilute it)
 
@@ -196,6 +206,26 @@ export function generateLevel(level, seed, tier = 0) {
       y = sg.tail ? EXIT_Y : DECK_Y + (EXIT_Y - DECK_Y) * smooth((i - e0) / (e1 - e0));
     }
     py[i] = y;
+  }
+  {
+    // hills along the freeway between the ramps (the ramp joins stay level)
+    const a = Math.min(HILL_MAX, (HILL_A0 + HILL_A * (level - 1)) * (1 + HILL_TIER * tier));
+    const waves = [0, 1, 2].map((k) => ({ len: rng.range(...HILL_WAVE) / (1 + 0.12 * tier) / (1 + k * 0.6), ph: rng.range(0, 6.283), w: 1 / (1 + k) }));
+    const wsum = waves.reduce((t, w) => t + w.w, 0);
+    const s0 = segs[2].s1 + 60, s1 = segs[segs.length - 3].s0 - 60;
+    const hill = new Float32Array(n);
+    for (let i = s0; i <= s1; i++) {
+      let u = 0;
+      for (const w of waves) u += w.w * Math.sin((i - s0) / w.len * 6.283 + w.ph);
+      u /= wsum;
+      const ease = smooth(Math.min(i - s0, s1 - i) / HILL_EASE);
+      hill[i] = a * (u < 0 ? u * HILL_DIP : u) * ease;
+    }
+    let grade = 0;
+    for (let i = s0; i < s1; i++) grade = Math.max(grade, Math.abs(hill[i + 1] - hill[i]));
+    const cap = Math.min(HILL_GRADE_MAX, HILL_GRADE + HILL_GRADE_K * (level - 1) + HILL_GRADE_T * tier);
+    const k = grade > cap ? cap / grade : 1;
+    for (let i = s0; i <= s1; i++) py[i] += hill[i] * k;
   }
 
   // the delivery point is where the off-ramp leaves the freeway; endS is the bottom of the closing ride
