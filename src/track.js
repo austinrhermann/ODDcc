@@ -41,14 +41,16 @@ const SPEED = 1.045; // scales every top speed (was 1.2; cut 20%, then 10% more,
 const BOOST_TOP = 1.7; // boost top speed over cruising top speed (was 2; cut 15%)
 // Hills: the freeway rises and dips in long, gentle waves, more on later routes and harder tiers.
 // HILL_A m of rise per level step from HILL_A0 (and HILL_TIER more per tier), up to HILL_MAX;
-// dips go only HILL_DIP as deep as the crests are high, so crossings under the route keep their
-// clearance; the grade (rise per metre) never passes HILL_GRADE, plus HILL_GRADE_K per level step
+// tiers count from HILL_TIER0, so route A has what C first had and B and C go on up from there;
+// dips go only HILL_DIP as deep as the crests are high, and ease off toward HILL_DEEP m at most, so
+// crossings under the route keep their clearance (and stay out of the water); the grade (rise per metre) never passes HILL_GRADE, plus HILL_GRADE_K per level step
 // and HILL_GRADE_T per tier, up to HILL_GRADE_MAX. Flat for HILL_EASE m off each ramp.
-const HILL_A0 = 0.8, HILL_A = 0.5, HILL_TIER = 0.25, HILL_MAX = 6; // m
+const HILL_A0 = 0.8, HILL_A = 0.5, HILL_TIER = 0.25, HILL_TIER0 = 2, HILL_MAX = 12; // m
 const HILL_WAVE = [320, 760]; // m, wavelengths of the waves added together
-const HILL_DIP = 0.4;
-const HILL_GRADE = 0.025, HILL_GRADE_K = 0.005, HILL_GRADE_T = 0.008, HILL_GRADE_MAX = 0.085;
+const HILL_DIP = 0.4, HILL_DEEP = 2.5;
+const HILL_GRADE = 0.025, HILL_GRADE_K = 0.005, HILL_GRADE_T = 0.008, HILL_GRADE_MAX = 0.12;
 const HILL_EASE = 180; // m
+const HILL_LONG = 0.25; // share longer each harder tier's waves run, so its hills grow taller as well as steeper
 const ROUTE_LEN = 0.7; // scales how many turns and tunnels a route has, so its length (cut 30%)
 // and per tier (A, B, C): B and C run 30% longer (1.33 turns and tunnels: the fixed on- and off-ramp dilute it)
 
@@ -209,8 +211,9 @@ export function generateLevel(level, seed, tier = 0) {
   }
   {
     // hills along the freeway between the ramps (the ramp joins stay level)
-    const a = Math.min(HILL_MAX, (HILL_A0 + HILL_A * (level - 1)) * (1 + HILL_TIER * tier));
-    const waves = [0, 1, 2].map((k) => ({ len: rng.range(...HILL_WAVE) / (1 + 0.12 * tier) / (1 + k * 0.6), ph: rng.range(0, 6.283), w: 1 / (1 + k) }));
+    const ht = tier + HILL_TIER0;
+    const a = Math.min(HILL_MAX, (HILL_A0 + HILL_A * (level - 1)) * (1 + HILL_TIER * ht));
+    const waves = [0, 1, 2].map((k) => ({ len: rng.range(...HILL_WAVE) / (1 + 0.12 * HILL_TIER0) * (1 + HILL_LONG * tier) / (1 + k * 0.6), ph: rng.range(0, 6.283), w: 1 / (1 + k) }));
     const wsum = waves.reduce((t, w) => t + w.w, 0);
     const s0 = segs[2].s1 + 60, s1 = segs[segs.length - 3].s0 - 60;
     const hill = new Float32Array(n);
@@ -219,11 +222,11 @@ export function generateLevel(level, seed, tier = 0) {
       for (const w of waves) u += w.w * Math.sin((i - s0) / w.len * 6.283 + w.ph);
       u /= wsum;
       const ease = smooth(Math.min(i - s0, s1 - i) / HILL_EASE);
-      hill[i] = a * (u < 0 ? u * HILL_DIP : u) * ease;
+      hill[i] = (u < 0 ? -HILL_DEEP * Math.tanh(-a * u * HILL_DIP / HILL_DEEP) : a * u) * ease;
     }
     let grade = 0;
     for (let i = s0; i < s1; i++) grade = Math.max(grade, Math.abs(hill[i + 1] - hill[i]));
-    const cap = Math.min(HILL_GRADE_MAX, HILL_GRADE + HILL_GRADE_K * (level - 1) + HILL_GRADE_T * tier);
+    const cap = Math.min(HILL_GRADE_MAX, HILL_GRADE + HILL_GRADE_K * (level - 1) + HILL_GRADE_T * ht);
     const k = grade > cap ? cap / grade : 1;
     for (let i = s0; i <= s1; i++) py[i] += hill[i] * k;
   }
