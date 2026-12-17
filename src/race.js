@@ -149,6 +149,7 @@ export class Race {
       this.ghosts.set(p.id, g);
     });
     this.drones.bots = [...this.ghosts.values()].filter((g) => g.bot).map((g) => g.bike);
+    this.drones.riders = [...this.ghosts.values()].map((g) => g.bike); // crashers come down on any of them too
   }
 
   end() {
@@ -159,7 +160,7 @@ export class Race {
       g.flame?.dispose();
     }
     this.ghosts.clear();
-    if (this.drones) this.drones.bots = [];
+    if (this.drones) { this.drones.bots = []; this.drones.riders = []; }
   }
 
   nameOf(id) { return this.players?.find((p) => p.id === id)?.name || 'RIDER'; }

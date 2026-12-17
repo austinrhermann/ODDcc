@@ -19,6 +19,7 @@ const OPEN_GAP = 0.85; // spacing between hazards on open road, against the firs
 const ROW_W = 8; // weight of a stalled jam among the hazard kinds (was a 15-weight straight queue)
 const SHOULDER_CAR = 0.5; // chance of a wreck pulled onto the hard shoulder after each hazard
 const TUNNEL_CAR_SKIP = 0.5; // share of tunnel wreck spots left empty
+const MIN_HOLE_HW = 1.6; // m: a hole narrower than twice this (squeezed onto a narrow road) is left out, not dug as a slot
 const MIN_STEP = 14; // m from one hazard spot to the next, at least
 const PAIR_STAGGER = [6, 14]; // m a pair's second wreck sits ahead of or behind the first, never side by side
 // every wreck leaves a clear line at least CLEAR_W wide past it and anything within PASS_M of it
@@ -48,9 +49,12 @@ const BOOST_TOP = 1.7; // boost top speed over cruising top speed (was 2; cut 15
 const HILL_A0 = 0.8, HILL_A = 0.5, HILL_TIER = 0.25, HILL_TIER0 = 2, HILL_MAX = 12; // m
 const HILL_WAVE = [320, 760]; // m, wavelengths of the waves added together
 const HILL_DIP = 0.4, HILL_DEEP = 2.5;
-const HILL_GRADE = 0.025, HILL_GRADE_K = 0.005, HILL_GRADE_T = 0.008, HILL_GRADE_MAX = 0.12;
+const HILL_GRADE = 0.025, HILL_GRADE_K = 0.005, HILL_GRADE_T = 0.008, HILL_GRADE_MAX = 0.15;
 const HILL_EASE = 180; // m
-const HILL_LONG = 0.25; // share longer each harder tier's waves run, so its hills grow taller as well as steeper
+// routes B and C start from big hills: HILL_START m high on level 1 (0 keeps the formula above),
+// going on up by the same HILL_A steps, and may climb as steep as HILL_GRADE_START from the start
+const HILL_START = [0, 6, 8], HILL_GRADE_START = [0, 0.08, 0.1], HILL_TOP = 16; // m, m, grade, m
+const HILL_LONG = 0.5; // share longer each harder tier's waves run, so its hills grow taller as well as steeper
 const ROUTE_LEN = 0.7; // scales how many turns and tunnels a route has, so its length (cut 30%)
 // and per tier (A, B, C): B and C run 30% longer (1.33 turns and tunnels: the fixed on- and off-ramp dilute it)
 
@@ -212,7 +216,9 @@ export function generateLevel(level, seed, tier = 0) {
   {
     // hills along the freeway between the ramps (the ramp joins stay level)
     const ht = tier + HILL_TIER0;
-    const a = Math.min(HILL_MAX, (HILL_A0 + HILL_A * (level - 1)) * (1 + HILL_TIER * ht));
+    const a = HILL_START[tier]
+      ? Math.min(HILL_TOP, HILL_START[tier] + HILL_A * (level - 1) * (1 + HILL_TIER * ht))
+      : Math.min(HILL_MAX, (HILL_A0 + HILL_A * (level - 1)) * (1 + HILL_TIER * ht));
     const waves = [0, 1, 2].map((k) => ({ len: rng.range(...HILL_WAVE) / (1 + 0.12 * HILL_TIER0) * (1 + HILL_LONG * tier) / (1 + k * 0.6), ph: rng.range(0, 6.283), w: 1 / (1 + k) }));
     const wsum = waves.reduce((t, w) => t + w.w, 0);
     const s0 = segs[2].s1 + 60, s1 = segs[segs.length - 3].s0 - 60;
@@ -226,7 +232,7 @@ export function generateLevel(level, seed, tier = 0) {
     }
     let grade = 0;
     for (let i = s0; i < s1; i++) grade = Math.max(grade, Math.abs(hill[i + 1] - hill[i]));
-    const cap = Math.min(HILL_GRADE_MAX, HILL_GRADE + HILL_GRADE_K * (level - 1) + HILL_GRADE_T * ht);
+    const cap = Math.min(HILL_GRADE_MAX, Math.max(HILL_GRADE + HILL_GRADE_T * ht, HILL_GRADE_START[tier] || 0) + HILL_GRADE_K * (level - 1));
     const k = grade > cap ? cap / grade : 1;
     for (let i = s0; i <= s1; i++) py[i] += hill[i] * k;
   }
@@ -293,6 +299,7 @@ export function generateLevel(level, seed, tier = 0) {
     if (kind === 'gap') {
       // a collapsed slab you can see the ground through, leaving at least a lane to ride past
       const hw = Math.min(rng.range(0.65, 1.15) * LANE_W, half - LANE_W * 0.7);
+      if (hw < MIN_HOLE_HW) { hs += MIN_STEP; continue; }
       const side = rng.chance(0.5) ? -1 : 1;
       const xc = THREE.MathUtils.clamp(side * rng.range(0, half), -half + hw, half - hw);
       const len = rng.range(10, 17);

@@ -69,6 +69,8 @@ const LATCH_T = 1.15; // s from the pounce to the rip
 const LATCH_DRAG = 0.35; // share of the bike's speed the tugging drags off each second
 // the timed attacks: mostly crashing drones, now and then a thief
 const THIEF_SHARE = 0.084; // chance a timed attack is a thief (was 0.5, then 0.2, then 0.14)
+const THIEF_MAX = [1, 2, 3]; // most thieves that come for one rider in a ride, on route A, B, C
+const CRASH_TARGET_NEAR = 220; // m: in a RACE a crasher can pick any rider or bot within this of the courier
 const THIEF_RATE = 0.42; // every other way a thief comes (after a crash streak, for a bot) happens this much as often as first tuned
 const HIT_LIFE = 3; // how much longer hit sparks and dashes stay up than the thief's grab dashes
 const BOT_THIEF_FIRST = [95, 190]; // s into a race before a bot's first thief
@@ -421,6 +423,8 @@ export class Drones {
     this.rng = mulberry32(seed ^ 0x9e3779b9);
     this.nextSpawn = 8;
     this.thiefCooldown = 0;
+    this.thieves = 0; // thieves that have come for the courier this ride
+    this.thiefMax = THIEF_MAX[L.tier ?? 0] ?? THIEF_MAX[0];
     this.rival = race ? null : {
       ...this.makeDrone(true), kind: 'rival', s: L.rampUpS - 12, x: 0, vx: 0, alt: RIVAL_ALT,
       v: 0, mode: 'trail', modeT: 0, trailT: 0, trailFor: this.rng.range(4, 8), passTo: 20, nitro: 1, burst: false, nitroWait: 0, boosting: false, done: false, won: false,
@@ -429,6 +433,7 @@ export class Drones {
     this.chase = null;
     this.stolen = false;
     this.bots = []; // RACE: bot bikes ridden here, for thieves to come after
+    this.riders = []; // RACE: every other rider's bike (bots and the other players), for crashers to hunt
   }
 
   clear() {
@@ -462,10 +467,10 @@ export class Drones {
 
     // ---- thieves also come for a courier who keeps crashing and slows down ----
     this.thiefCooldown -= dt;
-    const canThief = !haveThief && !this.stolen && P.hasPackage && onRoute && !sheltered && this.thiefCooldown <= 0;
+    const canThief = !haveThief && !this.stolen && P.hasPackage && onRoute && !sheltered && this.thiefCooldown <= 0 && this.thieves < this.thiefMax;
     if (canThief && P.trouble >= 2 && P.v < this.thiefTop * 0.9) {
       this.thiefCooldown = 25;
-      if (this.rng.chance(THIEF_RATE)) this.spawnThief(P, events);
+      if (this.rng.chance(THIEF_RATE)) { this.thieves++; this.spawnThief(P, events); }
     }
 
     // ---- one attack on a timer: a crashing drone or a thief, a coin toss which ----
@@ -480,8 +485,8 @@ export class Drones {
       // never under an overpass: the fall would pass through its deck
       if (L.crossings.some((c) => c.over && c.s > P.s - 15 && c.s < P.s + reach)) clear = false;
       const thief = canThief && this.rng.chance(THIEF_SHARE);
-      if (thief) { this.thiefCooldown = 20; this.spawnThief(P, events); }
-      else if (clear) this.spawnCrasher(P, events);
+      if (thief) { this.thieves++; this.thiefCooldown = 20; this.spawnThief(P, events); }
+      else if (clear) this.spawnCrasher(this.crashTarget(P), events);
       else this.nextSpawn = 2; // no room for a crash here: try again a little further on
     }
 
@@ -489,10 +494,11 @@ export class Drones {
     for (const b of this.bots) {
       const H = (b.robber ||= { stolen: false, chase: null });
       b.thiefT = (b.thiefT ?? this.rng.range(...BOT_THIEF_FIRST)) - dt;
-      if (b.thiefT > 0 || H.stolen || !b.hasPackage || b.falling || b.hop || b.v < 8) continue;
+      if (b.thiefT > 0 || H.stolen || !b.hasPackage || b.falling || b.hop || b.v < 8 || (H.count || 0) >= this.thiefMax) continue;
       if (b.s < L.rampUpS + 150 || b.s > L.rampDownS - 160 || this.shelteredAt(b.s)) continue;
       if (haveThief || this.list.some((d) => d.kind === 'thief' && d.state !== 'gone')) continue;
       b.thiefT = this.rng.range(...BOT_THIEF_EVERY);
+      H.count = (H.count || 0) + 1;
       this.spawnThief(b, []);
       const d = this.list[this.list.length - 1];
       d.victim = b;
@@ -533,6 +539,19 @@ export class Drones {
       return true;
     });
     this.updateFx(dt);
+  }
+
+  /**
+   * Who a crasher comes down on: the courier, or in a RACE any rider or bot near them (on open road,
+   * with room ahead for the fall), picked at random.
+   */
+  crashTarget(P) {
+    const L = this.L;
+    const near = this.riders.filter((b) => !b.falling && !b.hop && b.v > 8 && Math.abs(b.s - P.s) < CRASH_TARGET_NEAR &&
+      b.s > L.rampUpS + 150 && b.s + (b.v + CRASH_FLY) * CRASH_DUR + CRASH_HIT[1] + 10 < L.rampDownS - 60 && !this.shelteredAt(b.s) &&
+      !L.crossings.some((c) => c.over && c.s > b.s - 15 && c.s < b.s + (b.v + CRASH_FLY) * CRASH_DUR + 30));
+    const all = [P, ...near];
+    return this.rng.pick(all);
   }
 
   /** In a tunnel or narrow chute, where no thief can follow. */
@@ -810,6 +829,7 @@ export class Drones {
       impactX: THREE.MathUtils.clamp(hunt ? P.x : R.chance(CRASH_IN_LANE) ? P.x + R.range(-1, 1) : R.range(-edge, edge), -edge, edge),
       hunt, edge,
     };
+    d.target = P; // whose bike it comes down on (the courier, or another RACE rider or bot)
     d.s = d.s0; d.x = d.x0; d.alt = d.alt0;
     // its only lights are the red strobe
     for (const l of d.lamps) l.visible = false;
@@ -1052,6 +1072,7 @@ export class Drones {
 
   updateCrasher(d, dt, P, events) {
     if (d.state !== 'fall') return;
+    const T = d.target && !d.target.falling ? d.target : P; // aims at its own target; the courier still judges the hit below
     d.t += dt;
     const k = Math.min(1, d.t / d.dur);
     const e = k * k * (3 - 2 * k);
@@ -1059,10 +1080,10 @@ export class Drones {
     // speed up, where it lands slides on ahead
     // (a hunter re-aims at where they'll be, at its own pace, until it commits)
     const left = d.dur - d.t;
-    if (!d.hunt) d.hitS = Math.max(d.hitS, P.s + CRASH_MIN_AHEAD + Math.max(0, P.v) * left);
+    if (!d.hunt) d.hitS = Math.max(d.hitS, T.s + CRASH_MIN_AHEAD + Math.max(0, T.v) * left);
     else if (left > CRASH_COMMIT) {
-      d.hitS += THREE.MathUtils.clamp(P.s + Math.max(0, P.v) * left - d.hitS, -CRASH_AIM_S * dt, CRASH_AIM_S * dt);
-      d.impactX = THREE.MathUtils.clamp(d.impactX + THREE.MathUtils.clamp(P.x - d.impactX, -CRASH_AIM_X * dt, CRASH_AIM_X * dt), -d.edge, d.edge);
+      d.hitS += THREE.MathUtils.clamp(T.s + Math.max(0, T.v) * left - d.hitS, -CRASH_AIM_S * dt, CRASH_AIM_S * dt);
+      d.impactX = THREE.MathUtils.clamp(d.impactX + THREE.MathUtils.clamp(T.x - d.impactX, -CRASH_AIM_X * dt, CRASH_AIM_X * dt), -d.edge, d.edge);
     }
     d.s = d.s0 + (d.hitS - d.s0) * k;
     d.x = d.x0 + (d.impactX - d.x0) * e;
