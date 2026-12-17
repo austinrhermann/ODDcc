@@ -5,7 +5,7 @@
 // (vehicles.js) and their fires (fires.js), plus the litter (litter.js) and set pieces.
 import * as THREE from 'three';
 import { psxUniforms, FOAM_MAX } from './psx.js';
-import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite, deckShape, BLOCK_LEAD, KICK_HW, WRECK_SCALE } from './track.js';
+import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite, deckShape, BLOCK_LEAD, KICK_HW, WRECK_SCALE, TUNNEL_H } from './track.js';
 import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
@@ -40,7 +40,6 @@ function crumble(s, side) {
   return [ROUGH_CRUMBLE[0] + (ROUGH_CRUMBLE[1] - ROUGH_CRUMBLE[0]) * h, 0.3 + 0.3 * hash1(Math.floor(s / 0.5) * 4.1 - side)];
 }
 const EDGE = SHOULDER + BW; // deck beyond the outer lane edge
-const TUNNEL_H = 6.2;
 const NARROW_H = 2.5;
 const WATER_W = 115; // flood water reaches this far either side of the route
 const WATER_CELL = 4; // m between the flood water's vertices (the PSX waves move them)

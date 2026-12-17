@@ -2,7 +2,7 @@
 // crashes (they cost speed, never end the run), skid marks, the headlight (a spot light plus a
 // painted pool on the road) and exhaust. Moves along the route in track space (s along, x across).
 import * as THREE from 'three';
-import { frameAt, SHOULDER, GROUND_Y, LANE_W, gapSpan, edgeBite, deckShape, BLOCK_LEAD, WRECK_SCALE, BARRIER_H, BARRIER_W, SEC } from './track.js';
+import { frameAt, SHOULDER, GROUND_Y, LANE_W, gapSpan, edgeBite, deckShape, BLOCK_LEAD, WRECK_SCALE, BARRIER_H, BARRIER_W, SEC, TUNNEL_H, sectionAt } from './track.js';
 import { toonMaterial, glowMaterial, glowSprite, beamTexture, flareTexture, shaftTexture, toonUniforms, MATERIALS } from './materials.js';
 import { Skids } from './skids.js';
 import { LITTER_LAYER } from './litter.js';
@@ -123,7 +123,10 @@ const WHEEL_R = 0.37;
 const WHEEL_MAX_STEP = 0.45;
 const AXLE = new THREE.Vector3(1, 0, 0);
 const _spin = new THREE.Quaternion();
-const G = 24;
+const G = 27.6; // m/s²: the bike's pull back to earth (24, then 15% heavier so it comes down from jumps sooner)
+const ROOF_CLEAR = 1.9; // m from the wheels to the top of the rider's helmet: under a tunnel roof the bike can rise to TUNNEL_H less this
+const ROOF_KNOCK = 3; // m/s it's knocked back down at when the helmet hits the roof
+const ROOF_SLOW = 0.9; // share of its speed it keeps
 const HOP_TIME = 1.0; // s in the air on a hop between the route and a side deck, either way
 // Sharp turns: the road only holds the bike round a bend up to this much sideways pull (m/s², v²/R).
 // Past it the bike slides wide by CORNER_SLIDE m/s per m/s² over, so a tight bend has to be taken slower.
@@ -649,6 +652,13 @@ export class Player {
       if (this.crest) this.yAir += (this.vy - roadVy) * dt;
       this.vy -= G * dt;
       if (!this.crest) this.yAir += this.vy * dt;
+      // a tunnel's roof: rise into it and it knocks the bike back down to the road
+      if (!this.deck && this.yAir > TUNNEL_H - ROOF_CLEAR && (sectionAt(L, this.s)?.type === SEC.TUNNEL || sectionAt(L, this.s + 1.5)?.type === SEC.TUNNEL)) { // (flying in high, it hits the portal)
+        this.yAir = TUNNEL_H - ROOF_CLEAR;
+        this.vy = (this.crest ? Math.min(this.vy, roadVy) : Math.min(this.vy, 0)) - ROOF_KNOCK;
+        this.v *= ROOF_SLOW;
+        this.emit('bump', {});
+      }
       // (the rider's own leap judges its landing itself: below the deck it aimed for is still the air over the freeway)
       if (this.hop?.free && this.freeLanding(F)) return;
       // (off a crest it lands as soon as the road comes up to meet it, even climbing: the far side may be a rise)

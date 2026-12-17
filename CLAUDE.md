@@ -23,7 +23,7 @@ abandoned freeway before the timer and before the 0-MEGA rival drone.
   (`CORNER_GRIP` × `TURN_GRIP`, less when wet). Past that it runs wide (`player.slide`), so tight
   turns have to be taken slower. The ramp autopilot (`input.auto`) and the bots (`input.assist`) are
   carried round the bends instead. In the air the rider's bike keeps the line it left on (only `AIR_STEER` of the
-  stick turns it), so a jump into a bend can clear the outside barrier and fly off the level; a hill's crest taken faster than the tyres can hold (`CREST_G`) throws it into the air on the line it was climbing (`roadCurve`; no landing kick, unlike a ramp); ramps and
+  stick turns it), so a jump into a bend can clear the outside barrier and fly off the level; a hill's crest taken faster than the tyres can hold (`CREST_G`) throws it into the air on the line it was climbing (`roadCurve`; no landing kick, unlike a ramp); in a tunnel the roof (`TUNNEL_H` in track.js, less `ROOF_CLEAR`) knocks a bike that rises into it back down; ramps and
   kickers (a wide slab, caught `RAMP_CATCH` either side and `RAMP_EARLY` before its foot, so an angled run still takes off) only throw it up, never sideways (a side deck is reached by hitting the kicker angled toward it,
   `freeLanding`), and the steering angle is kept through speed changes (`psi`).
 - **Crashes only cost speed;** they never end a run. Falling through a hole respawns you behind it.

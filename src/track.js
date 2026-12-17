@@ -25,6 +25,7 @@ const PAIR_STAGGER = [6, 14]; // m a pair's second wreck sits ahead of or behind
 // every wreck leaves a clear line at least CLEAR_W wide past it and anything within PASS_M of it
 // (nose to tail); one that wouldn't is moved on up to SLIDE_TRIES times by SLIDE m, or left out
 const CLEAR_W = 3.0, PASS_M = 12, SLIDE = [9, 16], SLIDE_TRIES = 3;
+export const TUNNEL_H = 6.2; // m: a tunnel's roof over the road (world.js builds it, player.js bumps into it)
 export const KICK_HW = 1.75; // m from an up-ramp's centre to the barrier it's pushed against
 export const BARRIER_W = 0.45;
 // Side decks: other freeways you jump onto from a kicker ramp, and which lead back to the route.
