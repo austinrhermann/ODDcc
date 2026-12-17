@@ -54,7 +54,7 @@ const HILL_EASE = 180; // m
 // every route climbs HILL_GRADE_START steep from level 1; routes B and C start from big hills: HILL_START m high on level 1 (0 keeps the formula above),
 // going on up by the same HILL_A steps, and climb HILL_GRADE_START steep from the start (their waves
 // are shortened until they reach it, so the hills keep their height)
-const HILL_START = [0, 6, 8], HILL_GRADE_START = [0.10, 0.25, 0.60], HILL_TOP = 16; // m, m, grade, m
+const HILL_START = [0, 6, 8], HILL_GRADE_START = [0.10, 0.25, 0.45], HILL_TOP = 16; // m, m, grade, m
 const HILL_LONG = 0.5; // share longer each harder tier's waves run, so its hills grow taller as well as steeper
 const ROUTE_LEN = 0.7; // scales how many turns and tunnels a route has, so its length (cut 30%)
 // and per tier (A, B, C): B and C run 30% longer (1.33 turns and tunnels: the fixed on- and off-ramp dilute it)
