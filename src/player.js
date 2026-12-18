@@ -109,9 +109,12 @@ const SHIFT_UP = 0.97; // share of a gear's top the bike changes up at
 const SHIFT_DOWN = 0.8; // ...and down, as a share of the gear below's top
 const SHIFT_T = 0.4; // s each change up takes: the drive cuts and the rider lurches
 const SHIFT_PULL = 0.25; // share of the acceleration left while it does
-const SHIFT_BACK = 0.252; // rad the rider is thrown back as the next gear bites (was a lurch forward; 0.15, +20%, then +40%)
-const BOOST_BACK = 0.336; // (0.2, +20%, then +40%) rad the boost pulls the rider back, arms out to hold on: most as it fires, then settling to BOOST_HOLD of it
-const BOOST_HOLD = 0.55;
+const SHIFT_BACK = 0.45; // rad the rider is thrown back as the next gear bites (0.15, 0.18, 0.252, then harder)
+const SHIFT_SLIDE = 0.06; // m the hips slide back on the seat with it
+const BOOST_BACK = 1.0; // rad the boost throws the rider back, arms straight to hold on, head nearly over the package: most as it fires, then settling to BOOST_HOLD of it
+const BOOST_SLIDE = 0.3; // m the hips slide back on the seat toward the package with it
+const BOOST_HOLD = 0.4;
+const THROW_WHIP = 0.6; // share of the throw back the head follows (the rest it brings back to look down the road)
 const BRAKE_BACK = 0.134; // rad the rider braces back on the brakes (0.08, +20%, then +40%)
 // The rider's body is sprung: knocks throw it about and it settles back (pitch forward rad, sideways
 // rad, hips down m), each a spring at REACT_HZ with REACT_DAMP, so it overshoots once
@@ -524,7 +527,7 @@ export class Player {
     // the rider hangs on as the boost shoves the bike out from under them
     this.boostT = this.boosting ? (this.boostT || 0) + dt : 0;
     const pull = this.boosting ? BOOST_BACK * (BOOST_HOLD + (1 - BOOST_HOLD) * Math.exp(-3 * RIDER_PACE * this.boostT)) : 0;
-    this.boostLean = (this.boostLean || 0) + (pull - (this.boostLean || 0)) * Math.min(1, dt * (this.boosting ? 10 : 4) * RIDER_PACE);
+    this.boostLean = (this.boostLean || 0) + (pull - (this.boostLean || 0)) * Math.min(1, dt * (this.boosting ? 14 : 4 * RIDER_PACE)); // (thrown back hard as it fires, easing forward slowly)
 
     // ---- longitudinal ----
     const vmax = (this.boosting ? this.boostTop : this.vmax * (1 + TALL_TOP[this.gear])) + this.boost;
@@ -1323,7 +1326,8 @@ export class Player {
       // upper body: into the turn, folded down at speed, braced back on the brakes, and thrown back by
       // the drive as a gear bites and as the boost fires (the hands stay on the grips, so the arms stretch)
       const shift = this.shiftPose > 0 ? Math.sin(Math.PI * this.shiftPose / SHIFT_POSE_T) : 0;
-      const tuck = (TUCK * speedK - R.brace * BRAKE_BACK - shift * SHIFT_BACK - (this.boostLean || 0)
+      const throwBack = shift * SHIFT_BACK + (this.boostLean || 0);
+      const tuck = (TUCK * speedK - R.brace * BRAKE_BACK - throwBack
         + R.stand * STAND_LEAN + R.pitch - R.flail * 0.35) * own;
       const body = (roll * BODY_IN + R.lat) * own;
       // a shove: an envelope that rises and falls over HIT_T, on the side the rider trails
@@ -1332,6 +1336,7 @@ export class Player {
         own, L, aL: Math.abs(L), tuck, body,
         // ...up off the seat in the air, down hard on a landing
         lift: (R.stand * (r.standLift || 0.15) + R.drop) * own,
+        slide: (shift * SHIFT_SLIDE + (this.boostLean || 0) / BOOST_BACK * BOOST_SLIDE) * own, whip: throwBack * THROW_WHIP * own,
         back: R.stand * 0.05 * own, brace: R.brace,
         level: -(roll + body) * HEAD_LEVEL, look: -(roll * LOOK_IN + this.bars * 0.6),
         fl: R.flail * own, w: R.clock * FLAIL_HZ * Math.PI * 2,
@@ -1340,7 +1345,7 @@ export class Player {
     }
     const { L, aL, tuck, body, lift, fl, w, hitE, hitSide } = H;
     // hips to the inside, a little down and forward
-    _v.set(-L * HANG, -aL * 0.05 + lift, aL * HANG_FWD + H.brace * 0.03 - H.back);
+    _v.set(-L * HANG, -aL * 0.05 + lift, aL * HANG_FWD + H.brace * 0.03 - H.back - H.slide);
     r.pelvis.position.copy(r.pelvisRest);
     r.pelvis.updateWorldMatrix(true, false);
     // where each knee sits upright, before the hips move (the thighs are back at their base pose)
@@ -1357,7 +1362,7 @@ export class Player {
     this.turnBone(r.neck, Y_AXIS, look * 0.4);
     this.turnBone(r.head, Z_AXIS, level * 0.6);
     this.turnBone(r.head, Y_AXIS, look * 0.6);
-    this.turnBone(r.head, X_AXIS, -tuck * 0.7 + UPRIGHT * own * 0.6); // eyes stay on the road, folded down or sat up
+    this.turnBone(r.head, X_AXIS, -(tuck + H.whip) * 0.7 + UPRIGHT * own * 0.6); // eyes stay on the road, folded down or sat up (a throw back snaps the head back with it)
     // the inside knee opens toward the road; the outside one is dragged in with the hips, so it swings
     // back out to where it sat, clear of the tank and frame
     if (L > 0) { this.turnBone(r.thighR, Y_AXIS, -aL * KNEE_OUT); this.clearKnee(r.thighL, 1, kneeL + KNEE_GAP * aL); }
