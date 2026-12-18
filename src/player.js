@@ -89,6 +89,7 @@ const LOOK_IN = 0.55; // how far the head turns to look through the bend
 const KNEE_OUT = 0.22; // rad the inside knee opens at full lean
 const RAMP_CATCH = 1.8; // m either side of a ramp's centre that launches you: the slab's width and a little over, so an angled run at it still takes off
 const RAMP_EARLY = 1.2; // m before the slab's foot that still counts as riding onto it
+const RAMP_LATE = 0.3; // m past the slab's top that still takes off (was 0.6 short of it)
 const KNEE_GAP = 0.04; // m the outside knee keeps out past where it sits upright, at full lean
 // a five-speed box, for the engine's sound and a jolt at each change up: the share of the route's
 // normal top speed (vmax) each gear revs out at. First to third are changed by the real speed, third
@@ -133,6 +134,7 @@ const ROOF_DUCK = 4 * RIDER_PACE; // rad/s: the helmet hits a tunnel roof and th
 const HIT_MIN = 1.2;
 const HIT_FULL = 6;
 const HIT_T = 0.45 / RIDER_PACE;
+const HIT_ARM = 0.5; // share of the way to its flung-out spot the trailing hand goes (was all the way)
 const SHIFT_POSE_T = SHIFT_T / RIDER_PACE; // s the rider's throw-back on a gear change lasts
 // In the air: up on the pegs after STAND_AFTER s (hips up till the legs are almost straight, chest up by
 // STAND_LEAN rad, feet kept on the pegs by IK); off the edge or into a hole, arms and legs flail;
@@ -1004,10 +1006,13 @@ export class Player {
       const ds = this.s - h.s;
       const dx = this.x - h.x;
       if (Math.abs(ds) > h.hl + 7) return false;
+      if (ghost && h.type !== 'ramp') return false;
       if (h.type === 'ramp') {
         // the slab runs from h.back to h.slabTop (metres along the road from the wreck's centre)
         const back = h.back ?? -5.8, top = h.slabTop ?? 0.4;
-        if (!h.used && !this.deck && Math.abs(dx) < RAMP_CATCH && ds > back - RAMP_EARLY && ds < top - 0.6 && this.yAir < 0.4) {
+        // (still airborne off a crest, as a boost often is, it takes off from the slab as long as it's
+        // low enough to have hit the wreck; above that it clears the wreck anyway)
+        if (!h.used && !this.deck && Math.abs(dx) < RAMP_CATCH && ds > back - RAMP_EARLY && ds < top + RAMP_LATE && this.yAir < (h.rise || 1.3) + 0.3) {
           h.used = true;
           this.crest = false;
           const up = THREE.MathUtils.clamp((ds - back) / (top - back), 0, 1);
@@ -1031,16 +1036,21 @@ export class Player {
           return false;
         }
         if (h.used && this.yAir > 0) return false; // riding up and over the wreck we launched from
+        if (ghost) return false;
         if (Math.abs(ds) < h.hl + 0.8 && Math.abs(dx) < h.hw + 0.45 && this.yAir < (h.rise || 1.3) + 0.3) return this.crash(h, dx);
         return false;
       }
+      if (ghost) return false;
       const height = h.top || (h.model === 'truck' ? 3.5 : h.type === 'debris' ? 1.2 : 1.6);
       if (this.yAir >= height) return false;
       if (h.type === 'car' && h.rot !== undefined) return this.hitCar(h);
       if (Math.abs(ds) < h.hl + 0.9 && Math.abs(dx) < h.hw + 0.4) return this.crash(h, dx);
       return false;
     };
-    if (this.invuln > 0 || this.bumpCool > 0 || this.hop) return;
+    // still flashing from a knock, it passes through wrecks, but a ramp still throws it (skipping
+    // ramps too left it inside the wreck as the flashing ended, and it crashed)
+    if (this.hop) return;
+    const ghost = this.invuln > 0 || this.bumpCool > 0;
     // at top speed the bike covers several metres a frame: test the path in short steps so it can't
     // skip over a hazard; a hit leaves the bike where it happened
     const s1 = this.s, x1 = this.x;
@@ -1368,7 +1378,7 @@ export class Player {
     // fall, or the trailing hand flung out after a shove)
     r.arms.forEach((a, i) => {
       const goal = a.target.localToWorld(_v.copy(a.off));
-      const off = Math.max(fl, a.side === hitSide ? hitE : 0);
+      const off = Math.max(fl, a.side === hitSide ? hitE * HIT_ARM : 0);
       if (off > 0.01) {
         const ph = w + i * Math.PI;
         if (fl >= hitE || a.side !== hitSide) _lr.set(a.side * 0.32, 0.38 + 0.24 * Math.sin(ph), 0.05 + 0.3 * Math.cos(ph));
