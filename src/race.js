@@ -201,6 +201,9 @@ export class Race {
     b.wheelie += (n.wh - b.wheelie) * k;
     b.crashT = n.cr;
     b.xdot = n.xd;
+    // the rider's shove reaction (player.js sprung) fires on a jump in the kick, taken from each new report
+    if (n.kk !== undefined && n.at !== g.kkAt) { b.kick = n.kk; g.kkAt = n.at; }
+    else b.kick = (b.kick || 0) * Math.exp(-dt * 4.5);
     b.vy = 0;
     b.boosting = !!n.bo;
     b.pkg.visible = n.pk !== 0; // their package, unless a thief took it
@@ -235,7 +238,7 @@ export class Race {
     return {
       t: 'st', s: r2(P.s), x: r2(P.x), y: r2(P.yAir + (P.deckY || 0)), v: r2(P.v), xd: r2(xd), sv: r2(P.steerVis),
       wh: r2(P.wheelie), cr: r2(P.crashT), fl: P.falling ? 1 : 0, rx: r2(P.root.rotation.x), bo: P.boosting ? 1 : 0,
-      pk: P.hasPackage ? 1 : 0,
+      pk: P.hasPackage ? 1 : 0, kk: r2(P.kick || 0), // the sideways shove, so the others see the rider thrown by it
     };
   }
 

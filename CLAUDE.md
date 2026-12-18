@@ -140,7 +140,7 @@ URL parameters:
   (`addWreck`). Rider colours are yellow, blue and orange. Bikes are solid to each other and push by
   weight (`heft`: speed adds to it, a boost most): riding alongside and steering in carries the other
   bike sideways (`lean`), a swerve knocks it (`impact`); the rider who swerves in tells the other browser how
-  hard it was shoved (`bash` message), since that browser sees the contact late. The host keeps the
+  hard it was shoved (`bash` message), since that browser sees the contact late. Each report carries the rider's sideways shove (`kk`), so other screens play their shoved reaction too. The host keeps the
   finish order; the podium ranks by points (`PLACE_PTS` in race.js, less `NO_PACKAGE` for finishing
   without the package), then by time.
   - **Bots.** BOTS in the lobby (host only) fills the empty slots with bot riders (`net.toggleBots`); a
