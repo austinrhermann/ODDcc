@@ -114,24 +114,35 @@ const BOOST_HOLD = 0.55;
 const BRAKE_BACK = 0.134; // rad the rider braces back on the brakes (0.08, +20%, then +40%)
 // The rider's body is sprung: knocks throw it about and it settles back (pitch forward rad, sideways
 // rad, hips down m), each a spring at REACT_HZ with REACT_DAMP, so it overshoots once
-const REACT_HZ = 11;
+// The rider moves at RIDER_PACE of the speed it first had (40% slower) and is drawn at RIDER_FPS,
+// held between, like a stop-motion puppet on the smoothly moving bike (the hands still follow the bars)
+const RIDER_PACE = 0.6;
+const RIDER_FPS = 12;
+const REACT_HZ = 11 * RIDER_PACE;
 const REACT_DAMP = 0.32;
-const SLAM_PITCH = 5.5; // rad/s the body is thrown forward by a landing, per second of air (capped at SLAM_MAX)
-const SLAM_DROP = 2.0; // m/s the hips are slammed down by it
+const SLAM_PITCH = 5.5 * RIDER_PACE; // rad/s the body is thrown forward by a landing, per second of air (capped at SLAM_MAX)
+const SLAM_DROP = 2.0 * RIDER_PACE; // m/s the hips are slammed down by it
 const SLAM_MAX = 1.4;
 const SLAM_SQUAT = 0.35; // share of the hips' drop the bike's suspension takes too
-const CRASH_PITCH = 7; // rad/s thrown forward into the bars by a crash
-const BUMP_LAT = 5; // rad/s thrown sideways (against the shove) by a glancing hit
-const ROOF_DUCK = 4; // rad/s: the helmet hits a tunnel roof and the rider ducks
-// In the air: up on the pegs after STAND_AFTER s (hips up STAND_LIFT m, chest over the bars by
+const CRASH_PITCH = 7 * RIDER_PACE; // rad/s thrown forward into the bars by a crash
+const BUMP_LAT = 5 * RIDER_PACE; // rad/s thrown sideways (against the shove) by a hit, at full strength
+const ROOF_DUCK = 4 * RIDER_PACE; // rad/s: the helmet hits a tunnel roof and the rider ducks
+// Shoved by a wreck, a rider, a bot or the rival (a jump in the sideways kick of more than HIT_MIN
+// m/s): thrown away from it, the trailing arm flung off its grip and the trailing leg kicked out
+// for balance, for HIT_T s; strength grows with the kick up to HIT_FULL m/s
+const HIT_MIN = 1.2;
+const HIT_FULL = 6;
+const HIT_T = 0.45 / RIDER_PACE;
+const SHIFT_POSE_T = SHIFT_T / RIDER_PACE; // s the rider's throw-back on a gear change lasts
+// In the air: up on the pegs after STAND_AFTER s (hips up till the legs are almost straight, chest up by
 // STAND_LEAN rad, feet kept on the pegs by IK); off the edge or into a hole, arms and legs flail;
 // a long flight (past WINDMILL s) starts the arms going a little too
 const STAND_AFTER = 0.12;
-const STAND_LIFT = 0.15;
-const STAND_LEAN = 0.06;
+const STAND_STRAIGHT = 0.96; // share of the legs' full length from hip to peg standing up: almost straight
+const STAND_LEAN = -0.22; // (negative: the chest comes up, standing tall)
 const WINDMILL = 1.1;
 const WINDMILL_K = 0.3; // share of a full flail on a long flight
-const FLAIL_HZ = 1.9; // arm swings a second
+const FLAIL_HZ = 1.9 * RIDER_PACE; // arm swings a second
 const SHIFT_DIP = 0.108; // rad the front kicks up
 const TUCK = 0.08; // rad the rider folds down over the tank at top speed (more boosting; was 0.16)
 const UPRIGHT = 0.45; // rad the rider sits up from the REF frame's crouch (~65° off upright), to about 45° at speed
@@ -485,9 +496,9 @@ export class Player {
   react(type, data) {
     const R = this.rx;
     if (!R) return;
-    if (type === 'crash') { R.pitchV += CRASH_PITCH; R.latV -= Math.sign(this.kick || 1) * BUMP_LAT * 0.5; }
-    else if (type === 'bump' && data?.hazard) R.latV -= Math.sign(this.kick || 1) * BUMP_LAT;
-    else if (type === 'bump') { R.pitchV += ROOF_DUCK; R.dropV -= SLAM_DROP * 0.5; }
+    // (a shove sideways is picked up from the kick itself in sprung(), whoever gave it)
+    if (type === 'crash') R.pitchV += CRASH_PITCH;
+    else if (type === 'bump' && !data?.hazard) { R.pitchV += ROOF_DUCK; R.dropV -= SLAM_DROP * 0.5; }
   }
 
   update(dt, input, extraHazards) {
@@ -510,8 +521,8 @@ export class Player {
     const throttle = input.gas || this.boosting;
     // the rider hangs on as the boost shoves the bike out from under them
     this.boostT = this.boosting ? (this.boostT || 0) + dt : 0;
-    const pull = this.boosting ? BOOST_BACK * (BOOST_HOLD + (1 - BOOST_HOLD) * Math.exp(-3 * this.boostT)) : 0;
-    this.boostLean = (this.boostLean || 0) + (pull - (this.boostLean || 0)) * Math.min(1, dt * (this.boosting ? 10 : 4));
+    const pull = this.boosting ? BOOST_BACK * (BOOST_HOLD + (1 - BOOST_HOLD) * Math.exp(-3 * RIDER_PACE * this.boostT)) : 0;
+    this.boostLean = (this.boostLean || 0) + (pull - (this.boostLean || 0)) * Math.min(1, dt * (this.boosting ? 10 : 4) * RIDER_PACE);
 
     // ---- longitudinal ----
     const vmax = (this.boosting ? this.boostTop : this.vmax * (1 + TALL_TOP[this.gear])) + this.boost;
@@ -558,7 +569,7 @@ export class Player {
         (this.gear >= CRUISE_FROM && throttle && this.gearT >= CRUISE_SHIFT && this.v > top * SHIFT_UP))) {
       this.gear++;
       // (a sudden jump in speed, a respawn or a skipped opening, runs up through the gears unheard)
-      if (throttle && this.gearT > 0.3) { this.shiftT = SHIFT_T; this.emit('shift', { gear: this.gear }); }
+      if (throttle && this.gearT > 0.3) { this.shiftT = SHIFT_T; this.shiftPose = SHIFT_POSE_T; this.emit('shift', { gear: this.gear }); }
       this.gearT = 0;
     } else if (this.gear > 0 && this.v < (this.gear > CRUISE_FROM ? CRUISE_DROP * top : GEARS[this.gear - 1] * top * SHIFT_DOWN)) { this.gear--; this.gearT = 0; }
     this.gearT += dt;
@@ -1134,6 +1145,16 @@ export class Player {
     this.lean.updateWorldMatrix(true, false);
     r.arms.forEach((a, i) => { a.side = i === 0 ? 1 : -1; a.shoulder = this.lean.worldToLocal(a.arm.getWorldPosition(new THREE.Vector3())); });
     for (const g of r.legs) g.rest = this.lean.worldToLocal(g.foot.getWorldPosition(new THREE.Vector3()));
+    // how far the hips rise standing on the pegs: until hip to peg is STAND_STRAIGHT of the leg's length
+    r.standLift = 0.15;
+    for (const g of r.legs) {
+      const hip = this.lean.worldToLocal(g.thigh.getWorldPosition(new THREE.Vector3()));
+      const knee = this.lean.worldToLocal(g.shin.getWorldPosition(new THREE.Vector3()));
+      const len = hip.distanceTo(knee) + knee.distanceTo(g.rest);
+      const dx = hip.x - g.rest.x, dz = hip.z - 0.05 - g.rest.z, reach = (STAND_STRAIGHT * len) ** 2 - dx * dx - dz * dz;
+      if (reach > 0) r.standLift = Math.min(r.standLift === 0.15 ? Infinity : r.standLift, Math.sqrt(reach) - (hip.y - g.rest.y));
+    }
+    r.standLift = THREE.MathUtils.clamp(r.standLift, 0.06, 0.45);
   }
 
   /**
@@ -1217,8 +1238,21 @@ export class Player {
    * the longer the flight), flailing off an edge, and the springs the knocks in react() set going.
    */
   sprung(dt, air) {
-    const R = this.rx || (this.rx = { pitch: 0, pitchV: 0, lat: 0, latV: 0, drop: 0, dropV: 0, stand: 0, flail: 0, airT: 0, clock: 0, wasAir: false });
+    const R = this.rx || (this.rx = { pitch: 0, pitchV: 0, lat: 0, latV: 0, drop: 0, dropV: 0, stand: 0, flail: 0, airT: 0, clock: 0, wasAir: false, hit: 0, hitSide: 1, hitK: 0, kick: 0, brace: 0 });
     if (!(dt > 0)) return;
+    // shoved sideways (by anything: a wreck, another bike, the rival): the kick jumps
+    const kick = this.kick || 0;
+    const jump = Math.abs(kick) - (Math.sign(kick) === Math.sign(R.kick) ? Math.abs(R.kick) : 0);
+    if (jump > HIT_MIN) {
+      const k = Math.min(1, jump / HIT_FULL + 0.25);
+      R.hit = 1; R.hitSide = Math.sign(kick); R.hitK = Math.max(k, R.hit > 0.5 ? R.hitK : 0);
+      R.latV -= Math.sign(kick) * BUMP_LAT * k;
+    }
+    R.kick = kick;
+    R.hit = Math.max(0, R.hit - dt / HIT_T);
+    this.shiftPose = Math.max(0, (this.shiftPose || 0) - dt);
+    // the brakes: braced back, eased in and out
+    R.brace += ((this.braking ? 1 : 0) - R.brace) * Math.min(1, dt * 8 * RIDER_PACE);
     const flying = air && !this.falling;
     if (R.wasAir && !air && !R.wasFall) {
       // touchdown: the longer the flight, the harder the slam
@@ -1230,9 +1264,10 @@ export class Player {
     R.wasAir = air;
     R.wasFall = !!this.falling;
     const standTo = flying && R.airT > STAND_AFTER ? 1 : 0;
-    R.stand += (standTo - R.stand) * Math.min(1, dt * (standTo ? 9 : 14));
+    R.stand += (standTo - R.stand) * Math.min(1, dt * (standTo ? 9 : 14) * RIDER_PACE);
     const flailTo = this.falling ? 1 : flying && R.airT > WINDMILL ? WINDMILL_K : 0;
-    R.flail += (flailTo - R.flail) * Math.min(1, dt * (flailTo > R.flail ? 8 : 5));
+    // (a fall starts the arms going at once; letting go of the flail is slow)
+    R.flail += (flailTo - R.flail) * Math.min(1, dt * (flailTo > R.flail ? (this.falling ? 30 : 8) : 5 * RIDER_PACE));
     R.clock += dt;
     // the springs (in small steps, so a slow frame can't blow them up)
     const k = REACT_HZ, c = 2 * REACT_DAMP * k;
@@ -1267,31 +1302,47 @@ export class Player {
     // in first person the eye rides on the bike, so the body stays square over it: hanging off and
     // folding down would swing the shoulders and upper arms up into the bottom of the view
     const own = this.headHidden ? 0 : 1;
-    const L = THREE.MathUtils.clamp(roll / LEAN_MAX, -1, 1) * own; // lean share, right positive
-    const aL = Math.abs(L);
-    const speedK = Math.min(1, this.v / 30);
+    // the rider's pose is worked out RIDER_FPS times a second and held between (stop motion); the
+    // hands still follow the bars every frame, so they never leave the grips
+    this.poseClock = (this.poseClock ?? 1) + (dt || 0);
+    let H = this.held;
+    if (!H || this.poseClock >= 1 / RIDER_FPS || H.own !== own) {
+      this.poseClock %= 1 / RIDER_FPS;
+      const L = THREE.MathUtils.clamp(roll / LEAN_MAX, -1, 1) * own; // lean share, right positive
+      const speedK = Math.min(1, this.v / 30);
+      // upper body: into the turn, folded down at speed, braced back on the brakes, and thrown back by
+      // the drive as a gear bites and as the boost fires (the hands stay on the grips, so the arms stretch)
+      const shift = this.shiftPose > 0 ? Math.sin(Math.PI * this.shiftPose / SHIFT_POSE_T) : 0;
+      const tuck = (TUCK * speedK - R.brace * BRAKE_BACK - shift * SHIFT_BACK - (this.boostLean || 0)
+        + R.stand * STAND_LEAN + R.pitch - R.flail * 0.35) * own;
+      const body = (roll * BODY_IN + R.lat) * own;
+      // a shove: an envelope that rises and falls over HIT_T, on the side the rider trails
+      const hitE = R.hit > 0 ? Math.sin(Math.PI * (1 - R.hit)) * R.hitK * own : 0;
+      H = this.held = {
+        own, L, aL: Math.abs(L), tuck, body,
+        // ...up off the seat in the air, down hard on a landing
+        lift: (R.stand * (r.standLift || 0.15) + R.drop) * own,
+        back: R.stand * 0.05 * own, brace: R.brace,
+        level: -(roll + body) * HEAD_LEVEL, look: -(roll * LOOK_IN + this.bars * 0.6),
+        fl: R.flail * own, w: R.clock * FLAIL_HZ * Math.PI * 2,
+        hitE, hitSide: R.hitSide,
+      };
+    }
+    const { L, aL, tuck, body, lift, fl, w, hitE, hitSide } = H;
     // hips to the inside, a little down and forward
-    // ...and up off the seat in the air, down hard on a landing
-    const lift = (R.stand * STAND_LIFT + R.drop) * own;
-    _v.set(-L * HANG, -aL * 0.05 + lift, aL * HANG_FWD + (this.braking ? 0.03 : 0) - R.stand * 0.05 * own);
+    _v.set(-L * HANG, -aL * 0.05 + lift, aL * HANG_FWD + H.brace * 0.03 - H.back);
     r.pelvis.position.copy(r.pelvisRest);
     r.pelvis.updateWorldMatrix(true, false);
     // where each knee sits upright, before the hips move (the thighs are back at their base pose)
     const kneeL = aL > 0 ? this.kneeX(r.thighL) : 0, kneeR = aL > 0 ? this.kneeX(r.thighR) : 0;
     const pw = r.pelvis.getWorldPosition(_v2).add(this.dirOut(_v));
     r.pelvis.position.copy(r.pelvis.parent.worldToLocal(pw));
-    // upper body: into the turn, folded down at speed, braced back on the brakes, and thrown back by
-    // the drive as a gear bites and as the boost fires (the hands stay on the grips, so the arms stretch)
-    const tuck = (TUCK * speedK - (this.braking ? BRAKE_BACK : 0) - (this.shiftT > 0 ? Math.sin(Math.PI * this.shiftT / SHIFT_T) * SHIFT_BACK : 0) - (this.boostLean || 0)
-      + R.stand * STAND_LEAN + R.pitch - R.flail * 0.35) * own;
-    const body = (roll * BODY_IN + R.lat) * own;
     this.turnBone(r.spine, Z_AXIS, body * 0.45);
     this.turnBone(r.spine, X_AXIS, tuck * 0.5 - UPRIGHT * own * 0.5);
     this.turnBone(r.ribcage, Z_AXIS, body * 0.55);
     this.turnBone(r.ribcage, X_AXIS, tuck * 0.5 - UPRIGHT * own * 0.5);
-    // head: back toward level, and turned to look through the bend
-    const level = -(roll + body) * HEAD_LEVEL;
-    const look = -(roll * LOOK_IN + this.bars * 0.6);
+    // head: back toward level, and turned to look through the bend (snapped round toward a shove)
+    const level = H.level, look = H.look + hitSide * hitE * 0.5;
     this.turnBone(r.neck, Z_AXIS, level * 0.4);
     this.turnBone(r.neck, Y_AXIS, look * 0.4);
     this.turnBone(r.head, Z_AXIS, level * 0.6);
@@ -1301,30 +1352,35 @@ export class Player {
     // back out to where it sat, clear of the tank and frame
     if (L > 0) { this.turnBone(r.thighR, Y_AXIS, -aL * KNEE_OUT); this.clearKnee(r.thighL, 1, kneeL + KNEE_GAP * aL); }
     else if (L < 0) { this.turnBone(r.thighL, Y_AXIS, aL * KNEE_OUT); this.clearKnee(r.thighR, -1, kneeR - KNEE_GAP * aL); }
-    // feet back on the pegs when the hips rise or drop (or kicking about in a flail)
+    // feet back on the pegs when the hips rise or drop, kicking about in a flail, or the trailing
+    // leg swung out for balance after a shove (a shove to the right leaves the rider's left side, x+, trailing)
     this.model.updateMatrixWorld(true);
-    const fl = R.flail * own, w = R.clock * FLAIL_HZ * Math.PI * 2;
-    if (own && (Math.abs(lift) > 0.003 || fl > 0.01)) {
+    if (own && (Math.abs(lift) > 0.003 || fl > 0.01 || hitE > 0.01)) {
       r.legs.forEach((g, i) => {
         const ph = w * 1.3 + i * Math.PI;
         _v.copy(g.rest).add(_v2.set(g.side * 0.12 * fl, (0.12 + 0.1 * Math.sin(ph)) * fl, (0.08 * Math.cos(ph) - 0.1) * fl));
+        if (g.side === hitSide) _v.add(_v2.set(g.side * 0.3 * hitE, 0.12 * hitE, -0.1 * hitE));
         ik2(g.thigh, g.shin, g.foot, this.lean.localToWorld(_v));
       });
       this.model.updateMatrixWorld(true);
     }
-    // hands back on the grips wherever the bars and shoulders went (or off them, windmilling)
+    // hands back on the grips wherever the bars and shoulders went (or off them: windmilling in a
+    // fall, or the trailing hand flung out after a shove)
     r.arms.forEach((a, i) => {
       const goal = a.target.localToWorld(_v.copy(a.off));
-      if (fl > 0.01) {
+      const off = Math.max(fl, a.side === hitSide ? hitE : 0);
+      if (off > 0.01) {
         const ph = w + i * Math.PI;
-        _v2.copy(a.shoulder).add(_lr.set(a.side * 0.32, 0.38 + 0.24 * Math.sin(ph), 0.05 + 0.3 * Math.cos(ph)));
-        goal.lerp(this.lean.localToWorld(_v2), fl);
+        if (fl >= hitE || a.side !== hitSide) _lr.set(a.side * 0.32, 0.38 + 0.24 * Math.sin(ph), 0.05 + 0.3 * Math.cos(ph));
+        else _lr.set(a.side * 0.55, 0.22, -0.12); // out to the side and back, palm open
+        _v2.copy(a.shoulder).add(_lr);
+        goal.lerp(this.lean.localToWorld(_v2), off);
       }
       ik2(a.arm, a.fore, a.hand, goal);
       const want = a.target.getWorldQuaternion(_q).multiply(a.rot);
       a.fore.getWorldQuaternion(_q2).invert();
       _q2.multiply(want);
-      a.hand.quaternion.slerp(_q2, 1 - fl);
+      a.hand.quaternion.slerp(_q2, 1 - off);
     });
   }
 
