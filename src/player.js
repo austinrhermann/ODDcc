@@ -10,6 +10,8 @@ import { LITTER_LAYER } from './litter.js';
 const WHEELIE_MAX = Math.PI / 4; // 45°
 const HOLE_GRACE = 1.0; // m in from either side of a hole that you still ride over it (was 0.3)
 const HOLE_GRACE_K = 0.3; // ...or this share of the hole's width there, if that's more
+const EDGE_GRACE = 0.75; // m past a broken-away edge the wheels can run before the bike drops (was 0.15 short of it)
+const EDGE_END = 1.5; // m in from either end of the break where it still holds
 // where the rear tyre touches the road, in the bike's own space: the wheelie pivot
 // the REF bike's tyres reach 12-15 cm below its origin; lift it so only the rubber meets the road
 const RIDE_LIFT = 0.14;
@@ -106,10 +108,30 @@ const SHIFT_UP = 0.97; // share of a gear's top the bike changes up at
 const SHIFT_DOWN = 0.8; // ...and down, as a share of the gear below's top
 const SHIFT_T = 0.4; // s each change up takes: the drive cuts and the rider lurches
 const SHIFT_PULL = 0.25; // share of the acceleration left while it does
-const SHIFT_BACK = 0.18; // rad the rider is thrown back as the next gear bites (was a lurch forward; 0.15, then 20% more)
-const BOOST_BACK = 0.24; // (0.2, then 20% more) rad the boost pulls the rider back, arms out to hold on: most as it fires, then settling to BOOST_HOLD of it
+const SHIFT_BACK = 0.252; // rad the rider is thrown back as the next gear bites (was a lurch forward; 0.15, +20%, then +40%)
+const BOOST_BACK = 0.336; // (0.2, +20%, then +40%) rad the boost pulls the rider back, arms out to hold on: most as it fires, then settling to BOOST_HOLD of it
 const BOOST_HOLD = 0.55;
-const BRAKE_BACK = 0.096; // rad the rider braces back on the brakes (0.08, then 20% more)
+const BRAKE_BACK = 0.134; // rad the rider braces back on the brakes (0.08, +20%, then +40%)
+// The rider's body is sprung: knocks throw it about and it settles back (pitch forward rad, sideways
+// rad, hips down m), each a spring at REACT_HZ with REACT_DAMP, so it overshoots once
+const REACT_HZ = 11;
+const REACT_DAMP = 0.32;
+const SLAM_PITCH = 5.5; // rad/s the body is thrown forward by a landing, per second of air (capped at SLAM_MAX)
+const SLAM_DROP = 2.0; // m/s the hips are slammed down by it
+const SLAM_MAX = 1.4;
+const SLAM_SQUAT = 0.35; // share of the hips' drop the bike's suspension takes too
+const CRASH_PITCH = 7; // rad/s thrown forward into the bars by a crash
+const BUMP_LAT = 5; // rad/s thrown sideways (against the shove) by a glancing hit
+const ROOF_DUCK = 4; // rad/s: the helmet hits a tunnel roof and the rider ducks
+// In the air: up on the pegs after STAND_AFTER s (hips up STAND_LIFT m, chest over the bars by
+// STAND_LEAN rad, feet kept on the pegs by IK); off the edge or into a hole, arms and legs flail;
+// a long flight (past WINDMILL s) starts the arms going a little too
+const STAND_AFTER = 0.12;
+const STAND_LIFT = 0.15;
+const STAND_LEAN = 0.06;
+const WINDMILL = 1.1;
+const WINDMILL_K = 0.3; // share of a full flail on a long flight
+const FLAIL_HZ = 1.9; // arm swings a second
 const SHIFT_DIP = 0.108; // rad the front kicks up
 const TUCK = 0.08; // rad the rider folds down over the tank at top speed (more boosting; was 0.16)
 const UPRIGHT = 0.45; // rad the rider sits up from the REF frame's crouch (~65° off upright), to about 45° at speed
@@ -457,7 +479,16 @@ export class Player {
     this.boostTop = L.D.boostTop || L.D.vmax * 1.7;
   }
 
-  emit(type, data) { this.events.push({ type, ...data }); }
+  emit(type, data) { this.events.push({ type, ...data }); this.react(type, data); }
+
+  /** Knocks to the rider's sprung body: a crash throws them forward, a glancing hit sideways, a tunnel roof ducks them. */
+  react(type, data) {
+    const R = this.rx;
+    if (!R) return;
+    if (type === 'crash') { R.pitchV += CRASH_PITCH; R.latV -= Math.sign(this.kick || 1) * BUMP_LAT * 0.5; }
+    else if (type === 'bump' && data?.hazard) R.latV -= Math.sign(this.kick || 1) * BUMP_LAT;
+    else if (type === 'bump') { R.pitchV += ROOF_DUCK; R.dropV -= SLAM_DROP * 0.5; }
+  }
 
   update(dt, input, extraHazards) {
     const L = this.L;
@@ -882,9 +913,10 @@ export class Player {
     }
     const w = F.half + SHOULDER;
     for (const e of L.edges) {
-      if (e.s0 - 0.6 > this.s) break;
-      if (this.s > e.s1 + 0.6) continue;
-      if (e.side * this.x > w - edgeBite(e, this.s) - 0.15) return this.fall(e, e.side);
+      // a near miss isn't a fall: only well over the drop, and not in the break's crumbled ends
+      if (e.s0 + EDGE_END > this.s) break;
+      if (this.s > e.s1 - EDGE_END) continue;
+      if (e.side * this.x > w - edgeBite(e, this.s) + EDGE_GRACE) return this.fall(e, e.side);
     }
   }
 
@@ -915,6 +947,7 @@ export class Player {
 
   respawn() {
     const L = this.L;
+    if (this.rx) this.rx.flail = 0; // back on the bike, hands on the grips
     const src = this.falling.src;
     this.falling = null;
     this.deck = this.hop = null;
@@ -1085,7 +1118,10 @@ export class Player {
     r.pelvisScale = r.pelvis.scale.clone();
     r.spinePos = r.spine.position.clone();
     r.ribPos = r.ribcage.position.clone();
-    r.base = [r.spine, r.ribcage, r.neck, r.head, r.thighL, r.thighR, ...r.arms.flatMap((a) => [a.arm, a.fore, a.hand])]
+    r.legs = ['L', 'R'].map((k) => ({ thigh: n(`thigh_DEF_${k}`), shin: n(`shin_DEF_${k}`), foot: n(`foot_DEF_${k}`), side: k === 'L' ? 1 : -1 }));
+    const legsOk = r.legs.every((g) => g.thigh && g.shin && g.foot);
+    if (!legsOk) r.legs = [];
+    r.base = [r.spine, r.ribcage, r.neck, r.head, r.thighL, r.thighR, ...r.legs.map((g) => g.shin), ...r.arms.flatMap((a) => [a.arm, a.fore, a.hand])]
       .map((b) => [b, b.quaternion.clone()]);
     // where each hand holds its grip in the REF pose, in the grip's own space, so it can follow the bars
     r.tilt.quaternion.identity();
@@ -1094,6 +1130,10 @@ export class Player {
       a.off = a.target.worldToLocal(a.hand.getWorldPosition(new THREE.Vector3()));
       a.rot = a.target.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(a.hand.getWorldQuaternion(new THREE.Quaternion()));
     }
+    // the pegs and shoulders, in the bike's own space (x left), for standing up and flailing
+    this.lean.updateWorldMatrix(true, false);
+    r.arms.forEach((a, i) => { a.side = i === 0 ? 1 : -1; a.shoulder = this.lean.worldToLocal(a.arm.getWorldPosition(new THREE.Vector3())); });
+    for (const g of r.legs) g.rest = this.lean.worldToLocal(g.foot.getWorldPosition(new THREE.Vector3()));
   }
 
   /**
@@ -1155,11 +1195,12 @@ export class Player {
 
     // the whole bike rolls about the tyres; a crash shakes it
     let roll = this.roll;
-    if (this.crashT > 0) roll += Math.sin(this.crashT * 30) * 0.25 * this.crashT;
+    if (this.crashT > 0) roll += Math.sin(this.crashT * 30) * 0.35 * this.crashT; // (0.25, +40%)
     this.lean.rotation.z = roll;
     const jolt = this.shiftT > 0 ? Math.sin(Math.PI * this.shiftT / SHIFT_T) : 0; // a gear change
     this.pivot.rotation.x = -this.wheelie - jolt * SHIFT_DIP; // the front kicks up as the gear bites (a dip would sink the front wheel into the road)
-    if (this.rigOk) this.ride(roll);
+    this.sprung(dt, air);
+    if (this.rigOk) this.ride(roll, dt);
 
     const step = Math.min((this.v * dt) / WHEEL_R, WHEEL_MAX_STEP);
     for (const w of this.wheels) {
@@ -1171,8 +1212,44 @@ export class Player {
     this.model.visible = this.invuln > 0 ? Math.floor(this.invuln * 12) % 2 === 0 : true;
   }
 
+  /**
+   * The rider's reactions: up on the pegs in the air, slammed down and forward on landing (harder
+   * the longer the flight), flailing off an edge, and the springs the knocks in react() set going.
+   */
+  sprung(dt, air) {
+    const R = this.rx || (this.rx = { pitch: 0, pitchV: 0, lat: 0, latV: 0, drop: 0, dropV: 0, stand: 0, flail: 0, airT: 0, clock: 0, wasAir: false });
+    if (!(dt > 0)) return;
+    const flying = air && !this.falling;
+    if (R.wasAir && !air && !R.wasFall) {
+      // touchdown: the longer the flight, the harder the slam
+      const k = Math.min(SLAM_MAX, 0.3 + R.airT);
+      R.pitchV += SLAM_PITCH * k;
+      R.dropV -= SLAM_DROP * k;
+    }
+    R.airT = flying ? R.airT + dt : 0;
+    R.wasAir = air;
+    R.wasFall = !!this.falling;
+    const standTo = flying && R.airT > STAND_AFTER ? 1 : 0;
+    R.stand += (standTo - R.stand) * Math.min(1, dt * (standTo ? 9 : 14));
+    const flailTo = this.falling ? 1 : flying && R.airT > WINDMILL ? WINDMILL_K : 0;
+    R.flail += (flailTo - R.flail) * Math.min(1, dt * (flailTo > R.flail ? 8 : 5));
+    R.clock += dt;
+    // the springs (in small steps, so a slow frame can't blow them up)
+    const k = REACT_HZ, c = 2 * REACT_DAMP * k;
+    for (let t = dt; t > 0; t -= 1 / 120) {
+      const h = Math.min(t, 1 / 120);
+      R.pitchV += (-k * k * R.pitch - c * R.pitchV) * h; R.pitch += R.pitchV * h;
+      R.latV += (-k * k * R.lat - c * R.latV) * h; R.lat += R.latV * h;
+      R.dropV += (-k * k * R.drop - c * R.dropV) * h; R.drop += R.dropV * h;
+    }
+    R.pitch = THREE.MathUtils.clamp(R.pitch, -0.5, 0.6);
+    R.lat = THREE.MathUtils.clamp(R.lat, -0.45, 0.45);
+    R.drop = THREE.MathUtils.clamp(R.drop, -0.16, 0.1);
+  }
+
   /** Pose the bike's bars and the rider's body for this lean (rad) and the bars (this.bars). */
-  ride(roll) {
+  ride(roll, dt) {
+    const R = this.rx;
     const r = this.rig;
     for (const [b, q] of r.base) b.quaternion.copy(q);
     const fold = this.headHidden ? 0.001 : 1;
@@ -1194,7 +1271,9 @@ export class Player {
     const aL = Math.abs(L);
     const speedK = Math.min(1, this.v / 30);
     // hips to the inside, a little down and forward
-    _v.set(-L * HANG, -aL * 0.05, aL * HANG_FWD + (this.braking ? 0.03 : 0));
+    // ...and up off the seat in the air, down hard on a landing
+    const lift = (R.stand * STAND_LIFT + R.drop) * own;
+    _v.set(-L * HANG, -aL * 0.05 + lift, aL * HANG_FWD + (this.braking ? 0.03 : 0) - R.stand * 0.05 * own);
     r.pelvis.position.copy(r.pelvisRest);
     r.pelvis.updateWorldMatrix(true, false);
     // where each knee sits upright, before the hips move (the thighs are back at their base pose)
@@ -1203,8 +1282,9 @@ export class Player {
     r.pelvis.position.copy(r.pelvis.parent.worldToLocal(pw));
     // upper body: into the turn, folded down at speed, braced back on the brakes, and thrown back by
     // the drive as a gear bites and as the boost fires (the hands stay on the grips, so the arms stretch)
-    const tuck = (TUCK * speedK - (this.braking ? BRAKE_BACK : 0) - (this.shiftT > 0 ? Math.sin(Math.PI * this.shiftT / SHIFT_T) * SHIFT_BACK : 0) - (this.boostLean || 0)) * own;
-    const body = roll * BODY_IN * own;
+    const tuck = (TUCK * speedK - (this.braking ? BRAKE_BACK : 0) - (this.shiftT > 0 ? Math.sin(Math.PI * this.shiftT / SHIFT_T) * SHIFT_BACK : 0) - (this.boostLean || 0)
+      + R.stand * STAND_LEAN + R.pitch - R.flail * 0.35) * own;
+    const body = (roll * BODY_IN + R.lat) * own;
     this.turnBone(r.spine, Z_AXIS, body * 0.45);
     this.turnBone(r.spine, X_AXIS, tuck * 0.5 - UPRIGHT * own * 0.5);
     this.turnBone(r.ribcage, Z_AXIS, body * 0.55);
@@ -1221,15 +1301,31 @@ export class Player {
     // back out to where it sat, clear of the tank and frame
     if (L > 0) { this.turnBone(r.thighR, Y_AXIS, -aL * KNEE_OUT); this.clearKnee(r.thighL, 1, kneeL + KNEE_GAP * aL); }
     else if (L < 0) { this.turnBone(r.thighL, Y_AXIS, aL * KNEE_OUT); this.clearKnee(r.thighR, -1, kneeR - KNEE_GAP * aL); }
-    // hands back on the grips wherever the bars and shoulders went
+    // feet back on the pegs when the hips rise or drop (or kicking about in a flail)
     this.model.updateMatrixWorld(true);
-    for (const a of r.arms) {
+    const fl = R.flail * own, w = R.clock * FLAIL_HZ * Math.PI * 2;
+    if (own && (Math.abs(lift) > 0.003 || fl > 0.01)) {
+      r.legs.forEach((g, i) => {
+        const ph = w * 1.3 + i * Math.PI;
+        _v.copy(g.rest).add(_v2.set(g.side * 0.12 * fl, (0.12 + 0.1 * Math.sin(ph)) * fl, (0.08 * Math.cos(ph) - 0.1) * fl));
+        ik2(g.thigh, g.shin, g.foot, this.lean.localToWorld(_v));
+      });
+      this.model.updateMatrixWorld(true);
+    }
+    // hands back on the grips wherever the bars and shoulders went (or off them, windmilling)
+    r.arms.forEach((a, i) => {
       const goal = a.target.localToWorld(_v.copy(a.off));
+      if (fl > 0.01) {
+        const ph = w + i * Math.PI;
+        _v2.copy(a.shoulder).add(_lr.set(a.side * 0.32, 0.38 + 0.24 * Math.sin(ph), 0.05 + 0.3 * Math.cos(ph)));
+        goal.lerp(this.lean.localToWorld(_v2), fl);
+      }
       ik2(a.arm, a.fore, a.hand, goal);
       const want = a.target.getWorldQuaternion(_q).multiply(a.rot);
       a.fore.getWorldQuaternion(_q2).invert();
-      a.hand.quaternion.copy(_q2.multiply(want));
-    }
+      _q2.multiply(want);
+      a.hand.quaternion.slerp(_q2, 1 - fl);
+    });
   }
 
   /** A direction in the bike's own space (x left, y up, z forward) as a world-space vector. */
@@ -1308,7 +1404,7 @@ export class Player {
 
   place(F) {
     this.root.position.copy(F.pos).addScaledVector(F.right, this.x);
-    this.root.position.y += this.yAir + (this.deckY || 0);
+    this.root.position.y += this.yAir + (this.deckY || 0) + Math.min(0, this.rx?.drop || 0) * SLAM_SQUAT; // the suspension squats on a hard landing
     // The light pool stays on the road under a jump and goes out with a fall. The lamp is the
     // headlight box on the fork, so it turns with the bars and tips with the lean, and its pool swings
     // where the box points. A wheelie lifts the beam off the road, sliding the pool up the road and
