@@ -109,8 +109,9 @@ const SHIFT_UP = 0.97; // share of a gear's top the bike changes up at
 const SHIFT_DOWN = 0.8; // ...and down, as a share of the gear below's top
 const SHIFT_T = 0.4; // s each change up takes: the drive cuts and the rider lurches
 const SHIFT_PULL = 0.25; // share of the acceleration left while it does
-const SHIFT_BACK = 0.45; // rad the rider is thrown back as the next gear bites (0.15, 0.18, 0.252, then harder)
-const SHIFT_SLIDE = 0.06; // m the hips slide back on the seat with it
+const SHIFT_BACK = 0.5; // rad the rider is thrown back as the next gear bites: half the boost's throw
+const SHIFT_SLIDE = 0.15; // m the hips slide back on the seat with it (half the boost's)
+const SHIFT_LAG = 0.3; // s after the change that the throw comes
 const BOOST_BACK = 1.0; // rad the boost throws the rider back, arms straight to hold on, head nearly over the package: most as it fires, then settling to BOOST_HOLD of it
 const BOOST_SLIDE = 0.3; // m the hips slide back on the seat toward the package with it
 const BOOST_HOLD = 0.4;
@@ -574,7 +575,7 @@ export class Player {
         (this.gear >= CRUISE_FROM && throttle && this.gearT >= CRUISE_SHIFT && this.v > top * SHIFT_UP))) {
       this.gear++;
       // (a sudden jump in speed, a respawn or a skipped opening, runs up through the gears unheard)
-      if (throttle && this.gearT > 0.3) { this.shiftT = SHIFT_T; this.shiftPose = SHIFT_POSE_T; this.emit('shift', { gear: this.gear }); }
+      if (throttle && this.gearT > 0.3) { this.shiftT = SHIFT_T; this.shiftWait = SHIFT_LAG; this.emit('shift', { gear: this.gear }); }
       this.gearT = 0;
     } else if (this.gear > 0 && this.v < (this.gear > CRUISE_FROM ? CRUISE_DROP * top : GEARS[this.gear - 1] * top * SHIFT_DOWN)) { this.gear--; this.gearT = 0; }
     this.gearT += dt;
@@ -1264,6 +1265,7 @@ export class Player {
     R.kick = kick;
     R.hit = Math.max(0, R.hit - dt / HIT_T);
     this.shiftPose = Math.max(0, (this.shiftPose || 0) - dt);
+    if (this.shiftWait > 0 && (this.shiftWait -= dt) <= 0) this.shiftPose = SHIFT_POSE_T; // the throw lands SHIFT_LAG after the change
     // the brakes: braced back, eased in and out
     R.brace += ((this.braking ? 1 : 0) - R.brace) * Math.min(1, dt * 8 * RIDER_PACE);
     const flying = air && !this.falling;
