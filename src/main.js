@@ -23,6 +23,7 @@ import { Net, COLORS, cleanName } from './net.js';
 import { Race, paintRider, startSpot, RIDER_HEX, COUNTDOWN, BOT_NAMES } from './race.js';
 import { Music } from './music.js';
 import { Sfx, MIX, TUNE, MIX_DEFAULT } from './sfx.js';
+import { Vista } from './vista.js';
 
 const $ = (id) => document.getElementById(id);
 const SCREENS = ['loading', 'title', 'route', 'race', 'podium', 'how', 'settings', 'camera', 'pause', 'death', 'done'];
@@ -62,7 +63,7 @@ sfx.setVolume(settings.sfx);
 const save = JSON.parse(localStorage.getItem('oddcc.save.v1') || '{"credits":0,"best":0}');
 const persist = () => localStorage.setItem('oddcc.save.v1', JSON.stringify(save));
 
-let assets, world, player, drones, hud, boostFlame, race, weather;
+let assets, world, player, drones, hud, boostFlame, race, weather, vista;
 let tunnelDark = 0; // 0 open sky .. 1 inside a tunnel or the handlebar view
 let roofK = 0; // 0 open sky .. 1 under a tunnel's roof (for its sound)
 const WET_GRIP = 0.16; // share of cornering grip lost on a soaked road
@@ -125,6 +126,9 @@ resize();
   lighting.apply(settings);
   for (const m of MATERIALS) psxMaterialTextures(m);
   await warmShaders();
+  // the start screen's live view (vista.js), set up behind the title
+  vista = new Vista({ scene, world, player, drones, weather, lighting, settings, rig, template: race.template, animations: race.animations });
+  vista.enter();
   buildSettingsUI();
   wireButtons();
   input.onPause = () => { if (state === 'play') pause(); else if (state === 'paused') resume(); };
@@ -207,6 +211,7 @@ function routeSvg(Lp) {
 }
 
 function prepareLevel(Lp, racing = false) {
+  vista.exit();
   L = Lp;
   raceMode = racing;
   world.setLevel(L);
@@ -430,6 +435,14 @@ function loop(now) {
     timeLeft: L && !raceMode && !opening && !pendingEnd ? L.timeLimit - t : null,
   });
   music.update(riding ? 'ride' : 'menu', riding ? (player.s - L.rampUpS) / (L.exitS - L.rampUpS) : 0, state === 'paused');
+  // the title and the settings opened from it sit over the start screen's live view
+  if (menuView()) {
+    if (!vista.on) vista.enter();
+    vista.update(dt);
+    psx.overlayOn = false;
+    psx.render(scene, rig.cam);
+    return;
+  }
   if (!L || !['play', 'paused', 'dead', 'done'].includes(state)) return;
 
   if (state === 'play') step(dt);
@@ -832,14 +845,15 @@ function wireButtons() {
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); rideRoute(); }
   });
   $('btn-how').onclick = () => show('how');
-  $('btn-settings').onclick = () => { settingsBack = 'title'; show('settings'); };
+  // over the live view the settings are see-through, a preview of the light and weather they set
+  $('btn-settings').onclick = () => { settingsBack = 'title'; $('screen-settings').classList.add('live'); show('settings'); };
   document.querySelectorAll('.screen .back').forEach((b) => (b.onclick = () => {
     if (settingsBack === 'pause' && !$('screen-settings').classList.contains('hidden')) { settingsBack = 'title'; show('pause'); return; }
     show('title');
   }));
   $('pause-btn').onclick = pause;
   $('btn-resume').onclick = resume;
-  $('btn-pause-settings').onclick = () => { settingsBack = 'pause'; show('settings'); };
+  $('btn-pause-settings').onclick = () => { settingsBack = 'pause'; $('screen-settings').classList.remove('live'); show('settings'); };
   $('btn-pause-camera').onclick = () => show('camera');
   $('cam-done').onclick = () => show('pause');
   $('btn-quit').onclick = () => {
@@ -852,6 +866,13 @@ function wireButtons() {
   $('btn-next').onclick = () => openRoutes(level + 1);
 }
 let settingsBack = 'title';
+
+/** Whether the start screen's live view is showing: the title, or the settings and how-to opened from it. */
+function menuView() {
+  if (!vista || ['play', 'paused', 'dead', 'done', 'loadingRoute'].includes(state)) return false;
+  const up = (n) => !$(`screen-${n}`).classList.contains('hidden');
+  return up('title') || (settingsBack === 'title' && (up('settings') || up('how')));
+}
 
 /** Switch the whole PS1 look on or off (the ` key, or PS1 in the settings), for a before and after. */
 function setPsx(on) {
@@ -1144,4 +1165,4 @@ function makeGrain() {
 }
 
 // debug handle
-window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, get world() { return world; }, toonUniforms, scene, rig, settings, lighting, music, sfx, get weather() { return weather; }, get hud() { return hud; }, get race() { return race; }, get net() { return net; } };
+window.oddcc = { get L() { return L; }, get player() { return player; }, get drones() { return drones; }, get world() { return world; }, toonUniforms, scene, rig, settings, lighting, music, sfx, get weather() { return weather; }, get hud() { return hud; }, get race() { return race; }, get net() { return net; }, get vista() { return vista; } };
