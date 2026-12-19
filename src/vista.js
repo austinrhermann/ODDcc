@@ -1,6 +1,6 @@
 // The start screen's live view: a still camera low on the shoulder of a fixed route, looking down the
 // freeway into the city (option A of the start-screen previews). Storms roll through faster than on a
-// ride, drones patrol the sky, and now and then a rider or a pack blasts past. It draws with the
+// ride, drones patrol the sky, and now and then the courier blasts past. It draws with the
 // player's own lighting and weather settings, so the settings panel over it is a live preview.
 import * as THREE from 'three';
 import { generateLevel, frameAt } from './track.js';
@@ -12,8 +12,8 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 // the route the view stands on: level 4, seed 1234, route A, a long straight running into a bend
 const ROUTE = { level: 4, seed: 1234, tier: 0 };
 // the camera, in track space: s m along the road, x as a share of the half-width (-1 the left barrier), y m up
-const CAM = { s: 610, x: -0.8, y: 2.4 };
-const LOOK = { s: 800, x: 0.3, y: 4 };
+const CAM = { s: 610, x: -0.8, y: 6 };
+const LOOK = { s: 800, x: 0.3, y: 0 }; // a little below the camera: it tilts down onto the road
 const FOV = 36; // deg, a long lens: the road stacks up toward the city
 const PARK_S = 660; // m: the courier waits here, out of sight, so the world streams in around the view
 const STORM_PACE = 3; // the storm cycle runs this many times faster than on a ride (~2.3 min round)
@@ -28,13 +28,13 @@ const PATROLS = [
 ];
 const BOB = 1.2; // m the drones rise and fall as they fly
 
-// riders passing: one to three at a time, every RIDER_GAP s, from just behind the camera to out of sight
+// riders passing: the courier (yellow) alone, every RIDER_GAP s, from just behind the camera to out of sight
 const RIDER_GAP = [5, 14]; // s between packs
 const RIDER_FROM = 25; // m behind the camera they start (off screen)
 const RIDER_TO = 420; // m ahead of the camera where they're gone into the haze
 const RIDER_PACE = [0.85, 1.05]; // their speed, as a share of the route's top speed
 const RIDER_SPACING = [6, 14]; // m between riders in a pack
-const RIDER_COLORS = ['yellow', 'blue', 'orange'];
+const RIDER_COLORS = ['yellow'];
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
