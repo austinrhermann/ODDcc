@@ -24,9 +24,10 @@ import { Race, paintRider, startSpot, RIDER_HEX, COUNTDOWN, BOT_NAMES } from './
 import { Music } from './music.js';
 import { Sfx, MIX, TUNE, MIX_DEFAULT } from './sfx.js';
 import { Vista } from './vista.js';
+import { deliveryScore, fetchBoard, submitScore, BOARD_SIZE } from './score.js';
 
 const $ = (id) => document.getElementById(id);
-const SCREENS = ['loading', 'title', 'route', 'race', 'podium', 'how', 'settings', 'camera', 'pause', 'death', 'done'];
+const SCREENS = ['loading', 'title', 'route', 'race', 'podium', 'board', 'how', 'settings', 'camera', 'pause', 'death', 'done'];
 function show(name) {
   for (const s of SCREENS) $(`screen-${s}`).classList.toggle('hidden', s !== name);
 }
@@ -212,6 +213,8 @@ function routeSvg(Lp) {
 
 function prepareLevel(Lp, racing = false) {
   vista.exit();
+  pendingScore = null; // an unsent run is let go once the next one starts
+  racePosted = false;
   L = Lp;
   raceMode = racing;
   world.setLevel(L);
@@ -374,19 +377,11 @@ function finishEnd() {
   }
   if (pendingEnd === 'done') {
     const remaining = Math.max(0, L.timeLimit - t);
-    const rivalDone = !!drones.rival?.won;
-    const base = 100 + L.level * 40;
-    const timeBonus = Math.round(remaining * 4);
-    const tip = rivalDone ? 0 : 150 + L.level * 25;
-    const total = base + timeBonus + tip;
-    save.credits += total;
+    const sc = deliveryScore(L, remaining, !!drones.rival?.won);
     save.best = Math.max(save.best, level);
     persist();
-    $('done-stats').innerHTML = [
-      ['Delivery fee', base], ['Time left ' + fmtTime(remaining), timeBonus],
-      [rivalDone ? 'Rival drone got there first' : 'Beat the 0-MEGA drone', tip],
-    ].map(([k, v]) => `<span class="mega-run">${megaWords(k)}</span><span class="mega-run">${megaWords(`${v >= 0 ? '+' : ''}${v}`)}</span>`).join('') +
-      `<span class="mega-run total">${megaWords('Paid')}</span><span class="mega-run total">${megaWords(`${total} cr`)}</span>`;
+    $('done-stats').innerHTML = scoreRows(sc);
+    pendingScore = { score: sc.total, mode: 'D', route: 'ABC'[L.tier ?? 0] };
     show('done');
     sfx.cue('payout');
     state = 'done';
@@ -780,11 +775,65 @@ function leaveRace() {
   show('title');
 }
 
+/** A score's lines and total for the done and podium screens, in the 0-MEGA hand. */
+function scoreRows(sc) {
+  const row = (k, v, cls = '') => `<span class="mega-run ${cls}">${megaWords(k)}</span><span class="mega-run ${cls}${v < 0 ? ' lost' : ''}">${megaWords(`${v >= 0 ? '+' : ''}${v}`)}</span>`;
+  return sc.rows.map(([k, v]) => row(k, v)).join('') +
+    (sc.mult > 1 ? `<span class="mega-run">${megaWords('Route bonus')}</span><span class="mega-run">${megaWords(`x${sc.mult}`)}</span>` : '') +
+    `<span class="mega-run total">${megaWords('Points')}</span><span class="mega-run total">${megaWords(String(sc.total))}</span>`;
+}
+
+// ---------------- leaderboard ----------------
+// One board for everyone (api/scores.js): every delivery and race lands there under the name typed
+// in, ranked by points. The last run waits in pendingScore until it's sent (once).
+let pendingScore = null;
+let racePosted = false; // this race's run has gone to the board
+let boardBack = 'title';
+async function openBoard(back) {
+  boardBack = back;
+  $('screen-board').classList.toggle('dim', back === 'title'); // from the title, the live view shows through
+  show('board');
+  const entry = $('board-entry');
+  entry.classList.toggle('hidden', !pendingScore);
+  if (pendingScore) {
+    setMega($('board-mine'), `${pendingScore.route} ${pendingScore.mode === 'R' ? 'RACE' : 'DELIVERY'}  ${pendingScore.score}`);
+    $('board-name').value = rider.name === 'RIDER' ? '' : rider.name;
+    $('btn-board-send').disabled = false;
+  }
+  drawBoard(await fetchBoard());
+}
+function drawBoard(top, mine = -1) {
+  const list = $('board-list');
+  if (!top) { list.innerHTML = `<div class="board-row wait"><span class="mega-run">${megaWords('No signal')}</span></div>`; return; }
+  if (!top.length) { list.innerHTML = `<div class="board-row wait"><span class="mega-run">${megaWords('No runs yet')}</span></div>`; return; }
+  list.innerHTML = top.slice(0, BOARD_SIZE).map((q, i) => `<div class="board-row${i === mine ? ' mine' : ''}">
+    <span class="rank mega-run">${megaWords(String(i + 1))}</span>
+    <span class="name mega-run">${megaWords(q.name)}</span>
+    <span class="kind mega-run">${megaWords(`${q.route} ${q.mode === 'R' ? 'RACE' : 'DEL'}`)}</span>
+    <span class="pts mega-run">${megaWords(String(q.score))}</span>
+  </div>`).join('');
+}
+async function sendScore() {
+  if (!pendingScore) return;
+  const name = cleanName($('board-name').value);
+  rider.name = name;
+  saveRider();
+  $('btn-board-send').disabled = true;
+  const rank = await submitScore({ name, ...pendingScore });
+  if (rank === null) { $('btn-board-send').disabled = false; setMega($('board-mine'), 'No signal, try again'); return; }
+  if (pendingScore.mode === 'R') racePosted = true;
+  pendingScore = null;
+  $('board-entry').classList.add('hidden');
+  drawBoard(await fetchBoard(), rank - 1);
+}
+
 function showPodium() {
   state = 'podium';
   show('podium');
   const PLACE = ['1ST', '2ND', '3RD'];
   const rows = race.standings();
+  const me = rows.find((q) => q.id === net?.id);
+  if (me && !racePosted) pendingScore = { score: me.pts, mode: 'R', route: 'ABC'[L.tier ?? 0] };
   for (const p of race.players || []) if (!rows.some((q) => q.id === p.id)) rows.push({ id: p.id, wait: true });
   $('podium-list').innerHTML = rows.slice(0, 3).map((q, i) => `<div class="podium-row${q.wait ? ' wait' : ''}">
     <span class="place mega-run">${megaWords(q.wait ? '-' : PLACE[i])}</span>
@@ -864,6 +913,12 @@ function wireButtons() {
   $('btn-retry').onclick = () => openRoutes(level);
   $('btn-death-title').onclick = () => { state = 'title'; show('title'); };
   $('btn-next').onclick = () => openRoutes(level + 1);
+  $('btn-scores').onclick = () => openBoard('title');
+  $('btn-done-board').onclick = () => openBoard('done');
+  $('btn-podium-board').onclick = () => openBoard('podium');
+  $('btn-board-back').onclick = () => show(boardBack);
+  $('btn-board-send').onclick = sendScore;
+  $('board-name').onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') sendScore(); };
 }
 let settingsBack = 'title';
 
@@ -871,7 +926,7 @@ let settingsBack = 'title';
 function menuView() {
   if (!vista || ['play', 'paused', 'dead', 'done', 'loadingRoute'].includes(state)) return false;
   const up = (n) => !$(`screen-${n}`).classList.contains('hidden');
-  return up('title') || (settingsBack === 'title' && (up('settings') || up('how')));
+  return up('title') || (boardBack === 'title' && up('board')) || (settingsBack === 'title' && (up('settings') || up('how')));
 }
 
 /** Switch the whole PS1 look on or off (the ` key, or PS1 in the settings), for a before and after. */

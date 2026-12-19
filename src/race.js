@@ -3,6 +3,7 @@
 // reports. Riders bash each other: each browser shoves its own bike away from the others it
 // touches, harder the faster the other one came at it sideways, so a deliberate swerve into a
 // rider throws them off the line, into a wall, or through a gap in the barrier.
+import { raceScore } from './score.js';
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { frameAt, gapSpan, edgeBite } from './track.js';
@@ -40,8 +41,6 @@ const START_X = 2.4; // m between starting slots, across
 export const COUNTDOWN = 3; // s of 3-2-1 at the line
 // points: by finishing place, less a big penalty for crossing the line without the package (a thief
 // got away with it), so a rider who kept theirs can rank above a faster one who didn't
-const PLACE_PTS = [100, 70, 50];
-const NO_PACKAGE = 60;
 // bots: riders the host's browser drives, so one person can race two others. Each has a skill
 // (how sharp its line and how well it times its boosts) and rides the real bike physics
 export const BOT_NAMES = ['VEX', 'ZIG', 'NOVA', 'RUST', 'KITE', 'JUNO'];
@@ -479,10 +478,10 @@ export class Race {
     else this.net.send({ t: 'fin', time, pkg });
   }
 
-  /** Finishers ranked by points (place points, less the no-package penalty), then by time. */
+  /** Finishers ranked by points (score.js: time left, place, less the fine for a lost package), then by time. */
   standings() {
     return this.order
-      .map((o, i) => ({ ...o, pts: PLACE_PTS[i] - (o.pkg === false ? NO_PACKAGE : 0) }))
+      .map((o, i) => ({ ...o, pts: raceScore(this.L, o.time, i, o.pkg).total }))
       .sort((a, b) => b.pts - a.pts || a.time - b.time);
   }
 

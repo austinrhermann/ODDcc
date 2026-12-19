@@ -223,9 +223,9 @@ button:hover { filter: brightness(1.1); }
 .lobby { gap: 1.2dvh; }
 .lobby .gps-title { padding-bottom: 0; }
 .lobby-me { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: center; }
-#race-name { width: 12ch; font: 700 clamp(20px, 3.6dvh, 30px)/1 inherit; letter-spacing: .18em; text-transform: uppercase; color: var(--ylw);
+#race-name, #board-name { width: 12ch; font: 700 clamp(20px, 3.6dvh, 30px)/1 inherit; letter-spacing: .18em; text-transform: uppercase; color: var(--ylw);
   background: transparent; border: 2px solid var(--blue); padding: .35em .5em; outline: none; user-select: text; -webkit-user-select: text; touch-action: manipulation; }
-#race-name:focus { border-color: var(--ylw); }
+#race-name:focus, #board-name:focus { border-color: var(--ylw); }
 .riders { display: flex; gap: 8px; }
 .rider { width: clamp(64px, 12dvh, 110px); aspect-ratio: 1; padding: 0; border: 2px solid var(--blue); background: #000; opacity: .55; }
 .rider canvas { width: 100%; height: 100%; display: block; }
@@ -346,3 +346,19 @@ button:hover { filter: brightness(1.1); }
 .mix-rows button { padding: 0 !important; min-width: 0 !important; height: 18px; font-size: 10px !important; margin: 0 !important; }
 .mixer .readout { font-size: 10px; max-height: 60px; overflow: auto; word-break: break-all; }
 @media (pointer: coarse) { .desk-only, .mixer { display: none !important; } }
+
+/* ---------- leaderboard ---------- */
+.gps-screen.dim { background: rgba(0,0,0,.55); }
+.board { gap: 1.4dvh; }
+.board-entry { display: flex; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap; color: var(--ylw); }
+.board-mine { font-size: clamp(18px, 3.4dvh, 28px); }
+.board-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: .9dvh; padding: 1dvh 4%;
+  border-top: 2px solid var(--blue); border-bottom: 2px solid var(--blue); color: var(--ylw); }
+.board-row { display: flex; align-items: center; gap: 4%; font-size: clamp(16px, 3.4dvh, 30px); }
+.board-row .rank { width: 2.2em; }
+.board-row .name { flex: 1; }
+.board-row .kind { font-size: .7em; opacity: .75; }
+.board-row .pts { width: 5em; text-align: right; color: var(--acid); }
+.board-row.mine { background: rgba(212,226,28,.18); }
+.board-row.wait { opacity: .5; justify-content: center; }
+#done-stats .lost { color: #ff5a36; }

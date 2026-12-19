@@ -51,6 +51,7 @@
       <div class="start-menu">
         <button id="btn-start" class="gps-btn go" data-mega="DELIVERY"></button>
         <button id="btn-race" class="gps-btn go" data-mega="RACE"></button>
+        <button id="btn-scores" class="gps-btn" data-mega="SCORES"></button>
         <button id="btn-settings" class="gps-btn" data-mega="SETTINGS"></button>
       </div>
     </div>
@@ -195,7 +196,24 @@
       <div class="podium-list" id="podium-list"></div>
       <div class="gps-foot">
         <button class="gps-btn" id="btn-podium-title" data-mega="TITLE"></button>
+        <button class="gps-btn" id="btn-podium-board" data-mega="SCORES"></button>
         <button class="gps-btn go" id="btn-podium-again" data-mega="LOBBY"></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- the one leaderboard everyone's runs go to (src/score.js, api/scores.js) -->
+  <section id="screen-board" class="screen gps-screen hidden">
+    <div class="gps board">
+      <h2 class="gps-title" data-mega="SCORES"></h2>
+      <div class="board-entry hidden" id="board-entry">
+        <span id="board-mine" class="board-mine"></span>
+        <input id="board-name" data-raw maxlength="10" placeholder="NAME" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Your name" />
+        <button class="gps-btn go" id="btn-board-send" data-mega="SEND"></button>
+      </div>
+      <div class="board-list" id="board-list"></div>
+      <div class="gps-foot">
+        <button class="gps-btn" id="btn-board-back" data-mega="BACK"></button>
       </div>
     </div>
   </section>
@@ -205,7 +223,8 @@
       <p class="small">DELIVERED</p>
       <h2 id="done-title">Exit 26 — Grand Blvd</h2>
       <div id="done-stats"></div>
-      <button id="btn-next" class="primary">Take the on-ramp</button>
+      <button id="btn-done-board" class="primary">Post score</button>
+      <button id="btn-next">Take the on-ramp</button>
     </div>
   </section>
 
