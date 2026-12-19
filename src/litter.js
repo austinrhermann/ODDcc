@@ -20,6 +20,10 @@ const LITTER_TRASH = 32;
 const LITTER_RUBBLE = 55;
 const LITTER_DENSITY = 0.8; // scales how many heaps of every kind there are
 const LITTER_SCALE = 1.15; // every piece is built this much larger (hit radius and stacking follow)
+// these are built this much larger again (the owner's pick from the litter lineup)
+const GROW = 1.3;
+const GROWN = new Set(['brick', 'jerry', 'cone', 'drum', 'drumUp', 'can', 'bottle', 'bucket',
+  'skull', 'ribs', 'pelvis', 'spine', 'femur', 'shin', 'arm', 'forearm']);
 const MAX_PIECES = 12000; // instances the one BatchedMesh holds
 // Only pieces this close are drawn (m ahead of and behind the bike): past that they're specks in
 // the haze, and on a phone every triangle counts (each piece draws in the sun and headlight shadows too)
@@ -501,12 +505,6 @@ function crate() {
   return merge(parts);
 }
 
-function pallet() {
-  const parts = [];
-  for (let i = 0; i < 5; i++) parts.push(part(jitter(new THREE.BoxGeometry(0.17, 0.025, 1.0).translate(-0.48 + i * 0.24, 0.06, 0), 0.01, 42 + i), 'wood'));
-  for (const x of [-0.5, 0, 0.5]) parts.push(part(new THREE.BoxGeometry(0.1, 0.09, 1.0).translate(x, 0, 0), 'wood'));
-  return merge(parts);
-}
 
 /** An oil drum, dented and rusting through; up = standing on end. */
 function drum(up) {
@@ -516,12 +514,6 @@ function drum(up) {
   return up ? g : g.rotateZ(Math.PI / 2);
 }
 
-function mattress() {
-  const g = new THREE.BoxGeometry(1.85, 0.2, 0.9, 8, 1, 4);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) + Math.sin(p.getX(i) * 1.7 + 0.5) * 0.06);
-  return part(jitter(g, 0.03, 46), 'mattress');
-}
 
 function cone() {
   return merge([part(jitter(new THREE.ConeGeometry(0.15, 0.48, 8, 1).translate(0, 0.26, 0), 0.01, 47), 'cone'), part(new THREE.BoxGeometry(0.36, 0.04, 0.36).translate(0, 0.02, 0), 'rubber')]);
@@ -536,9 +528,6 @@ function bucket() {
   return part(jitter(new THREE.LatheGeometry(pts, 9), 0.008, 50), 'plastic');
 }
 
-function cooler() {
-  return merge([part(jitter(new THREE.BoxGeometry(0.6, 0.34, 0.38), 0.015, 51), 'plastic'), part(new THREE.BoxGeometry(0.62, 0.07, 0.4).translate(0, 0.2, 0), 'drum')]);
-}
 
 function jerrycan() {
   return merge([part(jitter(new THREE.BoxGeometry(0.2, 0.46, 0.36), 0.012, 52), 'rust'), part(new THREE.BoxGeometry(0.06, 0.06, 0.2).translate(0, 0.26, -0.04), 'rust')]);
@@ -568,9 +557,6 @@ function courierBag() {
   ]);
 }
 
-function bodybag() {
-  return part(jitter(new THREE.CapsuleGeometry(0.22, 1.25, 3, 8).rotateX(Math.PI / 2).scale(1.15, 0.65, 1), 0.04, 57), 'tarp');
-}
 
 function spine() {
   const parts = [];
@@ -588,18 +574,17 @@ const PIECES = {
   femur: [() => longBone(0.45 * B, 0.05 * B, 1), 'bone'], shin: [() => longBone(0.4 * B, 0.042 * B, 2), 'bone'],
   arm: [() => longBone(0.3 * B, 0.036 * B, 3), 'bone'], forearm: [() => longBone(0.26 * B, 0.03 * B, 4), 'bone'],
   cap: [cap, 'paper'], jacket: [() => sheet(1.0, 0.85, 6, 5, 0.05, 'cloth', 11), 'paper'],
-  rag: [() => sheet(0.75, 0.6, 4, 4, 0.04, 'rag', 12), 'paper'], news: [() => sheet(0.66, 0.5, 3, 3, 0.025, 'news', 13), 'paper'],
-  paper: [() => part(jitter(new THREE.IcosahedronGeometry(0.12, 1), 0.05, 14), 'paper'), 'light'],
+  news: [() => sheet(0.66, 0.5, 3, 3, 0.025, 'news', 13), 'paper'],
   can: [() => part(jitter(new THREE.CylinderGeometry(0.07, 0.07, 0.25, 8, 1).rotateZ(Math.PI / 2), 0.02, 15), 'can'), 'light'],
-  bottle: [bottle, 'light'], bag: [() => bag(0.32, 'bag', 16), 'soft'], sack: [() => bag(0.24, 'sack', 17), 'soft'],
+  bottle: [bottle, 'light'], bag: [() => bag(0.32, 'bag', 16), 'soft'],
   box: [box, 'light'], suitcase: [suitcase, 'heavy'], tire: [tire, 'rubber'],
   conc: [() => chunk(0.36, 'conc', 18), 'heavy'], conc2: [() => chunk(0.27, 'concDk', 19, 0.7), 'heavy'],
   asph: [() => part(jitter(new THREE.BoxGeometry(1.05, 0.1, 0.72, 3, 1, 2), 0.06, 20, 0.02), 'asph'), 'heavy'],
   brick: [() => part(jitter(new THREE.BoxGeometry(0.34, 0.12, 0.17), 0.015, 22), 'brick'), 'heavy'],
   rebar: [rebar, 'heavy'], rubble: [rubble, 'heavy'],
-  crate: [crate, 'heavy'], pallet: [pallet, 'heavy'], drum: [() => drum(false), 'heavy'], drumUp: [() => drum(true), 'heavy'],
-  mattress: [mattress, 'soft'], cone: [cone, 'light'], tv: [tv, 'heavy'], bucket: [bucket, 'light'], cooler: [cooler, 'light'],
-  jerry: [jerrycan, 'light'], helmet: [helmet, 'light'], boot: [boot, 'soft'], cbag: [courierBag, 'soft'], bodybag: [bodybag, 'soft'],
+  crate: [crate, 'heavy'], drum: [() => drum(false), 'heavy'], drumUp: [() => drum(true), 'heavy'],
+  cone: [cone, 'light'], tv: [tv, 'heavy'], bucket: [bucket, 'light'],
+  jerry: [jerrycan, 'light'], helmet: [helmet, 'light'], boot: [boot, 'soft'], cbag: [courierBag, 'soft'],
   spine: [spine, 'bone'],
 };
 
@@ -613,12 +598,12 @@ const SKELETON = [
 const LOOSE_BONES = ['skull', 'skull', 'femur', 'femur', 'shin', 'shin', 'arm', 'forearm', 'pelvis', 'ribs', 'spine', 'helmet', 'boot'];
 // a heap of the dead: bones over the bulk of body bags, couriers' bags and whatever they fell on
 const BONE_PILE = ['skull', 'skull', 'skull', 'femur', 'femur', 'femur', 'shin', 'shin', 'arm', 'arm', 'forearm', 'forearm', 'pelvis', 'pelvis', 'ribs', 'ribs', 'ribs', 'spine', 'spine', 'helmet', 'helmet', 'boot', 'jacket'];
-const BONE_BULK = ['bodybag', 'bodybag', 'bodybag', 'bodybag', 'cbag', 'crate', 'tire', 'pallet'];
+const BONE_BULK = ['cbag', 'cbag', 'crate', 'tire'];
 const TRASH = [
-  'bag', 'bag', 'bag', 'bag', 'sack', 'sack', 'box', 'box', 'box', 'suitcase', 'tire', 'tire', 'crate', 'crate', 'crate', 'pallet', 'drum', 'drumUp', 'drumUp',
-  'mattress', 'cone', 'tv', 'tv', 'bucket', 'cooler', 'jerry', 'news', 'paper', 'can', 'can', 'bottle', 'rag', 'jacket',
+  'bag', 'bag', 'bag', 'bag', 'box', 'box', 'box', 'suitcase', 'tire', 'tire', 'crate', 'crate', 'crate', 'drum', 'drumUp', 'drumUp',
+  'cone', 'tv', 'tv', 'bucket', 'jerry', 'news', 'can', 'can', 'bottle', 'jacket',
 ];
-const SMALL_TRASH = ['news', 'paper', 'can', 'can', 'bottle', 'bag', 'sack', 'box', 'rag', 'tire', 'cone', 'bucket', 'jerry', 'crate', 'drumUp', 'tv'];
+const SMALL_TRASH = ['news', 'can', 'can', 'bottle', 'bag', 'box', 'tire', 'cone', 'bucket', 'jerry', 'crate', 'drumUp', 'tv'];
 const RUBBLE = ['conc', 'conc', 'conc2', 'conc2', 'asph', 'brick', 'brick', 'rebar', 'rubble', 'rubble'];
 
 export class Litter {
@@ -627,7 +612,7 @@ export class Litter {
     toonify(mat, { weather: false }); // pieces fly about; world-space moss would swim over them
     this.mat = mat;
     this.geos = {};
-    const built = Object.entries(PIECES).map(([name, [make]]) => [name, make().scale(LITTER_SCALE, LITTER_SCALE, LITTER_SCALE)]);
+    const built = Object.entries(PIECES).map(([name, [make]]) => { const k = LITTER_SCALE * (GROWN.has(name) ? GROW : 1); return [name, make().scale(k, k, k)]; });
     const verts = built.reduce((n, [, g]) => n + g.attributes.position.count, 0);
     this.mesh = new THREE.BatchedMesh(MAX_PIECES, verts, 0, mat);
     for (const [name, g] of built) {
@@ -703,7 +688,7 @@ export class Litter {
       const cy = Math.cos(yaw), sy = Math.sin(yaw);
       for (const [n, u, v, turn] of SKELETON) {
         if (R() < mess * 0.35) continue; // carried off
-        const du = u * B * LITTER_SCALE + rand(-1, 1) * mess * 0.3, dv = v * B * LITTER_SCALE + rand(-1, 1) * mess * 0.3;
+        const du = u * B * LITTER_SCALE * GROW + rand(-1, 1) * mess * 0.3, dv = v * B * LITTER_SCALE * GROW + rand(-1, 1) * mess * 0.3; // laid out for the grown bones
         // some died in their helmets, some with the bag still on
         const name = n === 'cap' && R() < 0.5 ? 'helmet' : n;
         put(name, s + du * sy + dv * cy, x + du * cy - dv * sy, yaw + turn + rand(-1, 1) * mess * 0.6);
@@ -763,13 +748,13 @@ export class Litter {
           skeleton(b.s + Math.sin(a) * d, b.x + Math.cos(a) * d, R() * 6.28, rand(0.1, 0.6));
         }
         heap(b.s, b.x, 1.6, [...names(int(6, 9), BONE_BULK), ...names(int(36, 50), BONE_PILE)], 4, 0.45, 0.85);
-        heap(b.s, b.x, 3.2, names(int(2, 4), ['cap', 'jacket', 'rag', 'helmet', 'boot']));
+        heap(b.s, b.x, 3.2, names(int(2, 4), ['cap', 'jacket', 'helmet', 'boot']));
       }
       // trash
       const t = find(S0 + span * (i + 0.55), S0 + span * (i + 0.95), 3.5);
       if (t) {
         heap(t.s, t.x, 2.6, names(int(34, 50), TRASH), 4);
-        heap(t.s, t.x, 4, names(int(5, 9), ['news', 'paper', 'can', 'bottle', 'cone', 'bucket']));
+        heap(t.s, t.x, 4, names(int(5, 9), ['news', 'can', 'bottle', 'cone', 'bucket']));
       }
     }
     // and small bundles all along the route between them

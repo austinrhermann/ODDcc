@@ -415,7 +415,7 @@ function make() {
 const DEBRIS = {
   skull: 'bone', ribs: 'bone', pelvis: 'bone', femur: 'bone', shin: 'bone', arm: 'bone', forearm: 'bone', spine: 'bone',
   bottle: 'glass', can: 'tin', drum: 'tin', drumUp: 'tin', rebar: 'tin',
-  crate: 'wood', pallet: 'wood', box: 'wood',
+  crate: 'wood', box: 'wood',
   conc: 'rock', conc2: 'rock', asph: 'rock', brick: 'rock', rubble: 'rock',
 };
 
