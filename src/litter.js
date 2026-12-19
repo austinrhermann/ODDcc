@@ -22,6 +22,9 @@ const LITTER_DENSITY = 0.8; // scales how many heaps of every kind there are
 const LITTER_SCALE = 1.15; // every piece is built this much larger (hit radius and stacking follow)
 // these are built this much larger again (the owner's pick from the litter lineup)
 const GROW = 1.3;
+// big piles of the dead: a heap's radius m and how many bones go on it; and the small piles between
+const BONE_HEAP_R = 2.2, BONE_HEAP_N = [70, 95];
+const BONE_PILE_N = [10, 16];
 const GROWN = new Set(['brick', 'jerry', 'cone', 'drum', 'drumUp', 'can', 'bottle', 'bucket',
   'skull', 'ribs', 'pelvis', 'spine', 'femur', 'shin', 'arm', 'forearm']);
 const MAX_PIECES = 12000; // instances the one BatchedMesh holds
@@ -688,7 +691,7 @@ export class Litter {
       const cy = Math.cos(yaw), sy = Math.sin(yaw);
       for (const [n, u, v, turn] of SKELETON) {
         if (R() < mess * 0.35) continue; // carried off
-        const du = u * B * LITTER_SCALE * GROW + rand(-1, 1) * mess * 0.3, dv = v * B * LITTER_SCALE * GROW + rand(-1, 1) * mess * 0.3; // laid out for the grown bones
+        const du = u * B * LITTER_SCALE + rand(-1, 1) * mess * 0.3, dv = v * B * LITTER_SCALE + rand(-1, 1) * mess * 0.3; // the grown bones overlap: heaped, not laid out
         // some died in their helmets, some with the bag still on
         const name = n === 'cap' && R() < 0.5 ? 'helmet' : n;
         put(name, s + du * sy + dv * cy, x + du * cy - dv * sy, yaw + turn + rand(-1, 1) * mess * 0.6);
@@ -747,7 +750,7 @@ export class Litter {
           const a = R() * 6.28, d = rand(0.8, 2.8);
           skeleton(b.s + Math.sin(a) * d, b.x + Math.cos(a) * d, R() * 6.28, rand(0.1, 0.6));
         }
-        heap(b.s, b.x, 1.6, [...names(int(6, 9), BONE_BULK), ...names(int(36, 50), BONE_PILE)], 4, 0.45, 0.85);
+        heap(b.s, b.x, BONE_HEAP_R, [...names(int(6, 9), BONE_BULK), ...names(int(...BONE_HEAP_N), BONE_PILE)], 5, 0.45, 0.85);
         heap(b.s, b.x, 3.2, names(int(2, 4), ['cap', 'jacket', 'helmet', 'boot']));
       }
       // trash
@@ -763,7 +766,7 @@ export class Litter {
       const p = find(S0, S1, 1.6);
       if (!p) continue;
       if (R() < 0.65) skeleton(p.s, p.x, R() * 6.28, rand(0, 0.5));
-      else heap(p.s, p.x, 1.1, names(int(5, 9), LOOSE_BONES), 2);
+      else heap(p.s, p.x, 1.3, names(int(...BONE_PILE_N), LOOSE_BONES), 3);
     }
     for (let i = per(LITTER_TRASH); i > 0; i--) {
       const p = find(S0, S1, 1.3);
