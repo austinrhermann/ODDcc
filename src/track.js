@@ -23,8 +23,8 @@ const CROSS_WIDE_ADD = [3, 4];
 const CROSS_HUGE = 0.18, CROSS_HUGE_ADD = [8, 13];
 const crossAdd = (r) => { const k = r(); return k < CROSS_HUGE ? r.int(...CROSS_HUGE_ADD) : k < CROSS_HUGE + CROSS_WIDE ? r.int(...CROSS_WIDE_ADD) : 0; };
 const IX_PER_ROUTE = 1, IX_PAD = 60; // m of plain straight past each end
-const IX_SWAY = [0.05, 0.09]; // rad: the route weaves this far off straight through an interchange (and back)
-const IX_SWELL = [1.5, 3]; // m: and rises and dips this much
+const IX_SWAY = [0.15, 0.24]; // rad: the route weaves this far off straight through an interchange (and back)
+const IX_SWELL = [4.5, 8]; // m: and rises and dips this much
 const IX_EASE = 150; // m over which the hills level out to run flat through an interchange
 const RAMP_SHARE = 0.55; // jump ramps on the freeway, against the first tuning (about 40% fewer, once their spots are cleared)
 const OPEN_GAP = 0.85; // spacing between hazards on open road, against the first tuning (more wrecks)
@@ -59,7 +59,7 @@ const FLOOD_HIGH = 0.35; // share of flooded districts where the water stands al
 const FLOOD_GAP = 2.6; // m kept between the high water and the lowest road over it (the deck is 1.9 deep)
 const KICK_KEEP = 0.4; // share of the side decks' kicker ramps kept (60% fewer than at first)
 
-const SPEED = 1.045; // scales every top speed (was 1.2; cut 20%, then 10% more, then 10% back up, then 10% more)
+const SPEED = 1.15; // scales every top speed (was 1.2; cut 20%, then 10% more, then 10% back up, then 10% more, then 10% more)
 const BOOST_TOP = 1.7; // boost top speed over cruising top speed (was 2; cut 15%)
 // Hills: the freeway rises and dips in long, gentle waves, more on later routes and harder tiers.
 // HILL_A m of rise per level step from HILL_A0 (and HILL_TIER more per tier), up to HILL_MAX;
@@ -90,7 +90,7 @@ const ROUTE_LEN = 0.7; // scales how many turns and tunnels a route has, so its 
 const TIERS = [
   { ang: [22, 62], radius: [95, 210], sBend: 0, lanes: { 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }, spacing: 1.7, holes: 0.5, crowd: 0.35, slack: 0, len: 1 },
   { ang: [22, 62], radius: [95, 210], sBend: 0, lanes: { 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }, spacing: 1, slack: 0, len: 1.33 },
-  { ang: [35, 85], radius: [55, 120], sBend: 0.3, lanes: { 2: 4, 3: 4, 4: 2, 5: 1 }, spacing: 0.85, slack: 0.05, len: 1.33 },
+  { ang: [35, 85], radius: [55, 120], sBend: 0.3, lanes: { 2: 4, 3: 4, 4: 2, 5: 1 }, spacing: 1.0625, slack: 0.05, len: 1.33 }, // (0.85, then 20% fewer hazards)
 ];
 
 function difficulty(level, len = 1) {
@@ -270,7 +270,9 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     // in place of the hills there, a few long low swells
     const ixSwell = new Float32Array(n);
     for (const sg of segs) if (sg.ix) for (let i = sg.s0; i < Math.min(n, sg.s1); i++) {
-      ixSwell[i] = sg.swell * (1 - ixFlat[i]) * Math.sin(3.1416 * sg.swellN * (i - sg.s0) / sg.len);
+      // (kept under an 8% grade so it never makes the route's hills scale down to fit the cap)
+      const amp = Math.min(sg.swell, (0.08 * sg.len) / (3.1416 * sg.swellN));
+      ixSwell[i] = amp * (1 - ixFlat[i]) * Math.sin(3.1416 * sg.swellN * (i - sg.s0) / sg.len);
     }
     const build = (f) => { // f: how much shorter the waves run
       for (let i = s0; i <= s1; i++) {
