@@ -294,6 +294,13 @@ const SWATCH = {
     for (let i = 0; i < 5; i++) blob(g, R, R() * 128, R() * 128, 14 + R() * 14, 10 + R() * 10, '#86704a', R() * 3, 0.45);
     for (let i = 0; i < 3; i++) blob(g, R, R() * 128, R() * 128, 10, 8, C.olive, R() * 3, 0.55);
   },
+  // the orange traffic drum, after the owner's photo: orange and white bands, scuffed and faded
+  barrel(g, R) {
+    fill(g, '#d2602c');
+    for (const y of [26, 77]) bristles(g, R, [[0, y + 12], [128, y + 12]], 22, '#e4ded0', 0.95);
+    streaks(g, R, 8, ['#a84a22', '#e8834a', '#4a4440'], [2, 6], 1.57);
+    for (let i = 0; i < 4; i++) blob(g, R, R() * 128, R() * 128, 8 + R() * 8, 5 + R() * 6, '#3a3632', R() * 3, 0.35);
+  },
   cone(g, R) {
     fill(g, '#c85a26');
     bristles(g, R, [[0, 52], [128, 50]], 16, '#e3dccb', 0.95);
@@ -533,6 +540,17 @@ function drum(up) {
 }
 
 
+/** An orange traffic drum: a ribbed shell on its black rubber base ring; down = knocked off it. */
+function barrel(up) {
+  const pts = [[0, 0], [0.27, 0], [0.27, 0.16], [0.255, 0.2], [0.262, 0.36], [0.248, 0.4], [0.255, 0.56], [0.24, 0.6], [0.245, 0.78], [0.22, 0.9], [0.17, 0.93], [0, 0.93]]
+    .map(([x, y]) => new THREE.Vector2(x, y));
+  const parts = [part(jitter(new THREE.LatheGeometry(pts, 10).translate(0, -0.46, 0), 0.015, 61), 'barrel'),
+    part(new THREE.BoxGeometry(0.26, 0.07, 0.05).translate(0, 0.5, 0), 'barrel')];
+  if (up) parts.push(part(jitter(new THREE.CylinderGeometry(0.43, 0.45, 0.06, 10).translate(0, -0.46, 0), 0.02, 62), 'rubber'));
+  const g = merge(parts);
+  return up ? g : g.rotateZ(Math.PI / 2);
+}
+
 function cone() {
   return merge([part(jitter(new THREE.ConeGeometry(0.15, 0.48, 8, 1).translate(0, 0.26, 0), 0.01, 47), 'cone'), part(new THREE.BoxGeometry(0.36, 0.04, 0.36).translate(0, 0.02, 0), 'rubber')]);
 }
@@ -601,6 +619,7 @@ const PIECES = {
   brick: [() => part(jitter(new THREE.BoxGeometry(0.34, 0.12, 0.17), 0.015, 22), 'brick'), 'heavy'],
   rebar: [rebar, 'heavy'], rubble: [rubble, 'heavy'],
   crate: [crate, 'heavy'], drum: [() => drum(false), 'heavy'], drumUp: [() => drum(true), 'heavy'],
+  barrel: [() => barrel(true), 'light'], barrelDown: [() => barrel(false), 'light'],
   cone: [cone, 'light'], tv: [tv, 'heavy'], bucket: [bucket, 'light'],
   jerry: [jerrycan, 'light'], helmet: [helmet, 'light'], boot: [boot, 'soft'], cbag: [courierBag, 'soft'],
   spine: [spine, 'bone'],
@@ -619,9 +638,9 @@ const BONE_PILE = ['skull', 'skull', 'skull', 'femur', 'femur', 'femur', 'shin',
 const BONE_BULK = ['cbag', 'cbag', 'crate', 'tire'];
 const TRASH = [
   'bag', 'bag', 'bag', 'bag', 'box', 'box', 'box', 'suitcase', 'tire', 'tire', 'crate', 'crate', 'crate', 'drum', 'drumUp', 'drumUp',
-  'cone', 'tv', 'tv', 'bucket', 'jerry', 'news', 'can', 'can', 'bottle', 'jacket',
+  'barrel', 'barrelDown', 'cone', 'tv', 'tv', 'bucket', 'jerry', 'news', 'can', 'can', 'bottle', 'jacket',
 ];
-const SMALL_TRASH = ['news', 'can', 'can', 'bottle', 'bag', 'box', 'tire', 'cone', 'bucket', 'jerry', 'crate', 'drumUp', 'tv'];
+const SMALL_TRASH = ['news', 'can', 'can', 'bottle', 'bag', 'box', 'tire', 'cone', 'barrel', 'barrelDown', 'bucket', 'jerry', 'crate', 'drumUp', 'tv'];
 const RUBBLE = ['conc', 'conc', 'conc2', 'conc2', 'asph', 'brick', 'brick', 'rebar', 'rubble', 'rubble'];
 
 export class Litter {

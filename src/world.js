@@ -12,6 +12,7 @@ import { Fires } from './fires.js';
 import { Litter } from './litter.js';
 import { vehicleMesh, vehicleBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots } from './vehicles.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { roadsideMaterial, planRoadside, buildRoadside, crossingPieces } from './roadside.js';
 import { layoutInterchange, onInterchange, interchangeMaterials, pieces as interchangePieces, IX_REACH } from './interchange.js';
 
 const CHUNK = 80;
@@ -148,6 +149,7 @@ export class World {
       under: toonMaterial({ color: 0x55524c, ...dbl }),
       // crossing highways reuse the deck look but can be seen through around the courier
       ix: interchangeMaterials(), // the interchanges' girders, piers, lights and signs (interchange.js)
+      roadside: roadsideMaterial(), // gantries, signs, billboards, footbridges, the rail bridge (roadside.js)
       cross: {
         roads: [crossRoad(T.road), crossRoad(T.road2)],
         barrier: enableCutout(toonMaterial({ map: rep(T.barrier, 1, 1), ...dbl })),
@@ -263,6 +265,7 @@ export class World {
       const F = frameAt(L, ic.s, {});
       ic.cx = F.pos.x; ic.cz = F.pos.z;
     }
+    this.roadside = planRoadside(this); // gantries, signs and billboards along the route (roadside.js)
   }
 
   clear() {
@@ -397,6 +400,7 @@ export class World {
     this.buildPillars(group, s0, s1);
     this.buildHazards(group, s0, s1);
     const foot = [];
+    buildRoadside(this, group, s0, s1, foot);
     this.buildCity(group, s0, s1, rng, foot);
     this.buildWater(group, s0, s1);
     this.buildScenery(group, s0, s1, rng, foot);
@@ -859,7 +863,17 @@ export class World {
     const g = new THREE.Group();
     const rng = mulberry32(c.seed);
     const A = this.assets.models;
-    const { C, fwd, right, half, mainHalf } = this.crossingFrame(c);
+    const cf = this.crossingFrame(c);
+    const { C, fwd, right, half, mainHalf } = cf;
+    // a footbridge or the rail bridge is all roadside.js's; an ordinary overpass gets its rusted girders
+    if (c.style) {
+      const m = crossingPieces(c, cf, frameAt(this.L, c.s, {}), this.mats.roadside);
+      if (m) g.add(m);
+      this.root.add(g);
+      return g;
+    }
+    const under = c.over && c.dy > 0 && crossingPieces(c, cf, frameAt(this.L, c.s, {}), this.mats.roadside);
+    if (under) g.add(under);
     const rows = [];
     for (let t = -c.lenL; t <= c.lenR + 0.01; t += 4) rows.push({ pos: C.clone().addScaledVector(fwd, t), right, half, lanes: c.lanes, s: t + 500, H: BARRIER_H });
     const X = this.mats.cross;

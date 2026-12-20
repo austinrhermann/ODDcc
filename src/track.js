@@ -34,6 +34,10 @@ const CLEAR_W = 3.0, PASS_M = 12, SLIDE = [9, 16], SLIDE_TRIES = 3;
 export const TUNNEL_H = 6.2; // m: a tunnel's roof over the road (world.js builds it, player.js bumps into it)
 export const KICK_HW = 1.75; // m from an up-ramp's centre to the barrier it's pushed against
 export const BARRIER_W = 0.45;
+// some overpasses are footbridges or a rail bridge instead (roadside.js builds them), after the owner's Lodge Fwy and Southfield photos
+export const FOOT_SHARE = 0.22, RAIL_SHARE = 0.1; // of the overpasses
+export const FOOT_DY = 7.2, RAIL_DY = 7.8; // m from the route up to the walkway, the rails
+export const FOOT_W = 3.2, RAIL_W = 9; // m wide
 // Side decks: other freeways you jump onto from a kicker ramp, and which lead back to the route.
 const ALT_PEEL = 50; // m over which a side deck swings in from the ground beside the route
 const ALT_KICK_LEAD = 12; // m of flat side deck already beside the route at the kicker
@@ -510,6 +514,14 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     seed: (seed * 7 + 29) >>> 0, wet: false, kind: 'canyon', entry: true,
   });
   crossings.sort((a, b) => a.s - b.s);
+  // footbridges and rail bridges, drawn from their own rng so the rest of the route is as before
+  const srng = mulberry32((seed * 69069 + 12345) >>> 0);
+  if (extras) for (const c of crossings) {
+    if (!c.over || c.keep || c.entry) continue;
+    const r = srng();
+    if (r < FOOT_SHARE) Object.assign(c, { style: 'foot', dy: FOOT_DY, lanes: 1, lenL: lanes[c.s] * LANE_W / 2 + SHOULDER + BARRIER_W + 14, lenR: lanes[c.s] * LANE_W / 2 + SHOULDER + BARRIER_W + 14 });
+    else if (r < FOOT_SHARE + RAIL_SHARE) Object.assign(c, { style: 'rail', dy: RAIL_DY, lanes: 2, lenL: 170, lenR: 170 });
+  }
 
   // ---- 6) side decks: other freeways beside the route, higher or lower, that you jump onto from a
   // kicker ramp. On the inside of a bend they are a real shortcut; on a straight they may swing out
@@ -654,7 +666,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
 
   return {
     level, seed, tier, D, n, total, px, pz, py, hd, lanes, type, turnIdx, segs, sections, turns, hazards,
-    districts, crossings, interchanges, parallels, gaps, edges, exitS, rampDownS, rampUpS, endS, exitView, entryView, timeLimit, rivalSpeed: exitS / rivalTime, turnCount: D.turns,
+    districts, crossings, interchanges, parallels, gaps, edges, exitS, rampDownS, rampUpS, endS, exitView, entryView, timeLimit, rivalSpeed: exitS / rivalTime, turnCount: D.turns, extras,
   };
 }
 
