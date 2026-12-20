@@ -12,7 +12,7 @@ export const GROUND_Y = -14;
 const EXIT_Y = -8.5;
 const EXIT_LOOP = 120; // metres of the ~270° loop
 export const BARRIER_H = 0.95;
-export const WRECK_SCALE = 1.038825; // every wrecked vehicle is built this much over real size (1.35, then 5%, 10% and 10% smaller)
+export const WRECK_SCALE = 1.1427075; // every wrecked vehicle is built this much over real size (1.35, then 5%, 10% and 10% smaller, then 10% bigger)
 const CROSS_EVERY = 110; // m of district per crossing highway, at most
 const RAMP_SHARE = 0.55; // jump ramps on the freeway, against the first tuning (about 40% fewer, once their spots are cleared)
 const OPEN_GAP = 0.85; // spacing between hazards on open road, against the first tuning (more wrecks)
@@ -330,7 +330,7 @@ export function generateLevel(level, seed, tier = 0) {
       }
     } else if (kind === 'truck') {
       const yaw = rng.range(-0.2, 0.2);
-      hazards.push({ type: 'car', model: 'truck', s: hs, x: lx, hl: 3.8 * WRECK_SCALE, hw: (1.3 + Math.abs(Math.sin(yaw)) * 2.5) * WRECK_SCALE, rot: yaw });
+      hazards.push({ type: 'car', model: 'truck', s: hs, x: lx, hl: 2.75 * WRECK_SCALE, hw: (1.25 + Math.abs(Math.sin(yaw)) * 1.5) * WRECK_SCALE, rot: yaw }); // the truck class is the step van
     } else if (kind === 'row') {
       // a stalled jam: a few cars nose to tail in one or two lanes, ragged, with gaps, never a tidy line
       const len = rng.range(20, 34 + level * 3);
@@ -351,7 +351,7 @@ export function generateLevel(level, seed, tier = 0) {
         const truck = rng.chance(0.12);
         const yaw = truck ? rng.range(-0.25, 0.25) : rng.range(-0.8, 0.8);
         hazards.push(truck
-          ? { type: 'car', model: 'truck', s: hs + rng.range(0, len), x: laneX(L, li), hl: 3.8 * WRECK_SCALE, hw: (1.3 + Math.abs(Math.sin(yaw)) * 2.5) * WRECK_SCALE, rot: yaw }
+          ? { type: 'car', model: 'truck', s: hs + rng.range(0, len), x: laneX(L, li), hl: 2.75 * WRECK_SCALE, hw: (1.25 + Math.abs(Math.sin(yaw)) * 1.5) * WRECK_SCALE, rot: yaw }
           : { type: 'car', model: rng.chance(0.5) ? 'car_sedan' : 'car_suv', s: hs + rng.range(0, len), x: laneX(L, li) + rng.range(-0.5, 0.5), hl: 2.3 * WRECK_SCALE, hw: (0.95 + Math.abs(Math.sin(yaw)) * 1.3) * WRECK_SCALE, rot: yaw });
       }
       hs += len;

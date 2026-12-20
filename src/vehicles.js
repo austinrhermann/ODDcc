@@ -26,13 +26,12 @@ const TYPES = {
   shell: { car: 'car6' }, // already stripped and rusted through
   van: { car: 'car4' },
   stepvan: { car: 'car8' },
-  boxvan: { car: 'car8', k: 1.42 }, // the step van grown to a box truck, for the truck class
 };
 // how a hazard's size class is filled, and the low ones a ramp slab can lean on
 const CLASSES = {
   car_sedan: { wagon: 2, saloon: 3, hatch: 2, sedan: 2, police: 0.6, taxi: 0.6, shell: 1.2 },
   car_suv: { van: 2, stepvan: 1, wagon: 1 },
-  truck: { boxvan: 1 },
+  truck: { stepvan: 1 }, // the box van is gone: the step van is the biggest wreck
 };
 const RAMP = { car_sedan: { saloon: 1, sedan: 1, wagon: 1 }, car_suv: { van: 1 }, truck: { sedan: 1 } };
 

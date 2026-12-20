@@ -1045,7 +1045,7 @@ export class Player {
         return false;
       }
       if (ghost) return false;
-      const height = h.top || (h.model === 'truck' ? 3.5 : h.type === 'debris' ? 1.2 : 1.6);
+      const height = h.top || (h.model === 'truck' ? 2.9 : h.type === 'debris' ? 1.2 : 1.6);
       if (this.yAir >= height) return false;
       if (h.type === 'car' && h.rot !== undefined) return this.hitCar(h);
       if (Math.abs(ds) < h.hl + 0.9 && Math.abs(dx) < h.hw + 0.4) return this.crash(h, dx);

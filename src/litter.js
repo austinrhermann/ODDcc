@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { frameAt, SEC } from './track.js';
+import { frameAt, SEC, SHOULDER } from './track.js';
 import { toonify } from './materials.js';
 import { mulberry32 } from './rng.js';
 
@@ -23,7 +23,22 @@ const LITTER_SCALE = 1.15; // every piece is built this much larger (hit radius 
 // these are built this much larger again (the owner's pick from the litter lineup)
 const GROW = 1.3;
 // big piles of the dead: a heap's radius m and how many bones go on it; and the small piles between
-const BONE_HEAP_R = 2.2, BONE_HEAP_N = [70, 95];
+const BONE_HEAP_N = [70, 95];
+// how the big heaps lie (the owner's picks D and E of the pile options): swept up against a barrier into a
+// long ridge (drift), or a mound with a tail strewn on down the road (spill). Pieces settle on a height
+// field: a few drop points are tried and the lowest landing kept, so they fill hollows instead of
+// stacking towers, and nothing sits higher than the pile's slope allows at that distance from its crest.
+const DRIFT_SHARE = 0.5; // of the big heaps, this share are drifts, the rest spills
+const DRIFT_LONG = [2.0, 2.2]; // m, spread along the barrier (bones, trash)
+const DRIFT_DEEP = [0.9, 1.0]; // m, spread out from it
+const SPILL_CORE = 0.62; // share of a spill in its mound; the rest is the tail
+const SPILL_SIG = [0.6, 0.7]; // m, the mound's spread (bones, trash)
+const SPILL_TAIL = 6; // m the tail runs on down the road
+const PILE_PEAK = { drift: [1.3, 1.5], spill: [1.1, 1.3] }; // m, the highest a heap gets (bones, trash)
+const PILE_SLOPE = { drift: 0.9, spill: 0.8 }; // m it drops for every m out from the crest
+const PILE_SINK = [0.32, 0.25]; // share of a piece's height pressed into what's under it (bones, trash)
+const PILE_TRIES = 3; // drop points tried per piece
+const PILE_CELL = 0.1; // m, the height field's cell
 const BONE_PILE_N = [10, 16];
 const GROWN = new Set(['brick', 'jerry', 'cone', 'drum', 'drumUp', 'can', 'bottle', 'bucket',
   'skull', 'ribs', 'pelvis', 'spine', 'femur', 'shin', 'arm', 'forearm']);
@@ -739,6 +754,66 @@ export class Litter {
         placed.push({ s: got.ps, x: got.px, r: g.r, top: got.h + g.ht * 0.8, layer: got.layer, e });
       }
     };
+    // a big heap (k 0 bones, 1 trash), a drift against the nearer barrier or a spill down the road
+    const pile = (s, x, list, k) => {
+      const G = this.geos;
+      const half = frameAt(L, s, F).half, side = x < 0 ? -1 : 1, wall = side * (half + SHOULDER - 0.3);
+      // the spot find() just kept is this heap's own: set it aside while the barrier side is checked
+      const own = spots.pop();
+      const drift = R() < DRIFT_SHARE && ok(s, wall - side * 1, 0.5);
+      if (own) { if (drift) own.x = wall - side * 1; spots.push(own); }
+      const gauss = () => (R() + R() + R() + R() - 2) / 0.577;
+      const drop = drift
+        ? () => [s + gauss() * DRIFT_LONG[k], wall - side * Math.abs(gauss()) * DRIFT_DEEP[k]]
+        : () => {
+          if (R() < SPILL_CORE) return [s + gauss() * SPILL_SIG[k], x + gauss() * SPILL_SIG[k]];
+          const d = Math.pow(R(), 0.7) * SPILL_TAIL;
+          return [s + 0.5 + d, x + gauss() * (0.3 + d * 0.22)];
+        };
+      const crest = drift ? (ps, px) => Math.abs(px - wall) : (ps, px) => Math.hypot(px - x, Math.min(0, ps - s)) + Math.max(0, ps - s) * 0.6;
+      const style = drift ? 'drift' : 'spill', peak = PILE_PEAK[style][k], slope = PILE_SLOPE[style], sink = PILE_SINK[k];
+      // the height field, in s (rows) and x (columns) round the heap
+      const NS = Math.ceil((2 * (drift ? DRIFT_LONG[k] * 2.5 : SPILL_TAIL + 3)) / PILE_CELL), NX = Math.ceil(12 / PILE_CELL);
+      const hf = new Float32Array(NS * NX), s0 = s - (NS * PILE_CELL) / 2, x0 = x - (NX * PILE_CELL) / 2;
+      const at = (ps, px) => {
+        const i = Math.round((px - x0) / PILE_CELL), j = Math.round((ps - s0) / PILE_CELL);
+        return i < 0 || j < 0 || i >= NX || j >= NS ? 0 : hf[j * NX + i];
+      };
+      const land = (ps, px, rr) => {
+        let h = 0;
+        for (let a = 0; a < 6.28; a += 0.7) for (const f of [0, 0.5, 1]) h = Math.max(h, at(ps + Math.sin(a) * rr * f, px + Math.cos(a) * rr * f));
+        return h;
+      };
+      list.sort((a, b) => G[b].r * G[b].ht - G[a].r * G[a].ht);
+      const placed = [];
+      for (const name of list) {
+        const g = G[name], rr = Math.max(0.12, g.r * 0.9);
+        let ps, px, h = Infinity;
+        for (let t = 0, got = 0; t < 14 && got < PILE_TRIES; t++) {
+          const [cs, cx] = drop(), ch = land(cs, cx, rr);
+          if (ch + g.ht * (1 - sink) > Math.max(0.25, peak - crest(cs, cx) * slope)) continue;
+          got++;
+          if (ch < h) { h = ch; ps = cs; px = cx; }
+        }
+        if (ps === undefined) continue;
+        // lie on the slope it landed on
+        const gx = (at(ps, px + rr) - at(ps, px - rr)) / (2 * rr), gs = (at(ps + rr, px) - at(ps - rr, px)) / (2 * rr);
+        const y = Math.max(0, h - g.ht * sink);
+        const holds = placed.filter((q) => Math.hypot(q.s - ps, q.x - px) < (q.r + g.r) * 0.8 && q.top > y - 0.2).map((q) => q.e);
+        const e = put(name, ps, px, rand(-3.14, 3.14), {
+          h: y, tx: THREE.MathUtils.clamp(Math.atan(gs), -0.75, 0.75) + rand(-0.15, 0.15),
+          tz: -THREE.MathUtils.clamp(Math.atan(gx), -0.75, 0.75) + rand(-0.15, 0.15), under: holds.length ? holds : null,
+        });
+        const top = y + g.ht;
+        placed.push({ s: ps, x: px, r: g.r, top, e });
+        const ci = Math.round((px - x0) / PILE_CELL), cj = Math.round((ps - s0) / PILE_CELL), cr = Math.ceil(rr / PILE_CELL);
+        for (let j = cj - cr; j <= cj + cr; j++) for (let i = ci - cr; i <= ci + cr; i++) {
+          if (i < 0 || j < 0 || i >= NX || j >= NS) continue;
+          const d = (Math.hypot(i - ci, j - cj) * PILE_CELL) / rr;
+          if (d <= 1) hf[j * NX + i] = Math.max(hf[j * NX + i], top * (1 - 0.35 * d * d));
+        }
+      }
+    };
     // a big heap of the dead and one of trash every LITTER_HEAP metres or so
     const N = Math.max(4, Math.round(((S1 - S0) / LITTER_HEAP) * LITTER_DENSITY)), span = (S1 - S0) / N;
     for (let i = 0; i < N; i++) {
@@ -750,13 +825,13 @@ export class Litter {
           const a = R() * 6.28, d = rand(0.8, 2.8);
           skeleton(b.s + Math.sin(a) * d, b.x + Math.cos(a) * d, R() * 6.28, rand(0.1, 0.6));
         }
-        heap(b.s, b.x, BONE_HEAP_R, [...names(int(6, 9), BONE_BULK), ...names(int(...BONE_HEAP_N), BONE_PILE)], 5, 0.45, 0.85);
+        pile(b.s, b.x, [...names(int(6, 9), BONE_BULK), ...names(int(...BONE_HEAP_N), BONE_PILE)], 0);
         heap(b.s, b.x, 3.2, names(int(2, 4), ['cap', 'jacket', 'helmet', 'boot']));
       }
       // trash
       const t = find(S0 + span * (i + 0.55), S0 + span * (i + 0.95), 3.5);
       if (t) {
-        heap(t.s, t.x, 2.6, names(int(34, 50), TRASH), 4);
+        pile(t.s, t.x, names(int(34, 50), TRASH), 1);
         heap(t.s, t.x, 4, names(int(5, 9), ['news', 'can', 'bottle', 'cone', 'bucket']));
       }
     }
@@ -780,7 +855,7 @@ export class Litter {
     for (const o of out) {
       if (this.pieces.length >= MAX_PIECES) break;
       const half = frameAt(L, o.s, F).half;
-      if (Math.abs(o.x) > half - 0.35 || o.s < S0 - 5 || o.s > S1 + 5) continue;
+      if (Math.abs(o.x) > half + SHOULDER - 0.2 || o.s < S0 - 5 || o.s > S1 + 5) continue; // out to the barrier: drifts lie against it
       const G = this.geos[o.name];
       const p = {
         name: o.name, cls: G.cls, r: G.r, base: G.base, L,
