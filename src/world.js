@@ -9,7 +9,7 @@ import { frameAt, waterAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WAT
 import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
-import { Litter } from './litter.js';
+import { Litter, jitter } from './litter.js';
 import { vehicleMesh, vehicleBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots } from './vehicles.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { roadsideMaterial, planRoadside, buildRoadside, crossingPieces } from './roadside.js';
@@ -681,39 +681,71 @@ export class World {
   rubbleRamp(fit, seed) {
     const r = mulberry32(seed >>> 0);
     const g = new THREE.Group();
-    const T = 0.55; // m, the hunk's thickness
-    const geo = this.hunkGeo || (this.hunkGeo = new THREE.BoxGeometry(RAMP_SLAB_W + 0.5, T, 1));
-    const M = this.mats;
-    const slab = new THREE.Mesh(geo, [M.side, M.side, this.roadMat, M.side, M.side, M.side]);
+    const T = 0.5; // m, the road's thickness
     const ang = Math.atan2(fit.rise, fit.run);
-    slab.scale.z = Math.hypot(fit.run, fit.rise) + 0.6;
-    slab.rotation.x = -ang;
-    // top face where the old slab's was
-    slab.position.set(r.range(-0.12, 0.12), fit.rise / 2 + 0.29 - (T / 2) / Math.cos(ang), fit.top - fit.run / 2);
-    slab.rotation.z = r.range(-0.04, 0.04);
-    slab.castShadow = slab.receiveShadow = true;
-    g.add(slab);
-    // the heap under it, highest under the top end, and chunks spilt round its foot
-    const zLow = fit.top - fit.run, parts = [];
-    const chunk = (w, h, d, x, y, z) => {
-      const b = new THREE.BoxGeometry(w, h, d);
-      b.rotateX(r.range(-0.3, 0.3)).rotateY(r.range(-0.6, 0.6)).rotateZ(r.range(-0.3, 0.3)).translate(x, y, z);
-      parts.push(b);
+    const Ls = Math.hypot(fit.run, fit.rise) + 0.6, W = RAMP_SLAB_W + 0.5;
+    // the slab's frame: its top face where the old slab's was (the jump is unchanged)
+    const SM = new THREE.Matrix4().compose(
+      new THREE.Vector3(0, fit.rise / 2 + 0.29 - (T / 2) / Math.cos(ang), fit.top - fit.run / 2),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(-ang, 0, 0)), new THREE.Vector3(1, 1, 1));
+    const conc = [], bars = [];
+    const tmp = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    // the road broken into hunks along its length (some split across too), each knocked a little askew
+    const n = r.int(3, 4), gap = 0.14, cut = [-Ls / 2];
+    for (let i = 1; i < n; i++) cut.push(-Ls / 2 + (i / n) * Ls + r.range(-0.25, 0.25));
+    cut.push(Ls / 2);
+    for (let i = 0; i < n; i++) {
+      const z0 = cut[i] + (i ? gap / 2 : 0), z1 = cut[i + 1] - (i < n - 1 ? gap / 2 : 0);
+      const xs = r() < 0.45 ? [-W / 2, r.range(-0.4, 0.4), W / 2] : [-W / 2, W / 2];
+      for (let k = 0; k < xs.length - 1; k++) {
+        const a = xs[k] + (k ? gap / 2 : 0), b = xs[k + 1] - (k < xs.length - 2 ? gap / 2 : 0);
+        const box = jitter(new THREE.BoxGeometry(b - a, T * r.range(0.85, 1.15), z1 - z0, 2, 1, 2), 0.06, r.int(1, 999), 0.04).toNonIndexed();
+        box.computeVertexNormals();
+        e.set(r.range(-0.05, 0.05), r.range(-0.05, 0.05), r.range(-0.06, 0.06));
+        box.applyMatrix4(tmp.compose(v.set((a + b) / 2, r.range(-0.08, 0.02), (z0 + z1) / 2), q.setFromEuler(e), one)).applyMatrix4(SM);
+        conc.push(box);
+      }
+      // rebar across each crack, holding the hunks together
+      if (i < n - 1) for (let k = 0; k < r.int(3, 5); k++) {
+        const x = r.range(-W / 2 + 0.2, W / 2 - 0.2), len = gap + r.range(0.3, 0.7);
+        const bar = new THREE.BoxGeometry(0.075, 0.075, len);
+        e.set(r.range(-0.25, 0.15), r.range(-0.2, 0.2), 0);
+        bar.applyMatrix4(tmp.compose(v.set(x, r.range(-0.1, 0.12), cut[i + 1]), q.setFromEuler(e), one)).applyMatrix4(SM);
+        bars.push(bar.toNonIndexed());
+      }
+    }
+    // and bent bars sticking out of the broken ends
+    for (const end of [-1, 1]) for (let k = 0; k < r.int(2, 5); k++) {
+      const len = r.range(0.35, 1.0);
+      const bar = new THREE.BoxGeometry(0.075, 0.075, len);
+      e.set(r.range(-0.7, 0.5), r.range(-0.6, 0.6), 0);
+      bar.applyMatrix4(tmp.compose(v.set(r.range(-W / 2 + 0.2, W / 2 - 0.2), r.range(-0.15, 0.1), end * (Ls / 2 + len / 2 - 0.1)), q.setFromEuler(e), one)).applyMatrix4(SM);
+      bars.push(bar.toNonIndexed());
+    }
+    // the heap under it: rough chunks, the biggest under the top end, more spilt round its foot
+    const zLow = fit.top - fit.run;
+    const chunk = (sz, x, y, z) => {
+      const c = r() < 0.5 ? new THREE.IcosahedronGeometry(sz, 0) : jitter(new THREE.BoxGeometry(sz * r.range(1.2, 2), sz * r.range(0.7, 1.2), sz * r.range(1, 1.6)), sz * 0.15, r.int(1, 999)).toNonIndexed();
+      c.scale(1, r.range(0.6, 0.9), 1);
+      c.computeVertexNormals();
+      c.applyMatrix4(tmp.compose(v.set(x, y, z), q.setFromEuler(e.set(r.range(-0.5, 0.5), r.range(0, 3.14), r.range(-0.5, 0.5))), one));
+      conc.push(c);
     };
-    for (let i = 0; i < 9; i++) {
-      const k = r.range(0.15, 1), z = zLow + k * fit.run, top = k * fit.rise + 0.05;
-      const h = Math.max(0.3, top * r.range(0.75, 0.95)), w = r.range(0.7, 1.4);
-      chunk(w, h, r.range(0.6, 1.2), r.range(-1, 1) * (RAMP_SLAB_W / 2 - w / 2), h / 2, z);
+    for (let i = 0; i < 14; i++) {
+      const k = r.range(0.1, 1), z = zLow + k * fit.run, top = k * fit.rise;
+      const sz = Math.max(0.3, top * r.range(0.4, 0.6));
+      chunk(sz, r.range(-1, 1) * (RAMP_SLAB_W / 2 - 0.3), Math.min(sz * 0.5, top - sz * 0.4), z);
     }
-    for (let i = 0; i < 7; i++) {
-      const sd = r() < 0.5 ? -1 : 1, sz = r.range(0.25, 0.6);
-      chunk(sz * r.range(1, 1.8), sz * 0.6, sz, sd * r.range(RAMP_SLAB_W / 2, RAMP_SLAB_W / 2 + 1.2), sz * 0.25, zLow + r.range(-0.5, fit.run + 0.5));
+    for (let i = 0; i < 12; i++) {
+      const sd = r() < 0.5 ? -1 : 1, sz = r.range(0.15, 0.45);
+      chunk(sz, sd * r.range(RAMP_SLAB_W / 2 - 0.2, RAMP_SLAB_W / 2 + 1.4), sz * 0.3, zLow + r.range(-1.2, fit.run + 0.6));
     }
-    const rub = new THREE.Mesh(mergeGeometries(parts, false), M.side);
-    parts.forEach((q) => q.dispose());
-    rub.userData.ownGeo = true;
-    rub.castShadow = rub.receiveShadow = true;
-    g.add(rub);
+    const geo = mergeGeometries(conc, false);
+    conc.forEach((c) => c.dispose());
+    const rub = new THREE.Mesh(geo, this.mats.side);
+    const steel = new THREE.Mesh(mergeGeometries(bars, false), this.mats.ix.rust);
+    bars.forEach((c) => c.dispose());
+    for (const m of [rub, steel]) { m.userData.ownGeo = true; m.castShadow = m.receiveShadow = true; g.add(m); }
     return g;
   }
 
@@ -929,7 +961,9 @@ export class World {
       if (Math.abs(t) < mainHalf + 4) continue;
       const base = C.clone().addScaledVector(fwd, t);
       if (!this.clearOfRoute(base.x, base.z, 2, c.s, c)) continue;
-      const xs = half > 5 ? [-half * 0.55, half * 0.55] : [0];
+      // a column every 11 m or so across it, so the massive ones stand on a row of them
+      const nc = half > 5 ? Math.max(2, Math.round((half * 2) / 11)) : 1;
+      const xs = nc === 1 ? [0] : [...Array(nc)].map((_, i) => -half * 0.8 + (i / (nc - 1)) * half * 1.6);
       for (const x of xs) pil.push({ x: base.x + right.x * x, z: base.z + right.z * x, h: top - GROUND_Y, yaw, top });
       pil.push({ x: base.x, z: base.z, h: 1.1, yaw, top, beam: half * 2 + 1 });
     }

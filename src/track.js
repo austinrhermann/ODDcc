@@ -18,6 +18,10 @@ const CROSS_EVERY = 110; // m of district per crossing highway, at most
 const CROSS_WIDE = 0.3; // share of crossing highways that are wide: CROSS_WIDE_ADD more lanes than the usual 2-4 (5-8 in all)
 const CROSS_WIDE_ADD = [3, 4];
 // interchanges (interchange.js): how many a route has (B and C one more); each gets its own straight
+// how much wider than its 2-4 lanes a crossing highway is: now and then a massive one (a whole stack of
+// carriageways side by side), more often a wide one
+const CROSS_HUGE = 0.18, CROSS_HUGE_ADD = [8, 13];
+const crossAdd = (r) => { const k = r(); return k < CROSS_HUGE ? r.int(...CROSS_HUGE_ADD) : k < CROSS_HUGE + CROSS_WIDE ? r.int(...CROSS_WIDE_ADD) : 0; };
 const IX_PER_ROUTE = 1, IX_PAD = 60; // m of plain straight past each end
 const IX_EASE = 150; // m over which the hills level out to run flat through an interchange
 const RAMP_SHARE = 0.55; // jump ramps on the freeway, against the first tuning (about 40% fewer, once their spots are cleared)
@@ -48,8 +52,8 @@ export const BLOCK_LEAD = 20; // m before its end where a fallen building's rubb
 
 export const SEC = { ROAD: 0, TUNNEL: 1, NARROW: 2, RAMP_UP: 3, RAMP_DOWN: 4 };
 export const WATER_Y = GROUND_Y + 1.4; // the flood's lowest level
-const FLOOD_HIGH = 0.35; // share of flooded districts where the water stands almost up to the deck
-const FLOOD_GAP = 2.6; // m kept between the high water and the lowest road over it (the deck is 1.9 deep)
+const FLOOD_HIGH = 0.75; // share of flooded districts where the water stands almost up to the deck
+const FLOOD_GAP = 2.2; // m kept between the high water and the lowest road over it (the deck is 1.9 deep)
 const KICK_KEEP = 0.4; // share of the side decks' kicker ramps kept (60% fewer than at first)
 
 const SPEED = 1.045; // scales every top speed (was 1.2; cut 20%, then 10% more, then 10% back up, then 10% more)
@@ -476,7 +480,9 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
 
   // ---- 4b) interchanges (interchange.js) sit on the long straights laid out for them, out of the flood ----
   const interchanges = segs.filter((sg) => sg.ix).map((sg) => planVariant(xrng, Math.round(sg.s0 + sg.len / 2)));
-  for (const ic of interchanges) for (const d of districts) if (d.s1 > ic.s - IX_REACH && d.s0 < ic.s + IX_REACH) d.wet = false;
+  // a drowned world: every district is flooded (the interchanges too, their ground roads under water),
+  // all but the ones round the on- and off-ramps, whose low roads keep the roll they had
+  for (const d of districts) if (d.s0 >= rampUpS + 150 && d.s1 <= rampDownS - 150) d.wet = true;
   const nearIx = (a, b, pad = 40) => interchanges.some((ic) => b > ic.s - IX_REACH - pad && a < ic.s + IX_REACH + pad);
 
   // ---- 5) crossing highways, perpendicular, over and under the route ----
@@ -498,7 +504,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
       const short = () => (rng.chance(0.22) ? rng.range(30, 70) : 170);
       crossings.push({
         s: cs, over, dy: over ? rng.range(8.5, 11) : -rng.range(8, 9),
-        ang: hd[cs] + Math.PI / 2 + rng.range(-0.22, 0.22), lanes: (wide => rng.int(2, 4) + (wide ? xrng.int(...CROSS_WIDE_ADD) : 0))(extras && xrng.chance(CROSS_WIDE)),
+        ang: hd[cs] + Math.PI / 2 + rng.range(-0.22, 0.22), lanes: rng.int(2, 4) + (extras ? crossAdd(xrng) : 0),
         lenL: short(), lenR: short(), seed: rng.int(1, 1e9), wet: d.wet, kind: d.kind,
       });
       want--;
@@ -687,7 +693,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     // (a crossing road under the route may go under too: a drowned highway)
     const top = Math.max(WATER_Y, low - FLOOD_GAP);
     const r = wrng();
-    d.waterY = r < FLOOD_HIGH ? top - (r / FLOOD_HIGH) * 1.2 : WATER_Y + (top - WATER_Y) * 0.3 * wrng();
+    d.waterY = r < FLOOD_HIGH ? top - (r / FLOOD_HIGH) * 1.0 : WATER_Y + (top - WATER_Y) * (0.45 + 0.35 * wrng());
   }
 
   return {
