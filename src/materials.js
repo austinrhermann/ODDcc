@@ -233,9 +233,11 @@ const CUT_GLSL = /* glsl */ `
     // depth limit along the cone: 1/depth runs linearly across the screen on the road plane
     float _lim = 1.0 / mix(1.0 / uCutDepth, 1.0 / uCutDepth2, _t) - 2.5;
     if (_cr < _r && vViewPosition.z < _lim) {
-      float _edge = smoothstep(_r * 0.55, _r, _cr);
-      float _ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-      if (_ign > _edge) discard;
+      // soft: thinned by an ordered PS1 dither, never fully open (even the middle keeps a third)
+      float _edge = mix(0.33, 1.0, smoothstep(0.0, _r, _cr));
+      vec2 _q = mod(floor(gl_FragCoord.xy), 4.0), _lo = mod(_q, 2.0), _hi = floor(_q / 2.0);
+      float _bay = (mod(_lo.x * 2.0 + _lo.y * 3.0, 4.0) * 4.0 + mod(_hi.x * 2.0 + _hi.y * 3.0, 4.0) + 0.5) / 16.0; // 4x4 Bayer
+      if (_bay > _edge) discard;
     }
   }
 `;

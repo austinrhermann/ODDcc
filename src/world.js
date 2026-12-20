@@ -5,7 +5,7 @@
 // (vehicles.js) and their fires (fires.js), plus the litter (litter.js) and set pieces.
 import * as THREE from 'three';
 import { psxUniforms, FOAM_MAX } from './psx.js';
-import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite, deckShape, BLOCK_LEAD, KICK_HW, WRECK_SCALE, TUNNEL_H } from './track.js';
+import { frameAt, waterAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, WATER_Y, SEC, districtAt, gapSpan, edgeBite, deckShape, BLOCK_LEAD, KICK_HW, WRECK_SCALE, TUNNEL_H } from './track.js';
 import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
@@ -170,8 +170,6 @@ export class World {
       sign: toonMaterial({ map: T.exit_sign }),
       metal: toonMaterial({ color: 0x5d625f }),
       slab: toonMaterial({ map: rep(T.barrier, 1, 1), color: 0xd8d2c4 }),
-      // jump ramps are painted safety orange so they read at a glance
-      ramp: toonMaterial({ map: rep(T.barrier, 1, 1), color: 0xf07a1e }),
       water: toonMaterial({ color: 0x2f5a72 }, { water: true, still: true }), // its waves roll smoothly instead of jumping between snapped pixels
       // REF moss is black strands whose density lives in alpha: blend it so the wisps show
       moss: enableCutout(toonMaterial({ name: 'hanging moss', map: T.hanging_moss, transparent: true, depthWrite: false, alphaTest: 0.03, side: THREE.DoubleSide }, { foliage: true })),
@@ -663,14 +661,8 @@ export class World {
     obj.position.y += sh.dy;
     obj.rotation.set(-Math.atan(F.slope), F.heading, 0, 'YXZ'); // tipped to the hill's grade
     const car = new THREE.Group();
-    car.add(vehicleMesh(v.type, v.paint));
     const fit = rampFit(geo);
-    const slab = new THREE.Mesh(this.slabGeo || (this.slabGeo = new THREE.BoxGeometry(RAMP_SLAB_W, 0.28, 1)), this.mats.ramp);
-    slab.scale.z = Math.hypot(fit.run, fit.rise) + 0.1;
-    slab.rotation.x = -Math.atan2(fit.rise, fit.run);
-    slab.position.set(0, fit.rise / 2 + 0.15, fit.top - fit.run / 2);
-    slab.castShadow = slab.receiveShadow = true;
-    car.add(slab);
+    car.add(this.rubbleRamp(fit, (l.s * 131) | 0));
     obj.add(car);
     l.rise = fit.rise + 0.28;
     l.back = fit.top - fit.run;
@@ -679,6 +671,49 @@ export class World {
     const g = new THREE.Group();
     g.add(obj);
     if (og) g.add(og);
+    return g;
+  }
+
+  /**
+   * A jump: a hunk of the road broken off and leaned up on a heap of its own rubble, sized to the
+   * wreck fit it replaced (rampFit: the slab's top surface is where it was, so the jump is the same).
+   */
+  rubbleRamp(fit, seed) {
+    const r = mulberry32(seed >>> 0);
+    const g = new THREE.Group();
+    const T = 0.55; // m, the hunk's thickness
+    const geo = this.hunkGeo || (this.hunkGeo = new THREE.BoxGeometry(RAMP_SLAB_W + 0.5, T, 1));
+    const M = this.mats;
+    const slab = new THREE.Mesh(geo, [M.side, M.side, this.roadMat, M.side, M.side, M.side]);
+    const ang = Math.atan2(fit.rise, fit.run);
+    slab.scale.z = Math.hypot(fit.run, fit.rise) + 0.6;
+    slab.rotation.x = -ang;
+    // top face where the old slab's was
+    slab.position.set(r.range(-0.12, 0.12), fit.rise / 2 + 0.29 - (T / 2) / Math.cos(ang), fit.top - fit.run / 2);
+    slab.rotation.z = r.range(-0.04, 0.04);
+    slab.castShadow = slab.receiveShadow = true;
+    g.add(slab);
+    // the heap under it, highest under the top end, and chunks spilt round its foot
+    const zLow = fit.top - fit.run, parts = [];
+    const chunk = (w, h, d, x, y, z) => {
+      const b = new THREE.BoxGeometry(w, h, d);
+      b.rotateX(r.range(-0.3, 0.3)).rotateY(r.range(-0.6, 0.6)).rotateZ(r.range(-0.3, 0.3)).translate(x, y, z);
+      parts.push(b);
+    };
+    for (let i = 0; i < 9; i++) {
+      const k = r.range(0.15, 1), z = zLow + k * fit.run, top = k * fit.rise + 0.05;
+      const h = Math.max(0.3, top * r.range(0.75, 0.95)), w = r.range(0.7, 1.4);
+      chunk(w, h, r.range(0.6, 1.2), r.range(-1, 1) * (RAMP_SLAB_W / 2 - w / 2), h / 2, z);
+    }
+    for (let i = 0; i < 7; i++) {
+      const sd = r() < 0.5 ? -1 : 1, sz = r.range(0.25, 0.6);
+      chunk(sz * r.range(1, 1.8), sz * 0.6, sz, sd * r.range(RAMP_SLAB_W / 2, RAMP_SLAB_W / 2 + 1.2), sz * 0.25, zLow + r.range(-0.5, fit.run + 0.5));
+    }
+    const rub = new THREE.Mesh(mergeGeometries(parts, false), M.side);
+    parts.forEach((q) => q.dispose());
+    rub.userData.ownGeo = true;
+    rub.castShadow = rub.receiveShadow = true;
+    g.add(rub);
     return g;
   }
 
@@ -737,6 +772,13 @@ export class World {
     rub.castShadow = rub.receiveShadow = true;
     rub.userData.ownGeo = true;
     g.add(rub);
+    // and a broken hunk of road heaped up on it, turned toward the freeway: the ramp that throws you home
+    // (player.js BLOCK_RAMP)
+    const hp = this.parCenter(par, sB - BLOCK_LEAD + 6, new THREE.Vector3());
+    const hunk = this.rubbleRamp({ run: 7, rise: 2.2, top: 3.5 }, par.seed);
+    hunk.position.copy(hp);
+    hunk.rotation.set(-Math.atan(F.slope), F.heading + par.side * 0.45, 0, 'YXZ'); // (a turn this way swings its nose toward the route)
+    g.add(hunk);
     return g;
   }
 
@@ -1139,10 +1181,11 @@ export class World {
       const ss = Math.min(s, s1);
       frameAt(L, ss, F);
       // no water where the deck runs down to street level (on-ramp, off-ramp, exit)
-      const wet = districtAt(L, ss).wet && F.pos.y > WATER_Y + 3 && ss < L.rampDownS - 40;
+      const wy = waterAt(L, ss) ?? WATER_Y; // each flooded district at its own level (track.js)
+      const wet = districtAt(L, ss).wet && F.pos.y > wy + 1.5 && ss < L.rampDownS - 40;
       for (let c = 0; c <= cols; c++) {
         const x = -WATER_W + (c / cols) * 2 * WATER_W;
-        P.push(F.pos.x + F.right.x * x, WATER_Y, F.pos.z + F.right.z * x);
+        P.push(F.pos.x + F.right.x * x, wy, F.pos.z + F.right.z * x);
         N.push(0, 1, 0);
       }
       if (r > 0 && wet && prevWet) {
@@ -1175,14 +1218,14 @@ export class World {
       frameAt(this.L, hz.s, F);
       const p = F.pos.clone().addScaledVector(F.right, hz.x);
       const obj = new THREE.Group();
-      const burns = this.fires && this.fires.burns(hz);
+      const burns = hz.type !== 'ramp' && this.fires && this.fires.burns(hz);
       if (!hz.veh) this.pickWrecks();
       const v = hz.veh, geo = vehicleGeometry(v.type, v.paint), u = geo.userData;
       // the wreck sits in a pivot that turns it across the road; the roll is inside it
       const car = new THREE.Group();
       car.rotation.y = hz.rot;
       const body = vehicleMesh(v.type, v.paint);
-      car.add(body);
+      if (hz.type !== 'ramp') car.add(body); // a jump is a rubble ramp now, sized to the wreck it was
       if (v.pose === 'roof') {
         body.rotation.z = Math.PI;
         body.position.y = u.height - 0.08;
@@ -1201,12 +1244,7 @@ export class World {
         // broken highway slab leaned onto the wreck = jump. It rests on top of the body and is laid
         // shallow enough to clear everything behind that, so nothing pokes through.
         const fit = rampFit(geo);
-        const slab = new THREE.Mesh(this.slabGeo || (this.slabGeo = new THREE.BoxGeometry(RAMP_SLAB_W, 0.28, 1)), this.mats.ramp);
-        slab.scale.z = Math.hypot(fit.run, fit.rise) + 0.1;
-        slab.rotation.x = -Math.atan2(fit.rise, fit.run);
-        slab.position.set(0, fit.rise / 2 + 0.15, fit.top - fit.run / 2);
-        slab.castShadow = slab.receiveShadow = true;
-        car.add(slab);
+        car.add(this.rubbleRamp(fit, (hz.s * 131) | 0));
         hz.rise = fit.rise + 0.28;
         hz.back = fit.top - fit.run;
         hz.slabTop = fit.top;
@@ -1315,7 +1353,7 @@ export class World {
       if (!free(p, 3) || !this.clearOfPar(p.x, p.z, 3, s)) continue;
       const model = rng.weighted({ car_sedan: 5, car_suv: 3, truck: D.wet ? 1 : 0.5 });
       const sunk = D.wet && model !== 'truck' ? rng.range(0.3, 1.2) : 0;
-      const y = D.wet ? WATER_Y - sunk - (model === 'truck' ? 1.8 : 0) : GROUND_Y;
+      const y = D.wet ? (D.waterY ?? WATER_Y) - sunk - (model === 'truck' ? 1.8 : 0) : GROUND_Y;
       if (D.wet) this.addFoam(group, p.x, p.z, FOAM_WRECK);
       const tilt = D.wet ? 0.4 : 0.12;
       const yaw = rng.range(0, 6.28);

@@ -47,7 +47,10 @@ const ALT_EXIT = { merge: 100, drop: 70, block: 60 };
 export const BLOCK_LEAD = 20; // m before its end where a fallen building's rubble throws you back
 
 export const SEC = { ROAD: 0, TUNNEL: 1, NARROW: 2, RAMP_UP: 3, RAMP_DOWN: 4 };
-export const WATER_Y = GROUND_Y + 1.4;
+export const WATER_Y = GROUND_Y + 1.4; // the flood's lowest level
+const FLOOD_HIGH = 0.35; // share of flooded districts where the water stands almost up to the deck
+const FLOOD_GAP = 2.6; // m kept between the high water and the lowest road over it (the deck is 1.9 deep)
+const KICK_KEEP = 0.4; // share of the side decks' kicker ramps kept (60% fewer than at first)
 
 const SPEED = 1.045; // scales every top speed (was 1.2; cut 20%, then 10% more, then 10% back up, then 10% more)
 const BOOST_TOP = 1.7; // boost top speed over cruising top speed (was 2; cut 15%)
@@ -605,6 +608,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
   // (a wreck with a slab on it). Down to a lower one: the barrier is gone, drop off anywhere.
   // So the freeway gets ramps to higher decks and an open edge beside lower ones, and each deck an
   // open edge down to the freeway if it runs higher, or ramps back up if it runs lower. ----
+  const krng = mulberry32((seed * 2654435761 + 97) >>> 0);
   for (const par of parallels) {
     const { side, s1 } = par;
     const links = (par.links = []);
@@ -627,8 +631,12 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     if (from !== null && gapEnd - from > 20) links.push({ s: Math.round(from), len: Math.round(gapEnd - from), dir: high ? 'off' : 'on', kind: 'gap' });
     // up takes a ramp, every 40-65 m along the run
     const end = s1 - par.merge - 8;
+    let first = true;
     for (let s = high ? start : start + rng.range(30, 50); s < end; s += rng.range(38, 65)) {
       if (!close(s) || !close(s + 40)) continue; // only where it runs close alongside
+      // (fewer of them, from their own rng so the rest of the route is as before; the first always stays)
+      if (!first && krng() > KICK_KEEP) continue;
+      first = false;
       links.push({ s: Math.round(s), len: 0, dir: high ? 'on' : 'off', kind: 'ramp' });
     }
     const clearHz = (test) => { for (let i = hazards.length - 1; i >= 0; i--) if (!hazards[i].alt && test(hazards[i])) hazards.splice(i, 1); };
@@ -663,6 +671,24 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
   const timeLimit = Math.ceil(exitS / avgSpeed + 14);
   // the 0-MEGA drone is twice as quick as it used to be: beating it is a bonus, not the goal
   const rivalTime = (timeLimit * 0.8) / 1.2; // the 0-MEGA drone gets there in two-thirds of the delivery window
+
+  // ---- flood levels: low in most flooded districts, and now and then almost up to the freeway, kept
+  // under the lowest road the courier can ride there (the route or a lower side deck) ----
+  const wrng = mulberry32((seed * 40503 + 7919) >>> 0);
+  for (const d of districts) {
+    d.waterY = WATER_Y;
+    if (!d.wet || d.s0 < rampUpS + 250 || d.s1 > rampDownS - 250) { wrng(); continue; }
+    let low = Infinity;
+    for (let s = Math.max(0, d.s0 - 20); s < Math.min(n, d.s1 + 20); s += 2) low = Math.min(low, py[s]);
+    for (const par of parallels) {
+      if (par.s1 < d.s0 - 20 || par.s0 > d.s1 + 20 || par.dy >= 0) continue;
+      for (let s = Math.max(par.s0, d.s0 - 20); s < Math.min(par.s1, d.s1 + 20, n); s += 4) low = Math.min(low, py[s] + par.dy - 1);
+    }
+    // (a crossing road under the route may go under too: a drowned highway)
+    const top = Math.max(WATER_Y, low - FLOOD_GAP);
+    const r = wrng();
+    d.waterY = r < FLOOD_HIGH ? top - (r / FLOOD_HIGH) * 1.2 : WATER_Y + (top - WATER_Y) * 0.3 * wrng();
+  }
 
   return {
     level, seed, tier, D, n, total, px, pz, py, hd, lanes, type, turnIdx, segs, sections, turns, hazards,
@@ -768,6 +794,12 @@ export function edgeBite(e, s) {
   if (s <= e.s0 || s >= e.s1) return 0;
   const u = (s - e.s0) / (e.s1 - e.s0);
   return e.depth * Math.pow(Math.sin(Math.PI * u), 0.35) * jag(e.seed, s);
+}
+
+/** The flood water's height at s, or null where the district is dry. */
+export function waterAt(L, s) {
+  const d = districtAt(L, s);
+  return d.wet ? d.waterY ?? WATER_Y : null;
 }
 
 export function districtAt(L, s) {

@@ -2,7 +2,7 @@
 // crashes (they cost speed, never end the run), skid marks, the headlight (a spot light plus a
 // painted pool on the road) and exhaust. Moves along the route in track space (s along, x across).
 import * as THREE from 'three';
-import { frameAt, SHOULDER, GROUND_Y, LANE_W, gapSpan, edgeBite, deckShape, BLOCK_LEAD, WRECK_SCALE, BARRIER_H, BARRIER_W, SEC, TUNNEL_H, sectionAt } from './track.js';
+import { frameAt, waterAt, SHOULDER, GROUND_Y, LANE_W, gapSpan, edgeBite, deckShape, BLOCK_LEAD, WRECK_SCALE, BARRIER_H, BARRIER_W, SEC, TUNNEL_H, sectionAt } from './track.js';
 import { toonMaterial, glowMaterial, glowSprite, beamTexture, flareTexture, shaftTexture, toonUniforms, MATERIALS } from './materials.js';
 import { Skids } from './skids.js';
 import { LITTER_LAYER } from './litter.js';
@@ -177,6 +177,7 @@ const CORNER_SLIDE = 0.35;
 // A kicker throws the bike all the way across to a higher deck only at this share of top speed or more
 const KICK_FULL = 0.75;
 const LEAP_POP = 1.0; // m/s of extra sideways push as the bike leaves an open edge
+const BLOCK_RAMP = { rise: 2.2, home: true }; // a fallen building's rubble heap: a ramp that throws you back over to the freeway
 const LAND_MARGIN = 0.2; // m past a deck's edge that still counts as landing on it
 // In the air the bike keeps the line it left on: the road bends away under it, and only a little
 // of the stick still turns it (AIR_STEER of TURN_ACC). Clear the barrier on the outside of a bend
@@ -657,7 +658,7 @@ export class Player {
       else if (ramp) this.hopBack(F, true, ramp);
       // the deck runs out at its crumbled tip, or rubble from a fallen building throws you back
       else if (par.exit === 'drop' && this.s > par.s1 - 7) this.hopBack(F, false);
-      else if (par.exit === 'block' && this.s > par.s1 - BLOCK_LEAD) this.hopBack(F, true);
+      else if (par.exit === 'block' && this.s > par.s1 - BLOCK_LEAD) this.hopBack(F, true, BLOCK_RAMP); // its rubble heap is a ramp home
     }
     if (!this.hop && sh && this.deck) {
       const side = this.deck.side, w = sh.half + SHOULDER - 0.45;
@@ -774,7 +775,7 @@ export class Player {
     // the rider's bike keeps its own line: off an edge with a small pop, thrown back by rubble or a
     // kicker toward where it would have been carried, and it lands only if that reaches the freeway
     // (off a kicker: only its own line, so straight on lands back on the deck)
-    if (this.free) Object.assign(this.hop, { vx: vx !== undefined ? -side * LEAP_POP : ramp ? 0 : (this.hop.tx - this.x) / T, xp: this.x, side, free: true, par });
+    if (this.free) Object.assign(this.hop, { vx: vx !== undefined ? -side * LEAP_POP : ramp && !ramp.home ? 0 : (this.hop.tx - this.x) / T, xp: this.x, side, free: true, par });
     if (!rubble && this.yAir > 1.5) {
       // off a higher deck's edge: a little pop over the lip, then the drop, however long it takes
       this.vy = 1.5;
@@ -955,7 +956,7 @@ export class Player {
     this.yAir += this.vy * dt;
     const fr = frameAt(this.L, this.s, this.F);
     // land on the ground (or the water) below instead of sinking through it
-    const floor = GROUND_Y + 0.3 - fr.pos.y;
+    const floor = Math.max(GROUND_Y + 0.3, waterAt(this.L, this.s) ?? -1e9) - fr.pos.y;
     if (this.yAir < floor) { this.yAir = floor; this.vy = 0; this.v *= Math.pow(0.02, dt); }
     this.pose(dt, fr);
     this.root.rotation.x = Math.min(1.2, f.t * 1.6);

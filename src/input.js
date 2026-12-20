@@ -65,7 +65,7 @@ export class Input {
       z.addEventListener('lostpointercapture', end);
       z.addEventListener('contextmenu', (e) => e.preventDefault());
     }
-    // boost: a thumb anywhere low on the right (it only fires once the tank is full)
+    // boost: a thumb anywhere on the right half (it only fires once the tank is full)
     this.boostId = null;
     this.throttleEl = document.getElementById('throttle');
     if (this.throttleEl) {
