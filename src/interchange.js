@@ -24,6 +24,14 @@ const GROUND_LIFT = 0.12; // m the ground roads sit over the ground plane
 const COL_R = 0.9; // m, pier column radius
 const LIGHT_EVERY = [32, 48]; // m between street lights along the route
 const LIGHT_H = 12; // m
+// more flyovers over the route, repeated along the interchange's long straight runs so it reads as a
+// stack all the way through, not one peak (the owner's aerials of the Southfield interchange)
+const RUN_GAP = [55, 95]; // m between them along the route
+const RUN_KEEP = 75; // m kept clear either side of the X in the middle
+const RUN_H = [[9, 11], [14.5, 17], [20, 23]]; // m, the heights they're drawn at, low, mid and high tier
+const RUN_OUT = [150, 230]; // m out to each side where they come down to the ground
+const RUN_SKEW = 0.45; // most they lean off square (along per out)
+const RUN_PAIR = 0.35; // chance one comes as a stacked pair, a second deck a tier up beside it
 
 // The Southfield layout, metres from the middle: x along the route, z out to its right, h above the
 // route (G: on the ground). [name, lanes, blue girders, piers, side road?, control points]
@@ -44,6 +52,27 @@ const PLAN = [
   ['se', 1, true, true, [[32, 300, G], [34, 190, -8], [45, 130, -2], [80, 92, 2], [130, 78, 1], [230, 74, 0], [320, 72, 0]]],
 ];
 const ALONG = new Set(['i96n', 'i96nn', 'i96s']); // run with the route: no skew, no stretch
+
+/** The repeated flyovers for one interchange, drawn from its own seed so its other parts are as before. */
+function runFlyovers(ic) {
+  const R = mulberry32((ic.seed ^ 0x5bd1e995) >>> 0), rand = (a, b) => a + R() * (b - a);
+  const out = [];
+  let i = 0;
+  for (const dir of [-1, 1]) {
+    for (let u = RUN_KEEP + rand(0, 25); u < IX_REACH - 30; u += rand(...RUN_GAP)) {
+      const tiers = R() < RUN_PAIR ? [0, 2] : [(R() * 3) | 0];
+      const kMax = Math.max(0, Math.min(RUN_SKEW, (IX_REACH - u - 40) / RUN_OUT[1])); // stay inside the interchange's reach
+      const k = rand(-kMax, kMax), bend = rand(-25, 25), oL = rand(...RUN_OUT), oR = rand(...RUN_OUT);
+      for (const [j, t] of tiers.entries()) {
+        const h = rand(...RUN_H[t]), x = dir * u + j * rand(8, 14) * dir;
+        out.push(['run' + i++, R() < 0.3 ? 2 : 1, true, true, [
+          [x - k * oL + bend, -oL, G], [x - k * oL * 0.6 + bend * 0.6, -oL * 0.6, h * 0.45], [x - k * 50 + bend * 0.2, -50, h],
+          [x, 0, h], [x + k * 50 - bend * 0.2, 50, h], [x + k * oR * 0.6 - bend * 0.6, oR * 0.6, h * 0.45], [x + k * oR - bend, oR, G]]]);
+      }
+    }
+  }
+  return out;
+}
 
 /** A variation for one interchange at s (track.js calls this with its seeded rng). */
 export function planVariant(rng, s) {
@@ -83,7 +112,7 @@ export function layoutInterchange(L, ic) {
   const F = {};
   const routeY = (u) => frameAt(L, ic.s + u, F).pos.y;
   const decks = [];
-  for (const [name, lanes0, girders, piers, cp0] of PLAN) {
+  for (const [name, lanes0, girders, piers, cp0] of [...PLAN, ...runFlyovers(ic)]) {
     if (['ne', 'nw', 'sw', 'se'].includes(name) && !ic.corners.includes(name)) continue;
     if ((name === 'svcW' || name === 'svcE') && !ic.svc) continue;
     if (name === 'i96nn' && !ic.nn) continue;
@@ -202,7 +231,7 @@ export function interchangeMaterials() {
     x.strokeStyle = fg; x.lineWidth = 8; x.strokeRect(14, 14, w - 28, h - 28);
     x.strokeStyle = fg;
     const lh = (h - 60) / lines.length;
-    lines.forEach((t, i) => megaCanvas(x, t, w / 2, 34 + lh * (i + 0.5) - lh * 0.32, lh * 0.62, { align: 'center', weight: 0.8 }));
+    lines.forEach((t, i) => megaCanvas(x, t, w / 2, 34 + lh * (i + 0.5) - lh * 0.32, lh * 0.62 * 0.8, { align: 'center', weight: 0.8 })); // lettering 20% under its first size
     // weathered after the owner's Southfield photos: faded patches, rust run from the bolts, shot holes
     for (let i = 0; i < 40; i++) { x.fillStyle = `rgba(${200 + rand(0, 40)},${200 + rand(0, 40)},190,${rand(0.04, 0.16)})`; x.fillRect(rand(0, w), rand(0, h), rand(20, 120), rand(10, 60)); }
     for (let i = 0; i < 9; i++) { x.fillStyle = `rgba(110,60,30,${rand(0.3, 0.7)})`; x.fillRect(rand(20, w - 20), rand(0, h * 0.3), rand(3, 7), rand(40, h)); }
@@ -387,8 +416,8 @@ export function pieces(world, ic, g) {
   return [
     ...decks.filter((d) => d.ground).map((d) => deckGroup([d])),
     deckGroup(decks.filter((d) => d.along)),
-    deckGroup(decks.filter((d) => !d.ground && !d.along).slice(0, 3)),
-    deckGroup(decks.filter((d) => !d.ground && !d.along).slice(3)),
+    // the flyovers and ramps, three to a piece so no frame builds too many
+    ...(() => { const up = decks.filter((d) => !d.ground && !d.along), out = []; for (let i = 0; i < up.length; i += 3) out.push(deckGroup(up.slice(i, i + 3))); return out; })(),
     piers,
     props,
   ];

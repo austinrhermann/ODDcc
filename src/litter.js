@@ -18,7 +18,7 @@ const LITTER_HEAP = 520;
 const LITTER_BONES = 45;
 const LITTER_TRASH = 32;
 const LITTER_RUBBLE = 55;
-const LITTER_DENSITY = 0.8; // scales how many heaps of every kind there are
+const LITTER_DENSITY = 0.48; // scales how many heaps of every kind there are (0.8, then 40% fewer)
 const LITTER_SCALE = 1.15; // every piece is built this much larger (hit radius and stacking follow)
 // these are built this much larger again (the owner's pick from the litter lineup)
 const GROW = 1.3;
@@ -834,7 +834,7 @@ export class Litter {
       }
     };
     // a big heap of the dead and one of trash every LITTER_HEAP metres or so
-    const N = Math.max(4, Math.round(((S1 - S0) / LITTER_HEAP) * LITTER_DENSITY)), span = (S1 - S0) / N;
+    const N = Math.max(2, Math.round(((S1 - S0) / LITTER_HEAP) * LITTER_DENSITY)), span = (S1 - S0) / N;
     for (let i = 0; i < N; i++) {
       // the dead
       const b = find(S0 + span * (i + 0.1), S0 + span * (i + 0.5), 4);

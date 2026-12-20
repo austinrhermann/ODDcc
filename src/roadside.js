@@ -37,6 +37,7 @@ const CELLS = {
   bb0: [0, 1216, 1024, 352], bb1: [1024, 1216, 1024, 352], bb2: [0, 1568, 1024, 352], bb3: [1024, 1568, 1024, 352],
 };
 
+const SIGN_TEXT = 0.8; // the green signs' lettering, against its first size
 const GREEN = '#24704a', CREAM = '#e6e3d4', YEL = '#d9a521', INK = '#1b1b1a';
 
 function paintAtlas() {
@@ -120,11 +121,11 @@ function paintAtlas() {
     border(w, h - sh + 6, CREAM, 6, 10, 18);
     // a diamond state marker and a shield, after the Exit 8 sign
     x.save(); x.translate(w * 0.32, h * 0.2); x.rotate(Math.PI / 4); x.fillStyle = CREAM; x.fillRect(-48, -48, 96, 96); x.restore();
-    text('10', w * 0.32, h * 0.2, 44, INK, 1.2);
+    text('10', w * 0.32, h * 0.2, 44 * SIGN_TEXT, INK, 1.2);
     usShield(w * 0.6, h * 0.2, 58, '24');
-    text('LODGE FWY', w / 2, h * 0.47, 62, CREAM, 0.85);
-    text('TELEGRAPH RD', w / 2, h * 0.65, 62, CREAM, 0.85);
-    text('EXIT ONLY', w / 2, h - sh / 2, 56, INK, 1);
+    text('LODGE FWY', w / 2, h * 0.47, 62 * SIGN_TEXT, CREAM, 0.85);
+    text('TELEGRAPH RD', w / 2, h * 0.65, 62 * SIGN_TEXT, CREAM, 0.85);
+    text('EXIT ONLY', w / 2, h - sh / 2, 56 * SIGN_TEXT, INK, 1);
     arrow(w * 0.12, h - sh / 2, 74, Math.PI / 4, INK, 10);
     arrow(w * 0.88, h - sh / 2, 74, Math.PI / 4, INK, 10);
     weather(w, h, 1.4);
@@ -132,30 +133,30 @@ function paintAtlas() {
   cell('guide2', (w, h) => {
     x.fillStyle = GREEN; x.fillRect(0, 0, w, h); border(w, h, CREAM);
     usShield(w * 0.5, h * 0.22, 52, '10', 'MICHIGAN');
-    text('NORTH', w / 2, h * 0.5, 46, CREAM);
-    text('SOUTHFIELD', w / 2, h * 0.7, 52, CREAM);
-    text('1/2 MILE', w / 2, h * 0.87, 38, CREAM);
+    text('NORTH', w / 2, h * 0.5, 46 * SIGN_TEXT, CREAM);
+    text('SOUTHFIELD', w / 2, h * 0.7, 52 * SIGN_TEXT, CREAM);
+    text('1/2 MILE', w / 2, h * 0.87, 38 * SIGN_TEXT, CREAM);
     weather(w, h, 1.2);
   });
-  cell('tab', (w, h) => { x.fillStyle = GREEN; x.fillRect(0, 0, w, h); border(w, h, CREAM, 5, 8, 10); text('EXIT 8', w / 2, h / 2, 62, CREAM); weather(w, h, 0.5); });
+  cell('tab', (w, h) => { x.fillStyle = GREEN; x.fillRect(0, 0, w, h); border(w, h, CREAM, 5, 8, 10); text('EXIT 8', w / 2, h / 2, 62 * SIGN_TEXT, CREAM); weather(w, h, 0.5); });
   // the distance sign hung off a bridge, its corner bent down
   cell('dist', (w, h) => {
     x.fillStyle = GREEN; x.fillRect(0, 0, w, h); border(w, h, CREAM, 6, 10, 22);
     [['CHICAGO BLVD', '1/4'], ['PALLISTER AVE', '1 1/4'], ['W GRAND BLVD', '1 1/2']].forEach(([a, b], i) => {
       const y = h * (0.24 + i * 0.27);
-      text(a, 50, y, 62, CREAM, 0.85, 'left');
-      text(b, w - 50, y, 62, CREAM, 0.85, 'right');
+      text(a, 50, y, 62 * SIGN_TEXT, CREAM, 0.85, 'left');
+      text(b, w - 50, y, 62 * SIGN_TEXT, CREAM, 0.85, 'right');
     });
     weather(w, h, 1.2);
   });
   // NORTH LODGE FWY. / the old MICHIGAN US 10 shield / KEEP LEFT, tagged and peeling
   cell('lodge', (w, h) => {
     x.fillStyle = '#2b7a50'; x.fillRect(0, 0, w, h); border(w, h, CREAM, 6, 8, 10);
-    text('NORTH', w / 2, h * 0.08, 52, CREAM, 0.9);
-    text('LODGE', w / 2, h * 0.18, 52, CREAM, 0.9);
-    text('FWY.', w / 2, h * 0.28, 52, CREAM, 0.9);
+    text('NORTH', w / 2, h * 0.08, 52 * SIGN_TEXT, CREAM, 0.9);
+    text('LODGE', w / 2, h * 0.18, 52 * SIGN_TEXT, CREAM, 0.9);
+    text('FWY.', w / 2, h * 0.28, 52 * SIGN_TEXT, CREAM, 0.9);
     usShield(w / 2, h * 0.56, 104, '10', 'MICHIGAN');
-    text('KEEP LEFT', w / 2, h * 0.86, 50, CREAM, 0.9);
+    text('KEEP LEFT', w / 2, h * 0.86, 50 * SIGN_TEXT, CREAM, 0.9);
     x.fillStyle = '#141414'; x.fillRect(w * 0.36, h * 0.92, w * 0.5, h * 0.05);
     tag(w * 0.55, h * 0.55, 70, '#8fd1c0');
     tag(w * 0.22, h * 0.93, 34, '#dfe8e4');
@@ -181,10 +182,10 @@ function paintAtlas() {
   cell('exit', (w, h) => {
     const gh = h * 0.76;
     x.fillStyle = GREEN; x.fillRect(0, 0, w, gh); border(w, gh, CREAM, 5, 9, 8);
-    text('EXIT 7B', w / 2, gh * 0.2, 62, CREAM);
+    text('EXIT 7B', w / 2, gh * 0.2, 62 * SIGN_TEXT, CREAM);
     arrow(w / 2, gh * 0.62, 170, -0.45, CREAM, 26);
     x.fillStyle = YEL; x.fillRect(0, gh, w, h - gh); x.strokeStyle = INK; x.lineWidth = 4; x.strokeRect(6, gh + 4, w - 12, h - gh - 10);
-    text('30 MPH', w / 2, gh + (h - gh) / 2, 66, INK, 1);
+    text('30 MPH', w / 2, gh + (h - gh) / 2, 66 * SIGN_TEXT, INK, 1);
     weather(w, h, 0.8);
   });
   cell('chevron', (w, h) => {
@@ -194,8 +195,8 @@ function paintAtlas() {
     weather(w, h, 0.4);
   });
   cell('clear', (w, h) => { x.fillStyle = YEL; x.fillRect(0, 0, w, h); x.strokeStyle = INK; x.lineWidth = 4; x.strokeRect(5, 5, w - 10, h - 10); text('14 FT 0 IN', w / 2, h / 2, 54, INK, 1.1); weather(w, h, 0.4); });
-  cell('streetA', (w, h) => { x.fillStyle = GREEN; x.fillRect(0, 0, w, h); border(w, h, CREAM, 4, 6, 10); text('MONTEREY AVE', w / 2, h / 2, 46, CREAM); weather(w, h, 0.3); });
-  cell('streetB', (w, h) => { x.fillStyle = GREEN; x.fillRect(0, 0, w, h); border(w, h, CREAM, 4, 6, 10); text('HIGHLAND AVE', w / 2, h / 2, 46, CREAM); weather(w, h, 0.3); });
+  cell('streetA', (w, h) => { x.fillStyle = GREEN; x.fillRect(0, 0, w, h); border(w, h, CREAM, 4, 6, 10); text('MONTEREY AVE', w / 2, h / 2, 46 * SIGN_TEXT, CREAM); weather(w, h, 0.3); });
+  cell('streetB', (w, h) => { x.fillStyle = GREEN; x.fillRect(0, 0, w, h); border(w, h, CREAM, 4, 6, 10); text('HIGHLAND AVE', w / 2, h / 2, 46 * SIGN_TEXT, CREAM); weather(w, h, 0.3); });
 
   // billboards: vinyl faded, torn and flapping (the copy is made up)
   const vinylTears = (w, h) => {
