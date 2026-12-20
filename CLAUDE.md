@@ -75,7 +75,7 @@ URL parameters:
 | `fires.js` | Burning wrecks (pixel flame sprites, light pool, halo; the halo is drawn pulled toward the camera, so it fades out when a hill's crest hides the fire, `hidden`) and the boost flame: on the courier's bike and every RACE rider's, two streams of fire fixed to the tailpipe's two holes (`mount`, `EXHAUST_HOLES` and `BOOST_JET` in player.js), on the rival a screen-facing jet |
 | `megafont.js` | The 0-MEGA lettering as a stroke font after the REF logo: inline SVG for HTML (`megaize`, `setMega`, `megaSvg`, `data-mega`) and `megaCanvas` for the HUD |
 | `hud.js` | The 0-MEGA phone, drawn on a canvas used both as the 2D HUD and on the 3D handlebar phone. Its turn arrow is painted in code after REF ui_arrow (`paintArrow`: graded bends, tight elbows, S-bends, a stem that shortens as the bend nears) and the whole screen refreshes like a slow CRT, every `CRT_STEP` m ridden (`phosphor` bakes glow and scanlines into each frame, `composite` adds the afterglow and roll), the arrow one frame per refresh. Its map draws the road ahead as wide as it really is (`MAP_*`), with the side decks, crossing roads and holes |
-| `input.js` | Keyboard and touch: on the left the first version's floating joystick (a thumb anywhere low on the left grabs it there; up for gas, down to brake, left and right to steer, analog); on the right the owner's painted red boost arrow (`public/assets/ui`), shown when the tank is full and fading as it drains (`updateBoostButton` in main.js); a thumb anywhere low on the right boosts |
+| `input.js` | Keyboard and touch: on the left the first version's floating joystick (a thumb anywhere low on the left grabs it there; up for gas, down to brake, left and right to steer, analog); on the right the owner's painted red boost arrow (`public/assets/ui`), shown when the tank is full and fading as it drains (`updateBoostButton` in main.js); a thumb anywhere on the right half boosts |
 | `assets.js` | Loads `public/assets` and toonifies the models |
 | `net.js` | RACE lobbies over WebRTC (PeerJS): the host's browser is the hub and relays every guest's messages; invite links are `?race=CODE` |
 | `race.js` | RACE riding: other riders as remote bikes that follow their reports, bashing, rider colours (`paintRider`), start slots, finish order |
@@ -92,17 +92,17 @@ URL parameters:
     follows `D.vmax`, which `SPEED` in track.js scales.
   - Hazards are `{type:'car'|'ramp', model:'car_sedan'|'car_suv'|'truck', s, x, hl, hw, rot, row?}`.
     `model` is a size class; `pickVehicle` turns it into a wreck type. Wrecks are built ~15% over real size
-    (`WRECK_SCALE` in track.js); hazard `hl`/`hw` and car spacing are scaled with it. A ramp's slab is fitted to
-    its wreck in world.js (`rampFit`), which sets `back`, `slabTop` and `rise` for the jump check.
+    (`WRECK_SCALE` in track.js); hazard `hl`/`hw` and car spacing are scaled with it. A ramp is drawn as a broken hunk of road leaned on a heap of its rubble (`rubbleRamp` in world.js), sized to
+    the wreck it was (`rampFit`, which sets `back`, `slabTop` and `rise` for the jump check); the wreck itself isn't drawn.
   - **Side decks** (`parallels` with `alt: true`) run higher or lower beside the route: on the
     inside of a bend, where they are a real shortcut, or on a straight, where they may swing out
     and back (`swing`). Every twin deck is one too. Along each deck, `par.links` alternate ways
-    on and off. Going up takes a kicker ramp, every 40–65 m (on the freeway, a hazard with `alt`
+    on and off. Going up takes a kicker ramp, every 40–65 m with only `KICK_KEEP` of them kept (own rng; the first always stays) (on the freeway, a hazard with `alt`
     set; on a lower deck, built by `deckRamp`). Going down is open along the whole run: the low
     side's barrier is gone (gap links with a `len`), so you can drop off anywhere. Each deck
     has an `exit`: `merge` (joins the freeway), `drop` (a broken inner edge and crumbled end you
-    fall off, higher decks only) or `block` (a building fallen across it; its rubble throws you
-    back). `deckShape(L, par, s)` in track.js is the one source for the deck's offset, height,
+    fall off, higher decks only) or `block` (a building fallen across it; its rubble heap is a ramp, `BLOCK_RAMP` in player.js, that throws you
+    back to the freeway). `deckShape(L, par, s)` in track.js is the one source for the deck's offset, height,
     width and broken edge; the world mesh and the player both use it. Every hop between the route and a deck is a real leap
     (`hop.vx`): off an open edge it carries the sideways speed you left with, off a kicker it reaches
     the deck only near top speed (`KICK_FULL`); land short and you fall into the gap. On a deck,
@@ -113,6 +113,9 @@ URL parameters:
   controls start at the top, where the rival waits. The off-ramp starts at `exitS`/`rampDownS` and
   its ride down is the closing shot (`L.exitView`). `buildRampBlocks` packs city blocks around both
   loops after REF 050_anim.blend; the route-side city rows stay out of the ramps.
+- **Flood water.** Each flooded district has its own level (`waterY`, `waterAt(L, s)` in track.js): mostly low,
+  but `FLOOD_HIGH` of them stand almost up to the deck, `FLOOD_GAP` under the lowest road the courier can ride there
+  (crossings under the route may drown). world.js builds the water, sunk wrecks and foam at it; a fall lands on it.
 - **Chunks.** `World.update(s)` keeps chunks from s−70 to s+300 and builds at most one chunk or
   crossing per frame, so streaming doesn't hitch. Chunk builds take about 2–12 ms.
 - **Materials.**
@@ -123,7 +126,7 @@ URL parameters:
   - Fog is three's, plus a distance haze (`HAZE_GLSL`, `uHazeNear`/`uHazeFar`): far things fade into the sky colour, not the fog colour, so what streams in at the far end of the world comes out of the sky instead of popping in.
   - Weathering (moss and drips) is on by default. It's off for foliage, water, the bike, drones and
     litter.
-  - `enableCutout` makes a material see-through around the courier; it's switched off for now (`CUTOUT` in main.js).
+  - `enableCutout` makes a material see-through just round the front of the bike: a small cone (`CUT_AHEAD`, `uCutR`/`uCutR2` in `updateCutout`), thinned by a 4x4 Bayer dither and never fully open (`CUT_GLSL`); `CUTOUT` in main.js switches it.
   - `toonify(mat, { still: true })` leaves out the PS1 vertex snap and texture warp: the buildings use it, since their walls are single big panels the warp swam across.
   - Every toon material registers in `MATERIALS` so it can be compiled up front (see Performance).
 - **Rival pacing** lives in `drones.js` (`RIVAL_*` constants, `paceRival`).
