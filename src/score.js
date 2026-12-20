@@ -8,13 +8,16 @@ export const ROUTE_MULT = [1, 2, 3]; // route A, B, C
 export const RIVAL_BONUS = 300; // delivery: beat the 0-MEGA drone to the drop (before the route's multiplier)
 export const PLACE_BONUS = [1000, 600, 300]; // race: 1st, 2nd, 3rd (before the multiplier)
 export const LOST_FINE = 1500; // race: finished without the package (before the multiplier)
+const LOST_SHARE = 0.75; // a delivery that arrives without its package loses this share of its points
 
 const mult = (L) => ROUTE_MULT[L.tier ?? 0] ?? 1;
 
 /** A delivery's points: remaining s on the clock, and whether the rival drone got there first. */
-export function deliveryScore(L, remaining, rivalFirst) {
+export function deliveryScore(L, remaining, rivalFirst, pkg = true) {
   const parts = [['Time left', PER_SECOND * Math.max(0, remaining)]];
   if (!rivalFirst) parts.push(['Beat the 0-MEGA drone', RIVAL_BONUS]);
+  // a thief got away with it: you still arrive, but for a fraction of the pay
+  if (!pkg) parts.push(['Package lost', -parts.reduce((a, [, v]) => a + v, 0) * LOST_SHARE]);
   return scored(L, parts);
 }
 
