@@ -23,6 +23,8 @@ const CROSS_WIDE_ADD = [3, 4];
 const CROSS_HUGE = 0.18, CROSS_HUGE_ADD = [8, 13];
 const crossAdd = (r) => { const k = r(); return k < CROSS_HUGE ? r.int(...CROSS_HUGE_ADD) : k < CROSS_HUGE + CROSS_WIDE ? r.int(...CROSS_WIDE_ADD) : 0; };
 const IX_PER_ROUTE = 1, IX_PAD = 60; // m of plain straight past each end
+const IX_SWAY = [0.05, 0.09]; // rad: the route weaves this far off straight through an interchange (and back)
+const IX_SWELL = [1.5, 3]; // m: and rises and dips this much
 const IX_EASE = 150; // m over which the hills level out to run flat through an interchange
 const RAMP_SHARE = 0.55; // jump ramps on the freeway, against the first tuning (about 40% fewer, once their spots are cleared)
 const OPEN_GAP = 0.85; // spacing between hazards on open road, against the first tuning (more wrecks)
@@ -149,7 +151,10 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
   for (let i = 0; i < D.turns; i++) {
     const lanes = rng.weighted(T.lanes) | 0;
     // an interchange needs a long straight with room past its ramps' ends
-    if (ixSlots.has(i)) push(SEC.ROAD, IX_REACH * 2 + IX_PAD * 2, 0, 3, { ix: true });
+    if (ixSlots.has(i)) push(SEC.ROAD, IX_REACH * 2 + IX_PAD * 2, 0, 3, {
+      ix: true, // and through it the route weaves and swells a little (the whole interchange follows it)
+      sway: xrng.range(...IX_SWAY) * (xrng() < 0.5 ? -1 : 1), swayN: xrng.int(2, 3), swell: xrng.range(...IX_SWELL), swellN: xrng.int(2, 4),
+    });
     push(SEC.ROAD, rng.range(95, 190), 0, lanes);
     if (specialSlots.has(i)) {
       // every special is a roofed, snaking tunnel ridden in first person (no open-topped chutes)
@@ -219,7 +224,9 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     const taper = Math.min(40, sg.len * 0.6);
     for (let i = 0; i < sg.len; i++, s++) {
       const t = i / sg.len;
-      const k = sg.angle ? (sg.angle / sg.len) * (Math.PI / 2) * Math.sin(Math.PI * (t + 0.5 / sg.len)) : 0;
+      let k = sg.angle ? (sg.angle / sg.len) * (Math.PI / 2) * Math.sin(Math.PI * (t + 0.5 / sg.len)) : 0;
+      // a weave: heading off by sway·sin(2π·swayN·t), so it leaves on the heading it came in on
+      if (sg.sway) k += sg.sway * (Math.sin(6.2832 * sg.swayN * (i + 1) / sg.len) - Math.sin(6.2832 * sg.swayN * i / sg.len));
       px[s] = x; pz[s] = z; hd[s] = h; type[s] = sg.type; segIdx[s] = si; turnIdx[s] = turnsDone;
       const lt = Math.min(1, i / taper);
       lanes[s] = prevLanes + (sg.lanes - prevLanes) * (lt * lt * (3 - 2 * lt));
@@ -260,13 +267,18 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     for (const sg of segs) if (sg.ix) for (let i = Math.max(0, sg.s0 - IX_EASE); i < Math.min(n, sg.s1 + IX_EASE); i++) {
       ixFlat[i] = smooth(Math.max(sg.s0 + IX_PAD - i, i - (sg.s1 - IX_PAD), 0) / IX_EASE);
     }
+    // in place of the hills there, a few long low swells
+    const ixSwell = new Float32Array(n);
+    for (const sg of segs) if (sg.ix) for (let i = sg.s0; i < Math.min(n, sg.s1); i++) {
+      ixSwell[i] = sg.swell * (1 - ixFlat[i]) * Math.sin(3.1416 * sg.swellN * (i - sg.s0) / sg.len);
+    }
     const build = (f) => { // f: how much shorter the waves run
       for (let i = s0; i <= s1; i++) {
         let u = 0;
         for (const w of waves) u += w.w * Math.sin((i - s0) / w.len * f * 6.283 + w.ph);
         u /= wsum;
         const ease = smooth(Math.min(i - s0, s1 - i) / HILL_EASE);
-        hill[i] = (u < 0 ? -HILL_DEEP * Math.tanh(-a * u * HILL_DIP / HILL_DEEP) : a * u) * ease * ixFlat[i];
+        hill[i] = (u < 0 ? -HILL_DEEP * Math.tanh(-a * u * HILL_DIP / HILL_DEEP) : a * u) * ease * ixFlat[i] + ixSwell[i];
       }
       let g = 0;
       for (let i = s0; i < s1; i++) g = Math.max(g, Math.abs(hill[i + 1] - hill[i]));

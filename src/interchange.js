@@ -35,10 +35,8 @@ const RUN_OUT = [150, 230]; // m out to each side where they come down to the gr
 const RUN_SKEW = 0.45; // most they lean off square (along per out)
 const RUN_LANES = { 1: 2, 2: 3, 3: 3, 4: 2, 6: 1.5, 8: 1.2, 10: 0.8, 12: 0.7, 16: 0.5 }; // how wide the repeated flyovers are, lanes: weights (some thin, some massive)
 const X_LANES = [1, 2, 3, 5, 8, 12, 16]; // the X flyovers, picked from the interchange's own seed
-const RUN_PAIR = 0.35;
+const RUN_PAIR = 0.35; // chance one comes as a stacked pair, a second deck a tier up beside it
 const TRAFFIC_FILL = 0.4, TRAFFIC_MAX = 60; // share of the interchange's lanes filled with stalled cars, and the most in all
-const WOBBLE_X = 9, WOBBLE_H = 1.8; // m: the flyovers bend and dip this much off their straight lines
-const ALONG_STEP = 70, ALONG_Z = 3, ALONG_H = 2.2; // m: the side carriageways drift and swell this much every ALONG_STEP // chance one comes as a stacked pair, a second deck a tier up beside it
 
 // The Southfield layout, metres from the middle: x along the route, z out to its right, h above the
 // route (G: on the ground). [name, lanes, blue girders, piers, side road?, control points]
@@ -71,7 +69,6 @@ const pickLanes = (R) => {
 function runFlyovers(ic) {
   const R = mulberry32((ic.seed ^ 0x5bd1e995) >>> 0), rand = (a, b) => a + R() * (b - a);
   const out = [];
-  const w = () => rand(-WOBBLE_X, WOBBLE_X), wh = () => rand(-WOBBLE_H, WOBBLE_H);
   let i = 0;
   for (const dir of [-1, 1]) {
     for (let u = RUN_KEEP + rand(0, 25); u < IX_REACH - 30; u += rand(...RUN_GAP)) {
@@ -81,8 +78,8 @@ function runFlyovers(ic) {
       for (const [j, t] of tiers.entries()) {
         const h = rand(...RUN_H[t]), x = dir * u + j * rand(8, 14) * dir;
         out.push(['run' + i++, pickLanes(R), true, true, [
-          [x - k * oL + bend, -oL, G], [x - k * oL * 0.6 + bend * 0.6 + w(), -oL * 0.6, h * 0.45 + wh()], [x - k * 50 + bend * 0.2 + w(), -50, h + wh()],
-          [x + w(), 0, h + wh()], [x + k * 50 - bend * 0.2 + w(), 50, h + wh()], [x + k * oR * 0.6 - bend * 0.6 + w(), oR * 0.6, h * 0.45 + wh()], [x + k * oR - bend, oR, G]]]);
+          [x - k * oL + bend, -oL, G], [x - k * oL * 0.6 + bend * 0.6, -oL * 0.6, h * 0.45], [x - k * 50 + bend * 0.2, -50, h],
+          [x, 0, h], [x + k * 50 - bend * 0.2, 50, h], [x + k * oR * 0.6 - bend * 0.6, oR * 0.6, h * 0.45], [x + k * oR - bend, oR, G]]]);
       }
     }
   }
@@ -136,18 +133,7 @@ export function layoutInterchange(L, ic) {
     if (name === 'i96s' && !ic.south) continue;
     const lanes = name.startsWith('m39') ? ic.m39 : name === 'x1' || name === 'x2' ? xLanes[name] : lanes0;
     const along = ALONG.has(name);
-    // the side carriageways drift and swell a little along their run instead of lying dead straight
-    let cpIn = cp0;
-    if (along) {
-      cpIn = [];
-      const [a0, a1] = [cp0[0], cp0[cp0.length - 1]];
-      for (let x = a0[0]; x < a1[0]; x += ALONG_STEP) {
-        const t = (x - a0[0]) / (a1[0] - a0[0]), z = a0[1] + (a1[1] - a0[1]) * t, edge = x === a0[0];
-        cpIn.push([x, z + (edge ? 0 : (XR() * 2 - 1) * ALONG_Z), edge ? 0 : (XR() * 2 - 1) * ALONG_H]);
-      }
-      cpIn.push(a1);
-    }
-    const cp = cpIn.map(([x, z, h]) => {
+    const cp = cp0.map(([x, z, h]) => {
       let hh = h;
       if (name === 'x1' && h === 9) hh = ic.hx[0];
       if (name === 'x2' && h === 16) hh = ic.hx[1];
@@ -433,13 +419,27 @@ export function pieces(world, ic, g) {
     const over = decks.find((d) => !d.ground && !d.along && d.girders);
     if (over) {
       let best = null;
-      for (const p of over.pts) {
+      over.pts.forEach((p, i) => {
         const u = (p.u ?? 0);
         frameAt(L, ic.s + u, F);
         const d = Math.hypot(p.x - F.pos.x, p.z - F.pos.z);
-        if (d < 3 && p.y - F.pos.y > 6 && (!best || d < best.d)) best = { p, d, yaw: F.heading };
+        if (d < 3 && p.y - F.pos.y > 6 && (!best || d < best.d)) best = { p, d, i, yaw: F.heading };
+      });
+      if (best) {
+        // on the face the courier rides up to, out past the deck's edge (however wide it is) and turned to
+        // lie flat on it, so it never ends up inside the deck
+        const { p, i } = best, q = over.pts[Math.min(over.pts.length - 1, i + 1)], o = over.pts[Math.max(0, i - 1)];
+        let dx = q.x - o.x, dz = q.z - o.z;
+        const dl = Math.hypot(dx, dz) || 1;
+        dx /= dl; dz /= dl;
+        let nx = -dz, nz = dx; // the deck's side normal
+        const fx = Math.sin(best.yaw), fz = Math.cos(best.yaw), k = fx * nx + fz * nz;
+        if (k > 0) { nx = -nx; nz = -nz; } // the side facing the oncoming courier
+        if (Math.abs(k) > 0.3) {
+          const out = over.half + 0.3;
+          panel(M.clearance, 4.2, 1.05, p.x + nx * out, p.y - 0.9, p.z + nz * out, Math.atan2(nx, nz), 0, 0);
+        }
       }
-      if (best) panel(M.clearance, 4.2, 1.05, best.p.x - Math.sin(best.yaw) * 3.2, best.p.y - 1.6, best.p.z - Math.cos(best.yaw) * 3.2, best.yaw + Math.PI, 0, 0);
     }
   };
 

@@ -542,7 +542,9 @@ export function crossingPieces(c, cf, F, mat, clear = () => true) {
   const P = (t, a, y, out) => out.set(C.x + fwd.x * t + right.x * a, C.y + y, C.z + fwd.z * t + right.z * a);
   const yaw = Math.atan2(fwd.x, fwd.z);
   const routeY = F.pos.y;
-  const signYaw = F.heading + Math.PI; // faces the oncoming courier
+  // signs lie flat on the crossing's face toward the oncoming courier (its -right side), not square to the
+  // route, so on a skewed crossing they don't sink into the fascia
+  const signYaw = Math.atan2(-right.x, -right.z);
   if (c.style === 'foot') {
     const paint = R() < 0.5 ? 'red' : 'beige';
     const half = FOOT_W / 2, gh = 1.35;
@@ -588,7 +590,7 @@ export function crossingPieces(c, cf, F, mat, clear = () => true) {
     }
     for (const [a, y] of [[-half, 0.55], [half, 0.55], [-half, 1.1], [half, 1.1], [-half, cageH], [half, cageH], [0, top]]) B.beam('dark', P(t0 + 3.6, a, y, p), P(t1 - 3.6, a, y, q), 0.07);
     // the clearance sign and the street's name on the girder facing the courier
-    const fa = -half - 0.18;
+    const fa = -half - 0.24;
     const sp = (t, y, out) => P(t, fa, y, out);
     B.add('back', sp(rand(-2, 0), -gh * 0.5 + 0.15, p), 2.4, 0.6, 0.06, signYaw, 0, 0, 'clear');
     if (R() < 0.8) B.add('back', sp(rand(3, 5) * (R() < 0.5 ? -1 : 1), -gh * 0.5 + 0.15, p), 2.4, 0.6, 0.06, signYaw, 0, rand(-0.04, 0.04), R() < 0.5 ? 'streetA' : 'streetB');
@@ -624,7 +626,7 @@ export function crossingPieces(c, cf, F, mat, clear = () => true) {
     for (let t = -span + 2; t <= span - 2; t += 5.5) B.add('rustLt', P(t, 0, 0, p).setY(under - 0.4), 0.18, 0.55, half * 2 - 1.4, yaw + Math.PI / 2);
     // the clearance sign (and now and then a street's name) on the fascia facing the courier
     if (R() < 0.5) {
-      const fa = -(cf.half + EDGE) - 0.15;
+      const fa = -(cf.half + EDGE) - 0.3;
       B.add('back', P(rand(-2, 2), fa, 0, p).setY(C.y - 1.0), 2.6, 0.65, 0.06, signYaw, 0, 0, 'clear');
       if (R() < 0.5) B.add('back', P(rand(4, 7), fa, 0, p).setY(C.y - 1.0), 2.6, 0.65, 0.06, signYaw, 0, rand(-0.05, 0.05), R() < 0.5 ? 'streetA' : 'streetB');
     }
