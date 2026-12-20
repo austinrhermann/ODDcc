@@ -691,18 +691,38 @@ export class World {
     const conc = [], bars = [];
     const tmp = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
     // the road broken into hunks along its length (some split across too), each knocked a little askew
-    const n = r.int(3, 4), gap = 0.14, cut = [-Ls / 2];
+    const n = r.int(3, 4), gap = 0.42, cut = [-Ls / 2]; // wide cracks between the hunks
     for (let i = 1; i < n; i++) cut.push(-Ls / 2 + (i / n) * Ls + r.range(-0.25, 0.25));
+    // a hunk's outline, x across and z along: broken edges zigzag, the old road edges only chip
+    const zig = (pts, ax, az, bx, bz, step, amp, nx, nz) => {
+      const len = Math.hypot(bx - ax, bz - az), k = Math.max(2, Math.round(len / step));
+      for (let j = 0; j < k; j++) {
+        const t = j / k, o = j ? r.range(-amp, amp) : 0;
+        pts.push(new THREE.Vector2(ax + (bx - ax) * t + nx * o, az + (bz - az) * t + nz * o));
+      }
+    };
+    const hunk = (a, b, z0, z1, crackLo, crackHi, crackL, crackR) => {
+      const pts = [];
+      zig(pts, a, z0, b, z0, 0.22, crackLo ? 0.22 : 0.05, 0, 1);
+      zig(pts, b, z0, b, z1, 0.3, crackR ? 0.2 : 0.06, 1, 0);
+      zig(pts, b, z1, a, z1, 0.22, crackHi ? 0.22 : 0.05, 0, 1);
+      zig(pts, a, z1, a, z0, 0.3, crackL ? 0.2 : 0.06, 1, 0);
+      const th = T * r.range(0.85, 1.15);
+      const geo = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: th, bevelEnabled: false });
+      geo.rotateX(Math.PI / 2).translate(0, th / 2, 0); // the outline lies flat, the hunk centred on y = 0
+      return jitter(geo, 0.03, r.int(1, 999), 0.05);
+    };
     cut.push(Ls / 2);
     for (let i = 0; i < n; i++) {
       const z0 = cut[i] + (i ? gap / 2 : 0), z1 = cut[i + 1] - (i < n - 1 ? gap / 2 : 0);
       const xs = r() < 0.45 ? [-W / 2, r.range(-0.4, 0.4), W / 2] : [-W / 2, W / 2];
       for (let k = 0; k < xs.length - 1; k++) {
         const a = xs[k] + (k ? gap / 2 : 0), b = xs[k + 1] - (k < xs.length - 2 ? gap / 2 : 0);
-        const box = jitter(new THREE.BoxGeometry(b - a, T * r.range(0.85, 1.15), z1 - z0, 2, 1, 2), 0.06, r.int(1, 999), 0.04).toNonIndexed();
+        const box = hunk(a, b, z0, z1, i > 0, i < n - 1, k > 0, k < xs.length - 2);
         box.computeVertexNormals();
-        e.set(r.range(-0.05, 0.05), r.range(-0.05, 0.05), r.range(-0.06, 0.06));
-        box.applyMatrix4(tmp.compose(v.set((a + b) / 2, r.range(-0.08, 0.02), (z0 + z1) / 2), q.setFromEuler(e), one)).applyMatrix4(SM);
+        e.set(r.range(-0.06, 0.06), r.range(-0.06, 0.06), r.range(-0.07, 0.07));
+        box.translate(-(a + b) / 2, 0, -(z0 + z1) / 2); // knocked askew about its own middle
+        box.applyMatrix4(tmp.compose(v.set((a + b) / 2, r.range(-0.1, 0.02), (z0 + z1) / 2), q.setFromEuler(e), one)).applyMatrix4(SM);
         conc.push(box);
       }
       // rebar across each crack, holding the hunks together

@@ -52,8 +52,8 @@ export const BLOCK_LEAD = 20; // m before its end where a fallen building's rubb
 
 export const SEC = { ROAD: 0, TUNNEL: 1, NARROW: 2, RAMP_UP: 3, RAMP_DOWN: 4 };
 export const WATER_Y = GROUND_Y + 1.4; // the flood's lowest level
-const FLOOD_HIGH = 0.75; // share of flooded districts where the water stands almost up to the deck
-const FLOOD_GAP = 2.2; // m kept between the high water and the lowest road over it (the deck is 1.9 deep)
+const FLOOD_HIGH = 0.35; // share of flooded districts where the water stands almost up to the deck
+const FLOOD_GAP = 2.6; // m kept between the high water and the lowest road over it (the deck is 1.9 deep)
 const KICK_KEEP = 0.4; // share of the side decks' kicker ramps kept (60% fewer than at first)
 
 const SPEED = 1.045; // scales every top speed (was 1.2; cut 20%, then 10% more, then 10% back up, then 10% more)
@@ -480,9 +480,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
 
   // ---- 4b) interchanges (interchange.js) sit on the long straights laid out for them, out of the flood ----
   const interchanges = segs.filter((sg) => sg.ix).map((sg) => planVariant(xrng, Math.round(sg.s0 + sg.len / 2)));
-  // a drowned world: every district is flooded (the interchanges too, their ground roads under water),
-  // all but the ones round the on- and off-ramps, whose low roads keep the roll they had
-  for (const d of districts) if (d.s0 >= rampUpS + 150 && d.s1 <= rampDownS - 150) d.wet = true;
+  for (const ic of interchanges) for (const d of districts) if (d.s1 > ic.s - IX_REACH && d.s0 < ic.s + IX_REACH) d.wet = false;
   const nearIx = (a, b, pad = 40) => interchanges.some((ic) => b > ic.s - IX_REACH - pad && a < ic.s + IX_REACH + pad);
 
   // ---- 5) crossing highways, perpendicular, over and under the route ----
@@ -693,7 +691,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     // (a crossing road under the route may go under too: a drowned highway)
     const top = Math.max(WATER_Y, low - FLOOD_GAP);
     const r = wrng();
-    d.waterY = r < FLOOD_HIGH ? top - (r / FLOOD_HIGH) * 1.0 : WATER_Y + (top - WATER_Y) * (0.45 + 0.35 * wrng());
+    d.waterY = r < FLOOD_HIGH ? top - (r / FLOOD_HIGH) * 1.2 : WATER_Y + (top - WATER_Y) * 0.3 * wrng();
   }
 
   return {

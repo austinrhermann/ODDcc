@@ -32,6 +32,8 @@ const RUN_KEEP = 75; // m kept clear either side of the X in the middle
 const RUN_H = [[7.2, 8], [11.5, 12.5], [16, 17]]; // m, the heights they're drawn at, low, mid and high tier
 const RUN_OUT = [150, 230]; // m out to each side where they come down to the ground
 const RUN_SKEW = 0.45; // most they lean off square (along per out)
+const RUN_LANES = { 1: 2, 2: 3, 3: 3, 4: 2, 6: 1.5, 8: 1 }; // how wide the repeated flyovers are, lanes: weights (some thin, some massive)
+const X_LANES = [1, 2, 3, 5]; // the X flyovers, picked from the interchange's own seed
 const RUN_PAIR = 0.35; // chance one comes as a stacked pair, a second deck a tier up beside it
 
 // The Southfield layout, metres from the middle: x along the route, z out to its right, h above the
@@ -54,6 +56,13 @@ const PLAN = [
 ];
 const ALONG = new Set(['i96n', 'i96nn', 'i96s']); // run with the route: no skew, no stretch
 
+const pickLanes = (R) => {
+  const tot = Object.values(RUN_LANES).reduce((a, b) => a + b, 0);
+  let k = R() * tot;
+  for (const [n, w] of Object.entries(RUN_LANES)) if ((k -= w) < 0) return +n;
+  return 1;
+};
+
 /** The repeated flyovers for one interchange, drawn from its own seed so its other parts are as before. */
 function runFlyovers(ic) {
   const R = mulberry32((ic.seed ^ 0x5bd1e995) >>> 0), rand = (a, b) => a + R() * (b - a);
@@ -66,7 +75,7 @@ function runFlyovers(ic) {
       const k = rand(-kMax, kMax), bend = rand(-25, 25), oL = rand(...RUN_OUT), oR = rand(...RUN_OUT);
       for (const [j, t] of tiers.entries()) {
         const h = rand(...RUN_H[t]), x = dir * u + j * rand(8, 14) * dir;
-        out.push(['run' + i++, R() < 0.3 ? 2 : 1, true, true, [
+        out.push(['run' + i++, pickLanes(R), true, true, [
           [x - k * oL + bend, -oL, G], [x - k * oL * 0.6 + bend * 0.6, -oL * 0.6, h * 0.45], [x - k * 50 + bend * 0.2, -50, h],
           [x, 0, h], [x + k * 50 - bend * 0.2, 50, h], [x + k * oR * 0.6 - bend * 0.6, oR * 0.6, h * 0.45], [x + k * oR - bend, oR, G]]]);
       }
@@ -112,13 +121,15 @@ export function layoutInterchange(L, ic) {
   if (ic.decks) return ic.decks;
   const F = {};
   const routeY = (u) => frameAt(L, ic.s + u, F).pos.y;
+  const XR = mulberry32((ic.seed ^ 0x2545f491) >>> 0);
+  const xLanes = { x1: X_LANES[(XR() * X_LANES.length) | 0], x2: X_LANES[(XR() * X_LANES.length) | 0] };
   const decks = [];
   for (const [name, lanes0, girders, piers, cp0] of [...PLAN, ...runFlyovers(ic)]) {
     if (['ne', 'nw', 'sw', 'se'].includes(name) && !ic.corners.includes(name)) continue;
     if ((name === 'svcW' || name === 'svcE') && !ic.svc) continue;
     if (name === 'i96nn' && !ic.nn) continue;
     if (name === 'i96s' && !ic.south) continue;
-    const lanes = name.startsWith('m39') ? ic.m39 : lanes0;
+    const lanes = name.startsWith('m39') ? ic.m39 : name === 'x1' || name === 'x2' ? xLanes[name] : lanes0;
     const along = ALONG.has(name);
     const cp = cp0.map(([x, z, h]) => {
       let hh = h;
@@ -314,7 +325,9 @@ export function pieces(world, ic, g) {
         const fx = b.x - a.x, fz = b.z - a.z, fl = Math.hypot(fx, fz) || 1;
         const rx = -fz / fl, rz = fx / fl;
         const halfW = (d.lanes * LANE_W) / 2;
-        const spots = (halfW > 5 ? [-halfW * 0.5, halfW * 0.5] : [0]).map((c) => [p.x + rx * c, p.z + rz * c]);
+        // a column every 10 m or so across it, so the wide ones stand on a row of them
+        const nc = halfW > 5 ? Math.max(2, Math.round((halfW * 2) / 10)) : 1;
+        const spots = (nc === 1 ? [0] : [...Array(nc)].map((_, k) => -halfW * 0.7 + (k / (nc - 1)) * halfW * 1.4)).map((c) => [p.x + rx * c, p.z + rz * c]);
         const blocked = spots.some(([sx, sz]) => onInterchange(ic, sx, sz, COL_R + 0.5, top, di) || underRoute(L, ic.s, sx, sz, COL_R + 0.5));
         if (blocked) return;
         acc = 0;
