@@ -15,7 +15,8 @@ import { megaCanvas } from './megafont.js';
 import { mulberry32 } from './rng.js';
 
 export const IX_REACH = 330; // m along the route either side of its middle
-const IX_CLEAR = 6.5; // m, least height between two decks that cross
+const IX_CLEAR = 5.0; // m, least height between two decks that cross (6.5 at first; tightened so the stack feels compact)
+const ROUTE_CLEAR = 6.5; // m, least height of a deck over the route itself, so the rider and camera pass under
 const MERGE_DH = 2.5; // m: decks this close in height where they meet are joining, not crossing
 const STEP = 3; // m between deck samples
 const PIER_EVERY = 27; // m between piers along a deck
@@ -26,9 +27,9 @@ const LIGHT_EVERY = [32, 48]; // m between street lights along the route
 const LIGHT_H = 12; // m
 // more flyovers over the route, repeated along the interchange's long straight runs so it reads as a
 // stack all the way through, not one peak (the owner's aerials of the Southfield interchange)
-const RUN_GAP = [55, 95]; // m between them along the route
+const RUN_GAP = [40, 70]; // m between them along the route
 const RUN_KEEP = 75; // m kept clear either side of the X in the middle
-const RUN_H = [[9, 11], [14.5, 17], [20, 23]]; // m, the heights they're drawn at, low, mid and high tier
+const RUN_H = [[7.2, 8], [11.5, 12.5], [16, 17]]; // m, the heights they're drawn at, low, mid and high tier
 const RUN_OUT = [150, 230]; // m out to each side where they come down to the ground
 const RUN_SKEW = 0.45; // most they lean off square (along per out)
 const RUN_PAIR = 0.35; // chance one comes as a stacked pair, a second deck a tier up beside it
@@ -41,9 +42,9 @@ const PLAN = [
   ['m39e', 3, false, false, [[-14, -320, G], [-2, -100, G], [8, 100, G], [20, 320, G]]],
   ['svcW', 2, false, false, [[-75, -320, G], [-62, -100, G], [-55, 100, G], [-50, 320, G]]],
   ['svcE', 2, false, false, [[40, -220, G], [50, 0, G], [58, 200, G], [62, 320, G]]],
-  ['i96n', 3, true, true, [[-320, -30, 0], [0, -26, 0], [320, -24, 0]]],
-  ['i96nn', 2, true, true, [[-300, -52, 0], [0, -48, 0], [230, -46, 0]]],
-  ['i96s', 2, true, true, [[-320, 34, 0], [0, 30, 0], [230, 30, 0]]],
+  ['i96n', 3, true, true, [[-320, -24, 0], [0, -21, 0], [320, -20, 0]]],
+  ['i96nn', 2, true, true, [[-300, -42, 0], [0, -39, 0], [230, -38, 0]]],
+  ['i96s', 2, true, true, [[-320, 27, 0], [0, 24, 0], [230, 24, 0]]],
   ['x1', 1, true, true, [[-60, -210, G], [-55, -150, -6], [-46, -80, 6], [-34, -46, 9], [-18, -10, 9], [-4, 20, 9], [8, 50, 8], [14, 95, -2], [18, 170, G]]],
   ['x2', 1, true, true, [[2, -210, G], [4, -140, -4], [0, -80, 10], [-10, -40, 16], [-22, 0, 16], [-32, 40, 16], [-34, 80, 6], [-30, 150, -6], [-27, 233, G]]],
   ['ne', 1, true, true, [[-6, -320, G], [10, -200, -10], [20, -130, -3], [40, -100, 2], [75, -80, 3], [130, -70, 1], [200, -68, 0], [300, -66, 0]]],
@@ -83,7 +84,7 @@ export function planVariant(rng, s) {
     flip: rng.chance(0.5) ? -1 : 1, // mirror across the route
     skew: rng.range(-0.2, 0.2), // M-39 meets the route this far off square (rise per metre out)
     stretch: rng.range(0.85, 1.2), // the ramps' sweep along the route
-    hx: [rng.range(8.5, 10), rng.range(15, 17.5)], // m, the X flyovers over the route
+    hx: [rng.range(7.2, 8), rng.range(11.8, 13)], // m, the X flyovers over the route
     corners, nn: rng.chance(0.7), south: rng.chance(0.85), svc: rng.chance(0.7),
     m39: rng.int(2, 4), // lanes each way on M-39
   };
@@ -158,12 +159,12 @@ export function layoutInterchange(L, ic) {
           for (const o of placed) for (const q of o.pts) {
             const reach = d.half + (q.half || o.half);
             if (Math.abs(q.x - p.x) > reach || Math.abs(q.z - p.z) > reach || Math.hypot(q.x - p.x, q.z - p.z) > reach) continue;
-            const dh = p.y - q.y;
-            if (Math.abs(dh) >= IX_CLEAR) continue;
+            const dh = p.y - q.y, clear = o.name === 'route' ? ROUTE_CLEAR : IX_CLEAR;
+            if (Math.abs(dh) >= clear) continue;
             // a ramp coming down to the ground roads is joining them, not crossing
             if (o.ground && p.y - GROUND_Y < IX_CLEAR + MERGE_DH) continue;
-            const under = q.y - IX_CLEAR;
-            if (dh < 0 && under - GROUND_Y > 6) p.y = under; else p.y = Math.min(q.y + IX_CLEAR, top);
+            const under = q.y - clear;
+            if (dh < 0 && under - GROUND_Y > 6) p.y = under; else p.y = Math.min(q.y + clear, top);
             moved = true;
           }
         }
@@ -407,7 +408,7 @@ export function pieces(world, ic, g) {
         const u = (p.u ?? 0);
         frameAt(L, ic.s + u, F);
         const d = Math.hypot(p.x - F.pos.x, p.z - F.pos.z);
-        if (d < 3 && p.y - F.pos.y > 7 && (!best || d < best.d)) best = { p, d, yaw: F.heading };
+        if (d < 3 && p.y - F.pos.y > 6 && (!best || d < best.d)) best = { p, d, yaw: F.heading };
       }
       if (best) panel(M.clearance, 4.2, 1.05, best.p.x - Math.sin(best.yaw) * 3.2, best.p.y - 1.6, best.p.z - Math.cos(best.yaw) * 3.2, best.yaw + Math.PI, 0, 0);
     }
