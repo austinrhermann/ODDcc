@@ -42,7 +42,7 @@ export class Vista {
   /** deps: { scene, world, player, drones, weather, lighting, settings, rig, template, animations } */
   constructor(deps) {
     Object.assign(this, deps);
-    this.L = generateLevel(ROUTE.level, ROUTE.seed, ROUTE.tier);
+    this.L = generateLevel(ROUTE.level, ROUTE.seed, ROUTE.tier, { extras: false }); // the view as picked, before interchanges came in
     this.on = false;
     this.t = 0;
     this.camPos = new THREE.Vector3();

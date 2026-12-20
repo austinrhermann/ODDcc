@@ -12,6 +12,7 @@ import { Fires } from './fires.js';
 import { Litter } from './litter.js';
 import { vehicleMesh, vehicleBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots } from './vehicles.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { layoutInterchange, onInterchange, interchangeMaterials, pieces as interchangePieces, IX_REACH } from './interchange.js';
 
 const CHUNK = 80;
 const ROW = 2;
@@ -111,6 +112,7 @@ export class World {
     scene.add(this.root);
     this.chunks = new Map();
     this.crossObjs = new Map();
+    this.ixObjs = new Map(); // interchange -> { g, todo }: built a piece a frame (interchange.js)
     this.blockObjs = new Map(); // the dense city blocks around the on- and off-ramp loops
     this.mats = this.makeMaterials();
     // these are drawn from both sides wherever they're used: set it once here, before the shaders are
@@ -145,6 +147,7 @@ export class World {
       side: toonMaterial({ map: rep(T.concrete_side, 1, 1), ...dbl }),
       under: toonMaterial({ color: 0x55524c, ...dbl }),
       // crossing highways reuse the deck look but can be seen through around the courier
+      ix: interchangeMaterials(), // the interchanges' girders, piers, lights and signs (interchange.js)
       cross: {
         roads: [crossRoad(T.road), crossRoad(T.road2)],
         barrier: enableCutout(toonMaterial({ map: rep(T.barrier, 1, 1), ...dbl })),
@@ -254,11 +257,19 @@ export class World {
         par.pts.push({ x: v.x, z: v.z, s: par.s1 - 6, r: 12 });
       }
     }
+    // the interchanges' decks, laid out now so the city and plants keep off them as chunks build
+    for (const ic of L.interchanges || []) {
+      layoutInterchange(L, ic);
+      const F = frameAt(L, ic.s, {});
+      ic.cx = F.pos.x; ic.cz = F.pos.z;
+    }
   }
 
   clear() {
     for (const c of this.chunks.values()) this.disposeGroup(c.group);
     for (const g of this.crossObjs.values()) this.disposeGroup(g);
+    for (const o of this.ixObjs.values()) this.disposeGroup(o.g);
+    this.ixObjs.clear();
     for (const g of this.blockObjs.values()) this.disposeGroup(g);
     this.blockObjs.clear();
     this.chunks.clear();
@@ -288,6 +299,7 @@ export class World {
     };
     for (const c of this.chunks.values()) take(c.group);
     for (const g of this.crossObjs.values()) take(g);
+    for (const o of this.ixObjs.values()) take(o.g);
     all.sort((a, b) => a[0] - b[0]);
     const U = psxUniforms.uFoam.value;
     for (let i = 0; i < FOAM_MAX; i++) {
@@ -324,6 +336,21 @@ export class World {
       const live = c.keep ? c.s < s + 330 : c.s > s - 130 && c.s < s + 330;
       if (live && !this.crossObjs.has(c) && !built) { this.crossObjs.set(c, this.buildCrossing(c)); built = true; }
       else if (!live && this.crossObjs.has(c)) { this.disposeGroup(this.crossObjs.get(c)); this.crossObjs.delete(c); }
+    }
+    // interchanges: a piece a frame from well ahead, gone once well behind
+    for (const ic of L.interchanges || []) {
+      const live = ic.s - s < IX_REACH + 300 && s - ic.s < IX_REACH + 130;
+      let o = this.ixObjs.get(ic);
+      if (live && !built && (!o || o.todo.length)) {
+        if (!o) {
+          o = { g: new THREE.Group(), todo: null };
+          this.root.add(o.g);
+          this.ixObjs.set(ic, o);
+          o.todo = interchangePieces(this, ic, o.g);
+        }
+        o.todo.shift()();
+        built = true;
+      } else if (!live && o) { this.disposeGroup(o.g); this.ixObjs.delete(ic); }
     }
     for (const zone of ['entry', 'exit']) {
       const live = zone === 'entry' ? s < L.rampUpS + 200 : s > L.rampDownS - 420;
@@ -952,6 +979,10 @@ export class World {
   }
 
   inCrossing(x, z, r, sHint, skip = null) {
+    for (const ic of this.L.interchanges || []) {
+      const dx = x - ic.cx, dz = z - ic.cz, reach = IX_REACH + 120 + r;
+      if (dx * dx + dz * dz < reach * reach && onInterchange(ic, x, z, r)) return true;
+    }
     for (const c of this.L.crossings) {
       if (c === skip) continue;
       const cf = c.frame || (c.frame = this.crossingFrame(c));
