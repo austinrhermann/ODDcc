@@ -233,8 +233,8 @@ const CUT_GLSL = /* glsl */ `
     // depth limit along the cone: 1/depth runs linearly across the screen on the road plane
     float _lim = 1.0 / mix(1.0 / uCutDepth, 1.0 / uCutDepth2, _t) - 2.5;
     if (_cr < _r && vViewPosition.z < _lim) {
-      // soft: thinned by an ordered PS1 dither, never fully open (even the middle keeps a third)
-      float _edge = mix(0.33, 1.0, smoothstep(0.0, _r, _cr));
+      // soft: thinned by an ordered PS1 dither, all but open in the middle, fading out to its rim
+      float _edge = mix(0.06, 1.0, smoothstep(_r * 0.25, _r, _cr));
       vec2 _q = mod(floor(gl_FragCoord.xy), 4.0), _lo = mod(_q, 2.0), _hi = floor(_q / 2.0);
       float _bay = (mod(_lo.x * 2.0 + _lo.y * 3.0, 4.0) * 4.0 + mod(_hi.x * 2.0 + _hi.y * 3.0, 4.0) + 0.5) / 16.0; // 4x4 Bayer
       if (_bay > _edge) discard;
@@ -244,7 +244,7 @@ const CUT_GLSL = /* glsl */ `
 
 // Flood water: flat murky colour with long pale brush streaks, like the water in REF 2Dbackground.png.
 const WATER_PARS = /* glsl */ `
-  varying vec3 vWPos;
+  varying vec3 vWPos; varying float vShore;
   float _h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float _vn(vec2 p) {
     vec2 i = floor(p), f = fract(p);
@@ -281,6 +281,9 @@ const WATER_COLOR = /* glsl */ `
       if (_fp.z < 0.0) continue;
       _f = max(_f, 1.0 - clamp((length(_w - _fp.xy) - _fp.z) / uFoamDist, 0.0, 1.0));
     }
+    // surf where the flood runs out onto the ground: broken bands rolling in, thickest at the waterline
+    float _surf = vShore * 1.4 - _vn(floor(_w * 1.2) / 1.2 * 0.35 + vec2(uTime * 0.5, uTime * 0.2)) * 0.9 - 0.15 * sin(dot(_w, vec2(0.3, 0.2)) - uTime * 2.2);
+    _f = max(_f, clamp(_surf, 0.0, 1.0));
     _f = ceil(_f * uFoamSteps - 0.001) / uFoamSteps;
     diffuseColor.rgb = mix(_c, uFoamCol, _f * 0.85);
   } else {
@@ -288,6 +291,8 @@ const WATER_COLOR = /* glsl */ `
     float _st = _vn(vec2(_wp.x * 0.03, _wp.y * 0.5)) * 0.65 + _vn(vec2(_wp.x * 0.12, _wp.y * 1.7)) * 0.35;
     float _streak = smoothstep(0.6, 0.78, _st);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.58, 0.7, 0.76), _streak * 0.75);
+    float _surf = clamp(vShore * 1.4 - _vn(vWPos.xz * 0.35 + uTime * 0.4) * 0.9, 0.0, 1.0);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.88), _surf * 0.8);
   }
 `;
 // PS1 traits on every toon material (psx.js): vertices snap to the low-res pixel grid, and textures
@@ -471,10 +476,10 @@ export function toonify(mat, { road = false, foliage = false, water = false, wea
     if (water) {
       // the surface heaves on the shared wave (psx.js), so anything floating can ride the same swell
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>\nvarying vec3 vWPos;\nuniform float uTime; uniform float uWaveSpeed; uniform float uWaveStrength; uniform float uWaveLength; uniform float uPsxWater;\n${WAVE_GLSL}`)
+        .replace('#include <common>', `#include <common>\nvarying vec3 vWPos;\nattribute float aShore; varying float vShore;\nuniform float uTime; uniform float uWaveSpeed; uniform float uWaveStrength; uniform float uWaveLength; uniform float uPsxWater;\n${WAVE_GLSL}`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
         { vec3 _ww = (modelMatrix * vec4(transformed, 1.0)).xyz; transformed.y += psxWave(_ww.xz, uTime) * uPsxWater; }`)
-        .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vShore = aShore;');
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\n${WATER_PARS}${WATER_PSX_PARS}`)
         .replace('#include <color_fragment>', WATER_COLOR);

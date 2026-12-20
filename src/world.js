@@ -44,7 +44,9 @@ function crumble(s, side) {
 const EDGE = SHOULDER + BW; // deck beyond the outer lane edge
 const NARROW_H = 2.5;
 const WATER_W = 115; // flood water reaches this far either side of the route
-const WATER_CELL = 4; // m between the flood water's vertices (the PSX waves move them)
+const WATER_CELL = 4;
+const SHORE_MIN = 14, SHORE_PER_M = 2.2, SHORE_MAX = 48; // m the flood's surface runs on past its end, sloping under the ground (more for deep water)
+const SHORE_FOAM = 16; // m of foam in from the shore // m between the flood water's vertices (the PSX waves move them)
 const FOAM_PILLAR = 1.3, FOAM_WRECK = 2.2; // m: foam rings round what stands in the flood
 const MOSS_BANDS = 5; // strands in hanging_moss.png
 const PALM_H = 7.8; // REF palm height at scale 1
@@ -691,22 +693,35 @@ export class World {
     const conc = [], bars = [];
     const tmp = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
     // the road broken into hunks along its length (some split across too), each knocked a little askew
-    const n = r.int(3, 4), gap = 0.42, cut = [-Ls / 2]; // wide cracks between the hunks
+    const n = r.int(4, 6), gap = 0.42, cut = [-Ls / 2]; // wide cracks between the hunks
     for (let i = 1; i < n; i++) cut.push(-Ls / 2 + (i / n) * Ls + r.range(-0.25, 0.25));
     // a hunk's outline, x across and z along: broken edges zigzag, the old road edges only chip
+    // broken edges step in and out in square notches, like the holes' broken lips; the old road edges only chip
     const zig = (pts, ax, az, bx, bz, step, amp, nx, nz) => {
-      const len = Math.hypot(bx - ax, bz - az), k = Math.max(2, Math.round(len / step));
-      for (let j = 0; j < k; j++) {
-        const t = j / k, o = j ? r.range(-amp, amp) : 0;
-        pts.push(new THREE.Vector2(ax + (bx - ax) * t + nx * o, az + (bz - az) * t + nz * o));
+      const len = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / len, uz = (bz - az) / len;
+      let t = 0, o = 0;
+      pts.push(new THREE.Vector2(ax, az));
+      while (t < len - 0.15) {
+        t = Math.min(len, t + r.range(step * 0.5, step * 1.6));
+        pts.push(new THREE.Vector2(ax + ux * t + nx * o, az + uz * t + nz * o));
+        if (t >= len) break;
+        o = r.range(-amp, amp);
+        pts.push(new THREE.Vector2(ax + ux * t + nx * o, az + uz * t + nz * o));
       }
     };
+    const crumbs = [];
     const hunk = (a, b, z0, z1, crackLo, crackHi, crackL, crackR) => {
       const pts = [];
-      zig(pts, a, z0, b, z0, 0.22, crackLo ? 0.22 : 0.05, 0, 1);
-      zig(pts, b, z0, b, z1, 0.3, crackR ? 0.2 : 0.06, 1, 0);
-      zig(pts, b, z1, a, z1, 0.22, crackHi ? 0.22 : 0.05, 0, 1);
-      zig(pts, a, z1, a, z0, 0.3, crackL ? 0.2 : 0.06, 1, 0);
+      zig(pts, a, z0, b, z0, 0.35, crackLo ? 0.32 : 0.06, 0, 1);
+      zig(pts, b, z0, b, z1, 0.45, crackR ? 0.28 : 0.08, 1, 0);
+      zig(pts, b, z1, a, z1, 0.35, crackHi ? 0.32 : 0.06, 0, 1);
+      zig(pts, a, z1, a, z0, 0.45, crackL ? 0.28 : 0.08, 1, 0);
+      // blocky crumbs knocked loose along the broken edges, sunk a little below the top
+      for (const [cz, on] of [[z0, crackLo], [z1, crackHi]]) if (on) for (let j = 0; j < r.int(2, 4); j++) {
+        const sz = r.range(0.18, 0.4), c = new THREE.BoxGeometry(sz * r.range(1, 1.8), sz, sz).toNonIndexed();
+        c.rotateY(r.range(-0.4, 0.4)).rotateX(r.range(-0.3, 0.3)).translate(r.range(a + 0.2, b - 0.2), -sz * 0.3 + r.range(-0.15, 0.05), cz + (cz === z0 ? -1 : 1) * r.range(0.05, 0.2));
+        crumbs.push(c);
+      }
       const th = T * r.range(0.85, 1.15);
       const geo = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: th, bevelEnabled: false });
       geo.rotateX(Math.PI / 2).translate(0, th / 2, 0); // the outline lies flat, the hunk centred on y = 0
@@ -715,15 +730,18 @@ export class World {
     cut.push(Ls / 2);
     for (let i = 0; i < n; i++) {
       const z0 = cut[i] + (i ? gap / 2 : 0), z1 = cut[i + 1] - (i < n - 1 ? gap / 2 : 0);
-      const xs = r() < 0.45 ? [-W / 2, r.range(-0.4, 0.4), W / 2] : [-W / 2, W / 2];
+      const xs = r() < 0.3 ? [-W / 2, W / 2] : r() < 0.6 ? [-W / 2, r.range(-0.4, 0.4), W / 2] : [-W / 2, r.range(-0.9, -0.5), r.range(0.4, 0.8), W / 2];
       for (let k = 0; k < xs.length - 1; k++) {
         const a = xs[k] + (k ? gap / 2 : 0), b = xs[k + 1] - (k < xs.length - 2 ? gap / 2 : 0);
+        crumbs.length = 0;
         const box = hunk(a, b, z0, z1, i > 0, i < n - 1, k > 0, k < xs.length - 2);
         box.computeVertexNormals();
         e.set(r.range(-0.06, 0.06), r.range(-0.06, 0.06), r.range(-0.07, 0.07));
         box.translate(-(a + b) / 2, 0, -(z0 + z1) / 2); // knocked askew about its own middle
-        box.applyMatrix4(tmp.compose(v.set((a + b) / 2, r.range(-0.1, 0.02), (z0 + z1) / 2), q.setFromEuler(e), one)).applyMatrix4(SM);
+        const HM = tmp.compose(v.set((a + b) / 2, r.range(-0.1, 0.02), (z0 + z1) / 2), q.setFromEuler(e), one).clone();
+        box.applyMatrix4(HM).applyMatrix4(SM);
         conc.push(box);
+        for (const c of crumbs) { c.computeVertexNormals(); c.translate(-(a + b) / 2, 0, -(z0 + z1) / 2).applyMatrix4(HM).applyMatrix4(SM); conc.push(c); }
       }
       // rebar across each crack, holding the hunks together
       if (i < n - 1) for (let k = 0; k < r.int(3, 5); k++) {
@@ -1227,34 +1245,61 @@ export class World {
   buildWater(group, s0, s1) {
     const L = this.L;
     const F = this.tmp;
-    const P = [], N = [], I = [];
+    const P = [], N = [], I = [], SH = [];
     // a grid every WATER_CELL m (not one quad across), so the PSX waves can heave it vertex by vertex
     const cols = Math.round((2 * WATER_W) / WATER_CELL), nc = cols + 1;
-    let prevWet = false, r = 0;
+    // no water where the deck runs down to street level (on-ramp, off-ramp, exit)
+    const wetAt = (ss) => {
+      if (ss < 0 || ss > L.n - 2 || ss > L.rampDownS - 40 || !districtAt(L, ss).wet) return null;
+      const wy = waterAt(L, ss) ?? WATER_Y; // each flooded district at its own level (track.js)
+      return frameAt(L, ss, this.tmp3 || (this.tmp3 = {})).pos.y > wy + 1.5 ? wy : null;
+    };
+    // where the flood ends it doesn't stop dead: the surface runs on and slopes down under the ground in
+    // a wavy line, foaming as it goes (aShore in the water shader), so there's a shore, not a cut edge
+    const shoreLen = (wy) => SHORE_MIN + (wy - GROUND_Y) * SHORE_PER_M;
+    let prevOn = false, r = 0;
     for (let s = s0; s <= s1 + 0.001; s += WATER_CELL) {
       const ss = Math.min(s, s1);
       frameAt(L, ss, F);
-      // no water where the deck runs down to street level (on-ramp, off-ramp, exit)
-      const wy = waterAt(L, ss) ?? WATER_Y; // each flooded district at its own level (track.js)
-      const wet = districtAt(L, ss).wet && F.pos.y > wy + 1.5 && ss < L.rampDownS - 40;
+      let wy = wetAt(ss), dist = 0, edge = 1;
+      if (wy === null) {
+        // dry here: the nearest flood within reach, either way
+        for (let d = WATER_CELL; d <= SHORE_MAX; d += WATER_CELL) {
+          const a = wetAt(ss - d) ?? wetAt(ss + d);
+          if (a !== null) { if (d <= shoreLen(a)) { wy = a; dist = d; } break; }
+        }
+      } else {
+        for (let d = WATER_CELL; d <= SHORE_FOAM; d += WATER_CELL) if (wetAt(ss - d) === null || wetAt(ss + d) === null) { edge = d / SHORE_FOAM; break; }
+      }
+      const on = wy !== null;
+      const lvl = wy ?? WATER_Y, len = shoreLen(lvl);
       for (let c = 0; c <= cols; c++) {
         const x = -WATER_W + (c / cols) * 2 * WATER_W;
-        P.push(F.pos.x + F.right.x * x, wy, F.pos.z + F.right.z * x);
+        let y = lvl, sh = on && !dist ? (1 - edge) * 0.8 : 0;
+        if (dist) {
+          // how far down the shore, wobbled across so the waterline wanders
+          const t = THREE.MathUtils.clamp(dist / len + 0.22 * Math.sin(x * 0.045 + ss * 0.013) + 0.12 * Math.sin(x * 0.17 + 1.3), 0, 1);
+          y = lvl - (lvl - GROUND_Y + 0.8) * t * t;
+          sh = 1 - t * 0.5;
+        }
+        P.push(F.pos.x + F.right.x * x, y, F.pos.z + F.right.z * x);
         N.push(0, 1, 0);
+        SH.push(sh);
       }
-      if (r > 0 && wet && prevWet) {
+      if (r > 0 && on && prevOn) {
         for (let c = 0; c < cols; c++) {
           const a = (r - 1) * nc + c, b = r * nc + c;
           I.push(a, b, a + 1, a + 1, b, b + 1);
         }
       }
-      prevWet = wet;
+      prevOn = on;
       r++;
     }
     if (!I.length) return;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+    geo.setAttribute('aShore', new THREE.Float32BufferAttribute(SH, 1));
     geo.setIndex(I);
     const m = new THREE.Mesh(geo, this.mats.water);
     this.mats.water.side = THREE.DoubleSide;
