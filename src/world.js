@@ -12,7 +12,8 @@ import { Fires } from './fires.js';
 import { Litter, jitter } from './litter.js';
 import { vehicleMesh, vehicleBatch, trafficBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots } from './vehicles.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { roadsideMaterial, planRoadside, buildRoadside, crossingPieces } from './roadside.js';
+import { roadsideMaterial, planRoadside, buildRoadside, crossingPieces, Boxes } from './roadside.js';
+import { landmarkKind, buildLandmark, buildToppled } from './landmarks.js';
 import { layoutInterchange, onInterchange, interchangeMaterials, pieces as interchangePieces, IX_REACH } from './interchange.js';
 
 const CHUNK = 80;
@@ -413,6 +414,7 @@ export class World {
     this.buildHazards(group, s0, s1);
     const foot = [];
     buildRoadside(this, group, s0, s1, foot);
+    this.buildToppled(group, s0, s1, foot);
     this.buildCity(group, s0, s1, rng, foot);
     this.buildWater(group, s0, s1);
     this.buildScenery(group, s0, s1, rng, foot);
@@ -1155,6 +1157,25 @@ export class World {
     return false;
   }
 
+  // ---------------- the tower toppled across the freeway (landmarks.js) ----------------
+  buildToppled(group, s0, s1, foot) {
+    const tp = this.L.toppled;
+    if (!tp || tp.s < s0 - 120 || tp.s >= s1 + 120) return;
+    const F = frameAt(this.L, tp.s, {});
+    // keep the city off it, the broken halves either side included
+    for (let x = -tp.half - 50; x <= tp.half + 50; x += 8) {
+      const q = F.pos.clone().addScaledVector(F.right, x);
+      foot.push({ x: q.x, z: q.z, r: 14 });
+    }
+    if (tp.s < s0 || tp.s >= s1) return;
+    const wall = newBucket(), roof = newBucket(), slabW = newBucket(), slabR = newBucket(), box = new Boxes();
+    buildToppled(tp, F, wall, roof, { wall: slabW, roof: slabR }, box, mulberry32(tp.seed));
+    const plain = this.mats.blds[this.mats.blds.length - 1];
+    group.add(bucketMesh(wall, this.mats.blds[1]), bucketMesh(roof, this.mats.roofTop), bucketMesh(slabW, plain), bucketMesh(slabR, this.mats.roofTop));
+    const m = box.mesh(this.mats.roadside);
+    if (m) group.add(m);
+  }
+
   // ---------------- city blocks ----------------
   buildCity(group, s0, s1, rng, foot) {
     const L = this.L;
@@ -1162,6 +1183,9 @@ export class World {
     const buckets = this.mats.blds.map(() => newBucket());
     const roofB = newBucket();
     const roofs = [];
+    // landmarks (landmarks.js) mixed in among the blocks, from their own rng so the city is laid out as before
+    const lr = mulberry32((L.seed * 48271 + Math.floor(s0) * 7 + 12345) >>> 0);
+    const marks = new Boxes(), parked = [];
     Object.keys(ROWS).forEach((kind, ki) => {
       ROWS[kind].forEach((row, ri) => {
         // each row walks the chunk; it only places buildings while inside a district of its kind
@@ -1185,6 +1209,14 @@ export class World {
           const h = rr.range(...row.h);
           const yaw = F.heading + rr.range(-0.12, 0.12);
           const mat = buckets[rr.pick(row.mats)];
+          const mark = L.extras !== false && landmarkKind(lr, !!row.tower);
+          if (mark && this.clearOfRoute(p.x, p.z, r * 1.35, sc)) {
+            const out = p.clone().sub(F.pos).setY(0).normalize();
+            const rm = buildLandmark({ kind: mark, p, yaw, w, d, h, out, wall: mat, roof: roofB, box: marks, cars: parked, rng: lr });
+            foot.push({ x: p.x, z: p.z, r: Math.max(r, rm) });
+            (this.marks ||= []).push({ kind: mark, s: sc, x: p.x, z: p.z, h }); // (for debugging: oddcc.world.marks)
+            continue;
+          }
           if (row.tower && rr.chance(TOWER_SETBACK)) {
             // a stepped tower: a broad base and a narrower shaft on top
             const h0 = h * rr.range(0.45, 0.7), k = rr.range(0.55, 0.8);
@@ -1198,6 +1230,9 @@ export class World {
     });
     buckets.forEach((b, i) => { if (b.idx.length) group.add(bucketMesh(b, this.mats.blds[i])); });
     if (roofB.idx.length) group.add(bucketMesh(roofB, this.mats.roofTop));
+    const mm = marks.mesh(this.mats.roadside);
+    if (mm) group.add(mm);
+    if (parked.length) group.add(trafficBatch(parked));
 
     // water towers and TV antennas on the roofs the camera looks down onto
     const towers = [], antennas = [];
@@ -1341,7 +1376,7 @@ export class World {
     const F = this.tmp;
     const grown = [];
     for (const hz of this.L.hazards) {
-      if (hz.s < s0 || hz.s >= s1) continue;
+      if (hz.s < s0 || hz.s >= s1 || hz.type === 'pillar') continue; // (the toppled tower's columns: buildToppled)
       frameAt(this.L, hz.s, F);
       const p = F.pos.clone().addScaledVector(F.right, hz.x);
       const obj = new THREE.Group();
@@ -1396,6 +1431,7 @@ export class World {
   pickWrecks() {
     let lastOdd = -1e9;
     for (const hz of this.L.hazards) {
+      if (hz.type === 'pillar') continue;
       const r = mulberry32(((hz.s * 97) | 0) ^ (this.L.seed * 131));
       hz.veh = pickVehicle(hz.model, r, hz.type === 'ramp');
       hz.veh.pose = 'up';

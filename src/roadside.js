@@ -30,6 +30,9 @@ const CELLS = {
   steel: [0, 0, 128, 128], back: [128, 0, 128, 128], rust: [256, 0, 128, 128], conc: [384, 0, 128, 128],
   dark: [512, 0, 128, 128], red: [640, 0, 128, 128], beige: [768, 0, 128, 128], ballast: [896, 0, 128, 128],
   rail: [1024, 0, 128, 128], rustLt: [1152, 0, 128, 128], lamp: [1280, 0, 128, 128],
+  // landmark buildings (landmarks.js): deco gold, roof-shack tin, brick and tarp, and the rooftop letters
+  gold: [1408, 0, 128, 128], tin: [1536, 0, 128, 128], brick: [1664, 0, 128, 128], tarp: [1792, 0, 128, 128], crane: [1920, 0, 128, 128],
+  sign0: [0, 1920, 1024, 128], sign1: [1024, 1920, 1024, 128],
   guide: [0, 128, 768, 576], tab: [768, 128, 384, 128], dist: [768, 256, 768, 384], lodge: [1536, 128, 384, 576],
   speed: [0, 704, 288, 384], merge: [288, 704, 288, 288], exit: [576, 704, 384, 480], chevron: [960, 704, 192, 256],
   clear: [1152, 704, 384, 96], streetA: [1152, 800, 384, 96], streetB: [1152, 896, 384, 96],
@@ -112,6 +115,19 @@ function paintAtlas() {
   });
   cell('rail', (w, h) => { x.fillStyle = '#4a3a30'; x.fillRect(0, 0, w, h); x.fillStyle = '#9a9690'; x.fillRect(0, 0, w, h * 0.25); noise(w, h, 80, ['#7a4a2a']); });
   cell('lamp', (w, h) => { x.fillStyle = '#d8d2bc'; x.fillRect(0, 0, w, h); });
+  cell('gold', (w, h) => { x.fillStyle = '#b88a3e'; x.fillRect(0, 0, w, h); noise(w, h, 160, ['#d8aa58', '#7a5a2a', '#5e6a4a'], [0.15, 0.45], [2, 16]); });
+  cell('tin', (w, h) => { x.fillStyle = '#7d8478'; x.fillRect(0, 0, w, h); for (let i = 0; i < w; i += 8) { x.fillStyle = 'rgba(30,30,30,0.25)'; x.fillRect(i, 0, 2, h); } noise(w, h, 200, ['#8a4e2c', '#a0a59a', '#5c5246'], [0.2, 0.6], [2, 14]); });
+  cell('brick', (w, h) => { x.fillStyle = '#8a4a34'; x.fillRect(0, 0, w, h); for (let y = 0; y < h; y += 10) { x.fillStyle = 'rgba(40,24,18,0.5)'; x.fillRect(0, y, w, 2); } noise(w, h, 120, ['#a65e44', '#5e3224', '#7a7a66'], [0.15, 0.4], [2, 12]); });
+  cell('tarp', (w, h) => { x.fillStyle = '#2f5d8a'; x.fillRect(0, 0, w, h); noise(w, h, 140, ['#3f74a8', '#22445f', '#6d6a5c'], [0.15, 0.45], [4, 24]); });
+  cell('crane', (w, h) => { x.fillStyle = '#c2402c'; x.fillRect(0, 0, w, h); noise(w, h, 140, ['#d8603e', '#7a2a24', '#5e4a3e'], [0.15, 0.4], [2, 12]); });
+  // rooftop letters on a see-through ground (the material's alphaTest cuts it out), a dark rim under the tubes
+  const letters = (k, word) => cell(k, (w, h) => {
+    x.clearRect(0, 0, w, h);
+    text(word, w / 2, h / 2, h * 0.72, '#4a1810', 2.6);
+    text(word, w / 2, h / 2, h * 0.72, '#ff5a3a', 1.2);
+  });
+  letters('sign0', 'MOTOR HOTEL');
+  letters('sign1', 'TIRE CITY');
 
   // the Lodge Fwy guide sign: EXIT ONLY strip, route markers, two lines
   cell('guide', (w, h) => {
@@ -258,7 +274,8 @@ function paintAtlas() {
 
 /** The one material every roadside piece shares, made at boot so the warm-up compiles it. */
 export function roadsideMaterial() {
-  return enableCutout(toonMaterial({ map: paintAtlas() }));
+  // (alphaTest: the rooftop letters' cells are see-through round the letters; every other cell is opaque)
+  return enableCutout(toonMaterial({ map: paintAtlas(), alphaTest: 0.5 }));
 }
 
 // ---------------- boxes into one geometry ----------------
@@ -268,7 +285,7 @@ const uvRect = (k) => {
   return [x / AW + e, 1 - (y + h) / AW + e, w / AW - 2 * e, h / AW - 2 * e];
 };
 
-class Boxes {
+export class Boxes {
   constructor() { this.pos = []; this.nor = []; this.uv = []; }
   /**
    * A box of size (sx, sy, sz) at p, turned yaw about up, then pitch, then roll (as 'YXZ'). Every face
@@ -329,7 +346,8 @@ export function planRoadside(world) {
     L.sections.some((sc) => sc.type !== SEC.ROAD && s > sc.s0 - pad && s < sc.s1 + pad) ||
     L.crossings.some((c) => Math.abs(c.s - s) < pad) ||
     L.gaps.some((q) => s > q.s0 - pad * 0.5 && s < q.s1 + pad * 0.5) ||
-    (L.interchanges || []).some((ic) => Math.abs(s - ic.s) < 360);
+    (L.interchanges || []).some((ic) => Math.abs(s - ic.s) < 360) ||
+    (L.toppled && Math.abs(s - L.toppled.s) < pad + 20);
   const barrierGone = (s, side) => world.openEdge(s, side) || L.edges.some((e) => e.side === side && s > e.s0 - 6 && s < e.s1 + 6) ||
     L.parallels.some((p) => p.side === side && s > p.s0 && s < p.s1);
   const bend = (s) => { const a = Math.max(0, s - 12), b = Math.min(L.n - 1, s + 12); return (L.hd[b] - L.hd[a]) / (b - a); };
