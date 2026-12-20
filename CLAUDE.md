@@ -54,7 +54,7 @@ URL parameters:
 
 | File | What it owns |
 |---|---|
-| `main.js` | Renderer, screen flow (start, over the live view in vista.js > route pick A/B/C > ride), the frame loop, the settings and camera panels (the frame-rate cap, `settings.fps`, 12 up to `FPS_MAX` = none), the menus' CRT snow and glitches (`menuStatic`, `GLITCH_*`), shader warm-up, and the `window.oddcc` debug handle |
+| `main.js` | Renderer, screen flow (start, over the live view in vista.js > DELIVERY, the one lobby screen > ride; the old route pick screen is still behind "Take another route"), the frame loop, the settings and camera panels (the frame-rate cap, `settings.fps`, 12 up to `FPS_MAX` = none), the menus' CRT snow and glitches (`menuStatic`, `GLITCH_*`), shader warm-up, and the `window.oddcc` debug handle |
 | `vista.js` | The start screen's live view: a still long-lens camera low on the shoulder of a fixed route (`ROUTE`, `CAM`, `LOOK`, `FOV`) looking down the freeway into the city, the storm cycle run `STORM_PACE` times faster, drones on slow patrols (`PATROLS`), and the yellow courier passing now and then (`RIDER_*`, real `Player` physics on remote bikes). It uses the saved light and weather settings, so the settings opened from the title (see-through over it, `.live`) preview them. `enter()` sets the world up for it (at boot and back from a ride), `exit()` hands it to a ride (`prepareLevel`); `menuView()` in main.js decides when it draws |
 | `score.js` | Points and the one shared leaderboard. A run's points: `PER_SECOND` for each second left on the route's clock, plus `RIVAL_BONUS` (a delivery that beats the drone) or `PLACE_BONUS` (a race), less `LOST_FINE` for a race finished without the package, all times `ROUTE_MULT` (route A, B, C); never below 0. `deliveryScore`, `raceScore` (race.js ranks the podium by it). The done and podium screens hold the run in `pendingScore` until it's sent from the SCORES screen (`openBoard` in main.js) under the typed name (shared with the RACE name). `fetchBoard`/`submitScore` talk to `api/scores.js`: a Vercel function over one Upstash Redis sorted set (`oddcc:board`, top 200 kept, 20 shown), its keys set by the Upstash integration in Vercel's Storage tab (`KV_REST_API_URL`/`_TOKEN`). `npm run dev` has no /api, so the board shows NO SIGNAL there |
 | `track.js` | `generateLevel(level, seed, tier)` builds the route `L` (`tier` 0–2 is route A–C: A has fewer wrecks, holes and car clusters; B and C 30% longer (`len`), tighter turns, S-bends, fewer lanes, closer wrecks; see `TIERS`; long hills between the ramps, higher and steeper with the level and tier (route A starts where C first did, `HILL_TIER0`; B and C start from 6 and 8 m crests, `HILL_START`; A, B and C climb at 10%, 25% and 45% from level 1, `HILL_GRADE_START`, their waves shortened to reach it; RACE routes too; wrecks and kickers are tipped to the grade in world.js), `HILL_*`; no hole narrower than `MIN_HOLE_HW` × 2; a straight for each interchange (`ixSlots`, interchange.js); crossing highways are wide (5–8 lanes) `CROSS_WIDE` of the time and massive (10–17 lanes, a row of columns under them) `CROSS_HUGE` of it (`crossAdd`); `FOOT_SHARE` of the overpasses are footbridges and `RAIL_SHARE` a rail bridge (`style`, own rng; `FOOT_DY`, `RAIL_DY`); `extras: false` leaves interchanges and wide crossings out (the title's view); every wreck leaves a clear line past it, moved on down the road or left out if it would close the last gap: `CLEAR_W`, `PASS_M`); `frameAt(L, s)` gives the road's position, heading and width at distance `s` |
@@ -137,8 +137,8 @@ URL parameters:
   - It is solid: riding into it knocks it aside and slows it (`bumpRival`), and it misjudges
     `RIVAL_SLIP` of the wrecks and drone wrecks ahead and clips them (`rivalHits`).
 
-- **RACE (multiplayer).** RACE on the title screen opens a lobby (name, rider colour, invite link,
-  route A/B/C picked by the host); up to 3 riders (`MAX_RIDERS`). Each browser simulates only its own
+- **RACE (multiplayer).** There's no RACE button any more: DELIVERY on the title opens the lobby (name, rider colour, invite link, bots,
+  route A/B/C picked by the host); up to 3 riders (`MAX_RIDERS`). RIDE with nobody else in it (no bots, no guests, or no connection: `soloRoute`) is the classic delivery against the drone and the clock; with bots or guests it's a race. Each browser simulates only its own
   bike and sends its state 20 times a second; other riders are `Player`s built with `{ remote: true }`
   (no spot light, so no shader recompile) and posed from those reports. Every route is rebuilt from
   `(level, seed, pick)` on each browser, so the worlds match. Races have no rival drone and no time
@@ -197,8 +197,8 @@ These are already in place; keep them working.
 
 - `window.oddcc` gives `{ L, player, drones, world, scene, rig, settings, lighting, hud, race, net, toonUniforms }`.
   The renderer is `oddcc.lighting.renderer`.
-- **Start a ride** by clicking `#btn-start` (RIDE painted on the start screen), then `#btn-route-go`
-  on the route screen.
+- **Start a ride** by clicking `#btn-start` (DELIVERY on the start screen), then `#btn-race-go` (RIDE)
+  on the lobby screen (alone, that's a solo delivery).
 - **Teleport.** Set `oddcc.player.s` and `oddcc.player.x`; `player.invuln = 99` rides through
   anything.
 - **Quiet the drones** with `oddcc.drones.nextSpawn = 999`.

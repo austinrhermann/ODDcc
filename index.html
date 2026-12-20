@@ -50,7 +50,6 @@
       <h1 class="start-title" aria-label="ODDcc"><span data-mega="ODD" data-mega-weight="0.95"></span><span class="cc" data-mega="CC" data-mega-weight="1.1"></span></h1>
       <div class="start-menu">
         <button id="btn-start" class="gps-btn go" data-mega="DELIVERY"></button>
-        <button id="btn-race" class="gps-btn go" data-mega="RACE"></button>
         <button id="btn-scores" class="gps-btn" data-mega="SCORES"></button>
         <button id="btn-settings" class="gps-btn" data-mega="SETTINGS"></button>
       </div>
@@ -162,10 +161,11 @@
     </div>
   </section>
 
-  <!-- RACE lobby: name, rider colour, who's in, the invite link and the route (src/net.js) -->
+  <!-- DELIVERY: the one way in. Name, rider colour, who's riding, the invite link, bots and the route
+       (src/net.js). Alone it's a delivery against the drone and the clock; with bots or friends, a race. -->
   <section id="screen-race" class="screen black hidden">
     <div class="gps lobby">
-      <h2 class="gps-title" data-mega="RACE"></h2>
+      <h2 class="gps-title" data-mega="DELIVERY"></h2>
       <div class="lobby-me">
         <input id="race-name" data-raw maxlength="10" placeholder="NAME" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Your name" />
         <div class="riders" id="race-colors">
@@ -184,7 +184,7 @@
       <div class="gps-foot">
         <button class="gps-btn" id="btn-race-back" data-mega="BACK"></button>
         <button class="gps-btn new" id="btn-race-new" data-mega="NEW" aria-label="New routes"></button>
-        <button class="gps-btn go" id="btn-race-go" data-mega="RACE"></button>
+        <button class="gps-btn go" id="btn-race-go" data-mega="RIDE"></button>
       </div>
     </div>
   </section>

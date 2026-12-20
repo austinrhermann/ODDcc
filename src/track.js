@@ -90,7 +90,7 @@ const ROUTE_LEN = 0.7; // scales how many turns and tunnels a route has, so its 
 const TIERS = [
   { ang: [22, 62], radius: [95, 210], sBend: 0, lanes: { 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }, spacing: 1.7, holes: 0.5, crowd: 0.35, slack: 0, len: 1 },
   { ang: [22, 62], radius: [95, 210], sBend: 0, lanes: { 2: 3, 3: 4, 4: 3, 5: 2, 6: 1.5 }, spacing: 1, slack: 0, len: 1.33 },
-  { ang: [35, 85], radius: [55, 120], sBend: 0.3, lanes: { 2: 4, 3: 4, 4: 2, 5: 1 }, spacing: 1.0625, slack: 0.05, len: 1.33 }, // (0.85, then 20% fewer hazards)
+  { ang: [35, 85], radius: [55, 120], sBend: 0.3, lanes: { 2: 4, 3: 4, 4: 2, 5: 1 }, spacing: 0.952, slack: 0.05, len: 1.33 }, // (0.85; now 5% more hazards than B, 1 / 1.05)
 ];
 
 function difficulty(level, len = 1) {

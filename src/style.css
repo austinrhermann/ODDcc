@@ -219,7 +219,6 @@ button:hover { filter: brightness(1.1); }
 }
 
 /* ---------- RACE ---------- */
-.start-menu #btn-race { border-color: var(--blue); }
 .lobby { gap: 1.2dvh; }
 .lobby .gps-title { padding-bottom: 0; }
 .lobby-me { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: center; }

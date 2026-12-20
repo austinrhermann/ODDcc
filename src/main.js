@@ -614,9 +614,11 @@ const newSeed = () => (Math.random() * 2 ** 31) >>> 0;
 let lobbyKey = '';
 let lobbyNote = ''; // an error or notice under the rider list; otherwise it shows the lobby code
 let previewsDone = false;
+// the route picked while no lobby is open (no connection): the screen still works for a solo delivery
+let soloRoute = { level: RACE_LEVEL, seed: newSeed(), pick: 0 };
+const lobbyRoute = () => net?.route || (net ? null : soloRoute);
 
 function wireRace() {
-  $('btn-race').onclick = () => openLobby();
   const name = $('race-name');
   name.value = rider.name;
   name.oninput = () => { rider.name = cleanName(name.value); saveRider(); net?.setMe(rider.name, rider.color); };
@@ -630,9 +632,26 @@ function wireRace() {
   $('btn-race-share').onclick = shareInvite;
   $('btn-race-bots').onclick = () => { if (net?.isHost && state === 'lobby') net.toggleBots(BOT_NAMES); };
   $('btn-race-back').onclick = leaveRace;
-  $('btn-race-new').onclick = () => { if (net?.isHost) net.setRoute({ level: RACE_LEVEL, seed: newSeed(), pick: net.route?.pick ?? 0 }); };
+  $('btn-race-new').onclick = () => {
+    if (net?.isHost) net.setRoute({ level: RACE_LEVEL, seed: newSeed(), pick: net.route?.pick ?? 0 });
+    else if (!net) { soloRoute = { ...soloRoute, seed: newSeed() }; renderLobby(); }
+  };
   $('btn-race-go').onclick = () => {
-    if (!net?.isHost || !net.route || state !== 'lobby') return;
+    if (state !== 'lobby') return;
+    const r = lobbyRoute();
+    if (!r) return;
+    // alone (no bots, no friends, or no connection): a delivery against the drone and the clock
+    if (!net || (net.isHost && net.players.length <= 1)) {
+      net?.close();
+      net = null;
+      picks = makePicks(r.level, r.seed);
+      pick = r.pick;
+      level = r.level;
+      state = 'route';
+      rideRoute();
+      return;
+    }
+    if (!net.isHost || !net.route) return;
     net.setStarted(true);
     net.send({ t: 'go' });
     startRace();
@@ -689,21 +708,25 @@ function renderLobby() {
   });
   $('race-players').innerHTML = players.map((p) =>
     `<span class="who"><i class="dot" style="background:${RIDER_HEX[p.color]}"></i><span class="mega-run">${megaWords(p.name)}</span></span>`).join('');
-  const r = net?.route;
+  const r = lobbyRoute();
   const box = $('race-routes');
   if (r) {
     const key = `${r.level}:${r.seed}`;
     if (key !== lobbyKey) {
       lobbyKey = key;
       box.innerHTML = routeCards(makePicks(r.level, r.seed));
-      box.querySelectorAll('.route-card').forEach((b) => (b.onclick = () => { if (net?.isHost) net.setRoute({ ...net.route, pick: +b.dataset.i }); }));
+      box.querySelectorAll('.route-card').forEach((b) => (b.onclick = () => {
+        if (net?.isHost) net.setRoute({ ...net.route, pick: +b.dataset.i });
+        else if (!net) { soloRoute = { ...soloRoute, pick: +b.dataset.i }; renderLobby(); }
+      }));
     }
-    box.querySelectorAll('.route-card').forEach((b) => { b.classList.toggle('on', +b.dataset.i === r.pick); b.disabled = !net.isHost; });
+    box.querySelectorAll('.route-card').forEach((b) => { b.classList.toggle('on', +b.dataset.i === r.pick); b.disabled = !!net && !net.isHost; });
   } else { box.innerHTML = ''; lobbyKey = ''; }
-  const host = !!net?.isHost;
+  const host = !net || net.isHost; // (no lobby open: it's yours to pick and ride alone)
   $('btn-race-go').classList.toggle('hidden', !host);
   $('btn-race-new').classList.toggle('hidden', !host);
   $('btn-race-bots').classList.toggle('hidden', !host);
+  $('btn-race-bots').disabled = !net?.peer;
   $('btn-race-bots').classList.toggle('on', players.some((p) => p.bot));
   $('btn-race-go').disabled = !r;
   $('btn-race-share').disabled = !net?.peer;
@@ -882,7 +905,7 @@ function drawRiderPreviews() {
 
 // ---------------- UI wiring ----------------
 function wireButtons() {
-  $('btn-start').onclick = () => openRoutes(params.has('level') ? level : 1);
+  $('btn-start').onclick = () => openLobby(); // DELIVERY: one screen for riding alone, with bots or with friends
   wireRace();
   $('btn-route-go').onclick = rideRoute;
   $('btn-route-new').onclick = () => { if (state === 'route') openRoutes(level, true); };
