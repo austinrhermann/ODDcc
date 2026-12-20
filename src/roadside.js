@@ -8,12 +8,12 @@ import * as THREE from 'three';
 import { toonMaterial, enableCutout } from './materials.js';
 import { megaCanvas } from './megafont.js';
 import { mulberry32 } from './rng.js';
-import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, SEC, FOOT_W, RAIL_W } from './track.js';
+import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, SEC, FOOT_W, RAIL_W, TUNNEL_H } from './track.js';
 
-const GANTRY_EVERY = [380, 620]; // m between truss sign gantries over the route
-const CANTI_EVERY = [450, 800]; // m between cantilever sign arms
+const GANTRY_EVERY = [190, 310]; // m between truss sign gantries over the route
+const CANTI_EVERY = [225, 400]; // m between cantilever sign arms
 const POST_EVERY = [70, 150]; // m between post signs on the barrier
-const BILL_EVERY = [130, 240]; // m between billboards (halved from 260–480)
+const BILL_EVERY = [43, 80]; // m between billboards (260–480 at first, then halved, then a third)
 const CHEVRON_R = 150; // m: bends tighter than this get a run of chevrons on their outside barrier
 const CHEVRON_GAP = 16; // m between chevrons
 const CLEAR_S = 32; // m kept clear of crossings, tunnels, chutes and holes
@@ -353,6 +353,8 @@ export function planRoadside(world) {
     for (let u = s + 4; u < e; u += CHEVRON_GAP) if (!blocked(u, 10) && !barrierGone(u, side)) out.push({ kind: 'post', type: 'chevron', s: u, side, seed: R() * 1e9 | 0 });
     s = e + 40;
   }
+  // big green signs hung over the mouth of every tunnel
+  for (const sc of L.sections) if (sc.type === SEC.TUNNEL && sc.s0 > s0 - 100 && sc.s0 < s1 + 100) out.push({ kind: 'portal', s: sc.s0, seed: R() * 1e9 | 0 });
   const POSTS = ['speed', 'speed', 'merge', 'exit', 'lodge', 'lodge'];
   for (let s = s0 + rand(20, 80); s < s1; s += rand(...POST_EVERY)) {
     const side = R() < 0.5 ? -1 : 1;
@@ -361,13 +363,18 @@ export function planRoadside(world) {
     out.push({ kind: 'post', type, s, side, seed: R() * 1e9 | 0 });
   }
   for (let s = s0 + rand(80, 250); s < s1; s += rand(...BILL_EVERY)) {
-    const side = R() < 0.5 ? -1 : 1;
     if (blocked(s, 20)) continue;
     const F = frameAt(L, s, {});
-    const out_ = F.half + EDGE + rand(...BILL_OUT);
-    const x = F.pos.x + F.right.x * side * out_, z = F.pos.z + F.right.z * side * out_;
-    if (!world.clearOfRoute(x, z, BILL_W / 2 + 1, s)) continue;
-    out.push({ kind: 'bill', s, side, off: out_, face: (R() * 4) | 0, lift: rand(...BILL_LIFT), seed: R() * 1e9 | 0 });
+    // try this side, then the other, near then further out, before giving the spot up
+    const first = R() < 0.5 ? -1 : 1, face = (R() * 4) | 0, lift = rand(...BILL_LIFT), seed = R() * 1e9 | 0;
+    const tries = [[first, rand(...BILL_OUT)], [-first, rand(...BILL_OUT)], [first, BILL_OUT[1] + 8], [-first, BILL_OUT[1] + 8]];
+    for (const [side, d] of tries) {
+      const off = F.half + EDGE + d;
+      const x = F.pos.x + F.right.x * side * off, z = F.pos.z + F.right.z * side * off;
+      if (!world.clearOfRoute(x, z, BILL_W / 2 + 1, s)) continue;
+      out.push({ kind: 'bill', s, side, off, face, lift, seed });
+      break;
+    }
   }
   return out.sort((a, b) => a.s - b.s);
 }
@@ -391,6 +398,7 @@ export function buildRoadside(world, group, s0, s1, foot) {
     if (o.kind === 'gantry') gantry(B, F, xb, R, rand, p, q);
     else if (o.kind === 'canti') cantilever(B, F, xb, o.side, R, rand, p, q);
     else if (o.kind === 'post') post(B, F, xb, o, R, rand, p);
+    else if (o.kind === 'portal') portal(B, F, R, rand, p, q);
     else if (o.kind === 'bill') {
       billboard(B, F, o, R, rand, p, q);
       const c = at(F, o.side * (o.off + 1), 0, 0);
@@ -453,6 +461,22 @@ function gantry(B, F, xb, R, rand, p, q) {
   if (R() < 0.25) {
     const sd = R() < 0.5 ? -1 : 1;
     B.add('back', at(F, sd * (xb - 1.6), 0.08, rand(-6, 6), p), 4.2, 0.1, 2.6, h + rand(-0.4, 0.4), 0, 0);
+  }
+}
+
+// signs over a tunnel's mouth: standing on its portal face (world.js: a band just under and over the
+// roof line), two panels side by side, on short posts, one now and then hanging loose
+function portal(B, F, R, rand, p, q) {
+  const h = F.heading, w = F.half + EDGE;
+  const kinds = [['guide', 4.8, 3.6], ['dist', 5.0, 2.5], ['guide2', 4.4, 3.3]];
+  for (const sd of [-1, 1]) {
+    if (R() < 0.12) continue;
+    const [k, w0, h0] = kinds[(R() * kinds.length) | 0];
+    const sc = Math.min(1, (w * 0.9) / w0); // fits its half of the mouth
+    const ww = w0 * sc, hh = h0 * sc, x = sd * w * 0.48, y = TUNNEL_H + 0.25 + hh / 2;
+    const roll = R() < 0.15 ? sd * rand(0.15, 0.35) : rand(-0.02, 0.02);
+    B.add('back', at(F, x, y, -0.45, p), ww, hh, 0.1, h + Math.PI, 0, roll, k);
+    for (const dx of [-ww * 0.3, ww * 0.3]) B.add('steel', at(F, x + dx, (TUNNEL_H - 0.7 + y + hh * 0.3) / 2, -0.35, p), 0.12, y + hh * 0.3 - TUNNEL_H + 0.7, 0.12, h);
   }
 }
 

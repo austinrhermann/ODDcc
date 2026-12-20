@@ -234,6 +234,40 @@ export function vehicleBatch(list) {
 }
 
 /**
+ * Background traffic (the stalled cars on the crossings and interchanges, never ridden past close):
+ * each car as two low boxes, body and cabin, sized to the real model and coloured from a texel of its
+ * own skin, a few dozen triangles instead of hundreds, and no shadows. list: [type, paint, Matrix4].
+ */
+const PROXY = new Map();
+function proxyGeometry(t, p) {
+  const key = `${t}:${p}`;
+  if (PROXY.has(key)) return PROXY.get(key);
+  const g = vehicleGeometry(t, p);
+  g.computeBoundingBox();
+  const b = g.boundingBox, uv = g.attributes.uv;
+  // a texel from the middle of the skin's own colours: the mean of its UVs
+  let u = 0, v = 0;
+  for (let i = 0; i < uv.count; i++) { u += uv.getX(i); v += uv.getY(i); }
+  u /= uv.count; v /= uv.count;
+  const W = b.max.x - b.min.x, H = b.max.y - b.min.y, Ln = b.max.z - b.min.z;
+  const body = new THREE.BoxGeometry(W, H * 0.55, Ln).translate((b.min.x + b.max.x) / 2, b.min.y + H * 0.275, (b.min.z + b.max.z) / 2);
+  const cab = new THREE.BoxGeometry(W * 0.86, H * 0.45, Ln * 0.55).translate((b.min.x + b.max.x) / 2, b.min.y + H * 0.775, (b.min.z + b.max.z) / 2 - Ln * 0.05);
+  const m = mergeGeometries([body.toNonIndexed(), cab.toNonIndexed()], false);
+  const a = m.attributes.uv;
+  for (let i = 0; i < a.count; i++) a.setXY(i, u, v);
+  PROXY.set(key, m);
+  return m;
+}
+export function trafficBatch(list) {
+  if (!list.length) return null;
+  const geo = mergeGeometries(list.map(([t, p, M]) => proxyGeometry(t, p).clone().applyMatrix4(M)), false);
+  const m = new THREE.Mesh(geo, vehicleMaterial());
+  m.receiveShadow = true;
+  m.userData.ownGeo = true;
+  return m;
+}
+
+/**
  * The road grown up round the wrecks: a ragged mat of moss under each one and tufts of grass and
  * weeds along its sides, all in one mesh. cars: [{ pos, yaw, L, W, y }] (yaw = the car's world yaw).
  */

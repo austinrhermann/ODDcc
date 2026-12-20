@@ -10,7 +10,7 @@ import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
 import { Litter, jitter } from './litter.js';
-import { vehicleMesh, vehicleBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots } from './vehicles.js';
+import { vehicleMesh, vehicleBatch, trafficBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots } from './vehicles.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { roadsideMaterial, planRoadside, buildRoadside, crossingPieces } from './roadside.js';
 import { layoutInterchange, onInterchange, interchangeMaterials, pieces as interchangePieces, IX_REACH } from './interchange.js';
@@ -52,8 +52,10 @@ const FOAM_PILLAR = 1.3, FOAM_WRECK = 2.2; // m: foam rings round what stands in
 const MOSS_BANDS = 5; // strands in hanging_moss.png
 const PALM_H = 7.8; // REF palm height at scale 1
 // Vegetation further up the road than this swaps to its light far version (ferns go altogether).
-// The far versions hold up even at 20 m, and by 70 m the default haze has it half hidden.
-const LOD_NEAR = 70;
+// The far versions hold up even at 20 m.
+const LOD_NEAR = 35; // (70 at first; cut for speed, so only the chunk you're in has the full versions)
+const VEG_FAR = 200; // m ahead past which a chunk's vegetation isn't drawn at all
+const CROSS_ROW = 12; // m between a crossing deck's rows
 
 // How heavily each district is dressed (chances per 4-6 m of road, per side).
 const DRESS = {
@@ -333,13 +335,16 @@ export class World {
       if (!this.chunks.has(k)) { this.chunks.set(k, this.buildChunk(k)); built = true; break; }
     }
     // near vegetation at full detail, far vegetation light (or gone)
+    // (and beyond VEG_FAR none at all: the haze has it by then)
     for (const c of this.chunks.values()) {
-      const near = c.s0 < s + LOD_NEAR && c.s1 > s - 80;
-      if (near === c.near) continue;
-      c.near = near;
+      const lvl = c.s0 < s + LOD_NEAR && c.s1 > s - 80 ? 0 : c.s0 < s + VEG_FAR ? 1 : 2;
+      if (lvl === c.lvl) continue;
+      c.lvl = lvl;
       for (const m of c.far) {
-        m.visible = near;
-        if (m.userData.lo) m.userData.lo.visible = !near;
+        // palms and moss trees always draw as their light versions (they hold up right next to the road;
+        // the full ones cost the most of anything); ferns only in the chunk you're riding through
+        if (m.userData.lo) { m.visible = false; m.userData.lo.visible = lvl < 2; m.userData.lo.castShadow = lvl === 0; }
+        else m.visible = lvl === 0;
       }
     }
     for (const c of L.crossings) {
@@ -994,7 +999,9 @@ export class World {
     const under = c.over && c.dy > 0 && crossingPieces(c, cf, frameAt(this.L, c.s, {}), this.mats.roadside);
     if (under) g.add(under);
     const rows = [];
-    for (let t = -c.lenL; t <= c.lenR + 0.01; t += 4) rows.push({ pos: C.clone().addScaledVector(fwd, t), right, half, lanes: c.lanes, s: t + 500, H: BARRIER_H });
+    // a crossing runs dead straight, so a row every 12 m draws it as well as one every 4 did, for a third of the triangles
+    const n = Math.max(2, Math.ceil((c.lenL + c.lenR) / CROSS_ROW));
+    for (let k = 0; k <= n; k++) { const t = -c.lenL + ((c.lenL + c.lenR) * k) / n; rows.push({ pos: C.clone().addScaledVector(fwd, t), right, half, lanes: c.lanes, s: t + 500, H: BARRIER_H }); }
     const X = this.mats.cross;
     g.add(this.deckMeshes(rows, { road: this.crossRoad, barrier: X.barrier, side: X.side, under: X.under }));
 
@@ -1033,15 +1040,15 @@ export class World {
     const mat4 = (p, yw, s) => new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(up, yw), new THREE.Vector3(s, s, s));
     // stalled traffic left where it stopped: lane by lane, nose to tail with gaps (its own rng, so the
     // crossing's other dressing is as before)
-    const tr = mulberry32((c.seed * 7 + 3) >>> 0);
+    const tr = mulberry32((c.seed * 7 + 3) >>> 0), traffic = [];
     for (let lane = 0; lane < c.lanes; lane++) {
       const ax = -half + LANE_W * (lane + 0.5), dir = lane < c.lanes / 2 ? 1 : -1;
-      for (let t = -c.lenL + tr.range(4, 20); t < c.lenR - 6 && cars.length < TRAFFIC_MAX; t += tr.range(6.5, 11)) {
+      for (let t = -c.lenL + tr.range(4, 20); t < c.lenR - 6 && traffic.length < TRAFFIC_MAX; t += tr.range(6.5, 11)) {
         if (tr() > TRAFFIC_FILL) { t += tr.range(5, 30); continue; } // a gap in the queue
         if (Math.abs(t) < mainHalf + 3 && !c.over) continue; // (not under the route's own deck)
         const p = C.clone().addScaledVector(fwd, t).addScaledVector(right, ax + tr.range(-0.5, 0.5));
         const v = pickVehicle(tr() < 0.12 ? 'truck' : tr() < 0.6 ? 'car_sedan' : 'car_suv', tr);
-        cars.push([v.type, v.paint, mat4(p, yaw + (dir > 0 ? 0 : Math.PI) + tr.range(-0.25, 0.25), 1)]);
+        traffic.push([v.type, v.paint, mat4(p, yaw + (dir > 0 ? 0 : Math.PI) + tr.range(-0.25, 0.25), 1)]);
       }
     }
     for (let i = rng.int(1, 3); i > 0; i--) {
@@ -1064,6 +1071,7 @@ export class World {
       }
     }
     if (cars.length) g.add(vehicleBatch(cars), overgrowth(grown, rng));
+    if (traffic.length) g.add(trafficBatch(traffic)); // low-poly stand-ins (vehicles.js)
     ['fern_1', 'fern_2', 'fern_1_002', 'fern_2_002'].forEach((k, i) => { if (ferns[i].length) g.add(instanceScene(A[k], ferns[i])); });
     this.addMoss(g, moss);
     this.root.add(g);

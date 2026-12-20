@@ -12,14 +12,14 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { frameAt, districtAt, LANE_W, BARRIER_H, GROUND_Y, SHOULDER, BARRIER_W } from './track.js';
 import { toonMaterial, enableCutout } from './materials.js';
 import { megaCanvas } from './megafont.js';
-import { vehicleBatch, pickVehicle } from './vehicles.js';
+import { trafficBatch, pickVehicle } from './vehicles.js';
 import { mulberry32 } from './rng.js';
 
 export const IX_REACH = 330; // m along the route either side of its middle
 const IX_CLEAR = 5.0; // m, least height between two decks that cross (6.5 at first; tightened so the stack feels compact)
 const ROUTE_CLEAR = 6.5; // m, least height of a deck over the route itself, so the rider and camera pass under
 const MERGE_DH = 2.5; // m: decks this close in height where they meet are joining, not crossing
-const STEP = 3; // m between deck samples
+const STEP = 6; // m between deck samples (3 at first: twice the triangles for curves you can't tell apart at this distance)
 const PIER_EVERY = 27; // m between piers along a deck
 const PIER_DROP = 1.9 + 0.9; // m from the road surface to the pier's top: deck, then the cap
 const GROUND_LIFT = 0.12; // m the ground roads sit over the ground plane
@@ -466,7 +466,7 @@ export function pieces(world, ic, g) {
         }
       }
     }
-    const m = vehicleBatch(list);
+    const m = trafficBatch(list); // low-poly stand-ins: none of it is ever passed close
     if (m) g.add(m);
   };
 
