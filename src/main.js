@@ -81,6 +81,7 @@ const shadowFocus = new THREE.Vector3();
 const cutV = new THREE.Vector3();
 const cutP = new THREE.Vector3();
 const cutF = {};
+const CUTOUT = false; // the owner turned the see-through hole off: things between camera and courier stay solid
 const CUT_AHEAD = 24; // metres up the road where the see-through cone is widest
 const bufSize = new THREE.Vector2();
 
@@ -474,7 +475,7 @@ function loop(now) {
 function updateCutout(e) {
   const U = toonUniforms;
   // the opening and closing shots look down from high up: let the courier vanish behind things
-  U.uCutOn.value = e < 0.5 && !rig.outro ? 1 : 0;
+  U.uCutOn.value = CUTOUT && e < 0.5 && !rig.outro ? 1 : 0;
   if (!U.uCutOn.value) return;
   rig.cam.updateMatrixWorld();
   psx.bufferSize(bufSize); // the cut-out works in the pixels the scene is drawn at

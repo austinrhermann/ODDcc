@@ -13,7 +13,7 @@ import { frameAt, LANE_W, SHOULDER, BARRIER_H, BARRIER_W, GROUND_Y, SEC, FOOT_W,
 const GANTRY_EVERY = [380, 620]; // m between truss sign gantries over the route
 const CANTI_EVERY = [450, 800]; // m between cantilever sign arms
 const POST_EVERY = [70, 150]; // m between post signs on the barrier
-const BILL_EVERY = [260, 480]; // m between billboards
+const BILL_EVERY = [130, 240]; // m between billboards (halved from 260–480)
 const CHEVRON_R = 150; // m: bends tighter than this get a run of chevrons on their outside barrier
 const CHEVRON_GAP = 16; // m between chevrons
 const CLEAR_S = 32; // m kept clear of crossings, tunnels, chutes and holes

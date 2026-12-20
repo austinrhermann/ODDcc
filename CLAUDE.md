@@ -123,7 +123,7 @@ URL parameters:
   - Fog is three's, plus a distance haze (`HAZE_GLSL`, `uHazeNear`/`uHazeFar`): far things fade into the sky colour, not the fog colour, so what streams in at the far end of the world comes out of the sky instead of popping in.
   - Weathering (moss and drips) is on by default. It's off for foliage, water, the bike, drones and
     litter.
-  - `enableCutout` makes a material see-through around the courier.
+  - `enableCutout` makes a material see-through around the courier; it's switched off for now (`CUTOUT` in main.js).
   - `toonify(mat, { still: true })` leaves out the PS1 vertex snap and texture warp: the buildings use it, since their walls are single big panels the warp swam across.
   - Every toon material registers in `MATERIALS` so it can be compiled up front (see Performance).
 - **Rival pacing** lives in `drones.js` (`RIVAL_*` constants, `paceRival`).
