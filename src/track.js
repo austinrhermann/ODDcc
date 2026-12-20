@@ -41,7 +41,8 @@ export const BARRIER_W = 0.45;
 // some overpasses are footbridges or a rail bridge instead (roadside.js builds them), after the owner's Lodge Fwy and Southfield photos
 export const FOOT_SHARE = 0.22, RAIL_SHARE = 0.1; // of the overpasses
 export const FOOT_DY = 7.2, RAIL_DY = 7.8; // m from the route up to the walkway, the rails
-export const FOOT_W = 3.2, RAIL_W = 9; // m wide
+export const FOOT_W = 4.6, RAIL_W = 9; // m wide
+const FOOT_REACH = 40; // m a footbridge runs on past the route's edge, out over any side deck beside it
 // Side decks: other freeways you jump onto from a kicker ramp, and which lead back to the route.
 const ALT_PEEL = 50; // m over which a side deck swings in from the ground beside the route
 const ALT_KICK_LEAD = 12; // m of flat side deck already beside the route at the kicker
@@ -526,7 +527,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
   if (extras) for (const c of crossings) {
     if (!c.over || c.keep || c.entry) continue;
     const r = srng();
-    if (r < FOOT_SHARE) Object.assign(c, { style: 'foot', dy: FOOT_DY, lanes: 1, lenL: lanes[c.s] * LANE_W / 2 + SHOULDER + BARRIER_W + 14, lenR: lanes[c.s] * LANE_W / 2 + SHOULDER + BARRIER_W + 14 });
+    if (r < FOOT_SHARE) Object.assign(c, { style: 'foot', dy: FOOT_DY, lanes: 1, lenL: lanes[c.s] * LANE_W / 2 + SHOULDER + BARRIER_W + FOOT_REACH, lenR: lanes[c.s] * LANE_W / 2 + SHOULDER + BARRIER_W + FOOT_REACH });
     else if (r < FOOT_SHARE + RAIL_SHARE) Object.assign(c, { style: 'rail', dy: RAIL_DY, lanes: 2, lenL: 170, lenR: 170 });
   }
 

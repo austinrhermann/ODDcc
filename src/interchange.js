@@ -12,6 +12,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { frameAt, districtAt, LANE_W, BARRIER_H, GROUND_Y, SHOULDER, BARRIER_W } from './track.js';
 import { toonMaterial, enableCutout } from './materials.js';
 import { megaCanvas } from './megafont.js';
+import { vehicleBatch, pickVehicle } from './vehicles.js';
 import { mulberry32 } from './rng.js';
 
 export const IX_REACH = 330; // m along the route either side of its middle
@@ -35,6 +36,7 @@ const RUN_SKEW = 0.45; // most they lean off square (along per out)
 const RUN_LANES = { 1: 2, 2: 3, 3: 3, 4: 2, 6: 1.5, 8: 1.2, 10: 0.8, 12: 0.7, 16: 0.5 }; // how wide the repeated flyovers are, lanes: weights (some thin, some massive)
 const X_LANES = [1, 2, 3, 5, 8, 12, 16]; // the X flyovers, picked from the interchange's own seed
 const RUN_PAIR = 0.35;
+const TRAFFIC_FILL = 0.4, TRAFFIC_MAX = 60; // share of the interchange's lanes filled with stalled cars, and the most in all
 const WOBBLE_X = 9, WOBBLE_H = 1.8; // m: the flyovers bend and dip this much off their straight lines
 const ALONG_STEP = 70, ALONG_Z = 3, ALONG_H = 2.2; // m: the side carriageways drift and swell this much every ALONG_STEP // chance one comes as a stacked pair, a second deck a tier up beside it
 
@@ -441,6 +443,33 @@ export function pieces(world, ic, g) {
     }
   };
 
+  // stalled traffic on every road of it, lane by lane, nose to tail with gaps (none of it is ridden)
+  const traffic = () => {
+    const T = mulberry32((ic.seed * 13 + 5) >>> 0), list = [];
+    const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion();
+    for (const d of decks) {
+      for (let lane = 0; lane < d.lanes; lane++) {
+        const off = -d.lanes * LANE_W / 2 + LANE_W * (lane + 0.5), back = lane < d.lanes / 2 ? 0 : Math.PI;
+        let next = T.range(3, 20);
+        for (let i = 1, acc = 0; i < d.pts.length && list.length < TRAFFIC_MAX; i++) {
+          const a = d.pts[i - 1], b = d.pts[i];
+          acc += Math.hypot(b.x - a.x, b.z - a.z);
+          if (acc < next) continue;
+          acc = 0;
+          next = T.range(7, 12);
+          if (T() > TRAFFIC_FILL) { next += T.range(10, 40); continue; }
+          const fx = b.x - a.x, fz = b.z - a.z, fl = Math.hypot(fx, fz) || 1, rx = -fz / fl, rz = fx / fl;
+          const yaw = Math.atan2(fx, fz) + back + T.range(-0.2, 0.2), pitch = -Math.atan2(b.y - a.y, fl) * (back ? -1 : 1);
+          Q.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+          const v = pickVehicle(T() < 0.12 ? 'truck' : T() < 0.6 ? 'car_sedan' : 'car_suv', T);
+          list.push([v.type, v.paint, M4.clone().compose(new THREE.Vector3(b.x + rx * off, b.y, b.z + rz * off), Q, new THREE.Vector3(1, 1, 1))]);
+        }
+      }
+    }
+    const m = vehicleBatch(list);
+    if (m) g.add(m);
+  };
+
   return [
     ...decks.filter((d) => d.ground).map((d) => deckGroup([d])),
     deckGroup(decks.filter((d) => d.along)),
@@ -448,5 +477,6 @@ export function pieces(world, ic, g) {
     ...(() => { const up = decks.filter((d) => !d.ground && !d.along), out = []; for (let i = 0; i < up.length; i += 3) out.push(deckGroup(up.slice(i, i + 3))); return out; })(),
     piers,
     props,
+    traffic,
   ];
 }

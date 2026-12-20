@@ -533,7 +533,7 @@ function billboard(B, F, o, R, rand, p, q) {
  * The mesh for a crossing of style 'foot' or 'rail', or the rusted girders and signs under an ordinary
  * overpass. cf is world.crossingFrame(c); F the route's frame at c.s; mat the roadside material.
  */
-export function crossingPieces(c, cf, F, mat) {
+export function crossingPieces(c, cf, F, mat, clear = () => true) {
   const B = new Boxes();
   const R = mulberry32((c.seed * 31 + 7) >>> 0), rand = (a, b) => a + R() * (b - a);
   const { C, fwd, right, mainHalf } = cf;
@@ -550,9 +550,17 @@ export function crossingPieces(c, cf, F, mat) {
     // walkway on two plate girders
     B.add('conc', P((t0 + t1) / 2, 0, -0.15, p), FOOT_W, 0.3, t1 - t0, yaw);
     for (const a of [-half, half]) B.add(paint, P((t0 + t1) / 2, a, -gh / 2 + 0.15, p), 0.28, gh, t1 - t0, yaw);
-    // bents beside the route: concrete legs from the ground, steel X frames above the deck
-    const bt = mainHalf + 1.2;
-    for (const t of [-bt, bt]) {
+    // bents beside the route: concrete legs from the ground, steel X frames above the deck, each moved out
+    // until it stands clear of the route and any side deck beside it (clear() is world.clearOfRoute)
+    const place = (t, dir, lim) => {
+      for (; dir * t < lim; t += dir * 2) {
+        const q0 = P(t, 0, 0, new THREE.Vector3());
+        if (clear(q0.x, q0.z, FOOT_W / 2 + 0.8)) return t;
+      }
+      return null;
+    };
+    const bents = [place(-(mainHalf + 1.2), -1, c.lenL - 6), place(mainHalf + 1.2, 1, c.lenR - 6)].filter((t) => t !== null);
+    for (const t of bents) {
       for (const a of [-half + 0.2, half - 0.2]) {
         B.add('conc', P(t, a, 0, p).setY((GROUND_Y + routeY - 0.4) / 2), 0.9, routeY - 0.4 - GROUND_Y, 0.9, yaw);
         B.add(paint, P(t, a, 0, p).setY((routeY - 0.4 + C.y - gh) / 2), 0.4, C.y - gh - routeY + 0.4, 0.4, yaw);
@@ -563,7 +571,10 @@ export function crossingPieces(c, cf, F, mat) {
       B.add(paint, P(t, 0, yB, p), 0.5, 0.3, FOOT_W, yaw + Math.PI / 2);
     }
     // stair towers at the ends
-    for (const t of [t0 + 1.7, t1 - 1.7]) B.add('conc', P(t, 0, 0, p).setY((GROUND_Y + C.y) / 2), 3.4, C.y - GROUND_Y, 3.6, yaw);
+    for (const [t, dir] of [[t0 + 1.7, 1], [t1 - 1.7, -1]]) {
+      const tt = place(t, dir, Math.abs(t)) ?? null; // stepped in from the end until it's clear (never onto the route)
+      if (tt !== null && Math.abs(tt) > mainHalf + 6) B.add('conc', P(tt, 0, 0, p).setY((GROUND_Y + C.y) / 2), FOOT_W + 0.4, C.y - GROUND_Y, 3.6, yaw);
+    }
     // the cage: hooped bars every 2.4 m, rails along, a few bent or gone
     const cageH = 1.7, top = 2.4;
     for (let t = t0 + 3.6; t <= t1 - 3.6; t += 2.4) {

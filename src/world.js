@@ -46,7 +46,8 @@ const NARROW_H = 2.5;
 const WATER_W = 115; // flood water reaches this far either side of the route
 const WATER_CELL = 4;
 const SHORE_MIN = 14, SHORE_PER_M = 2.2, SHORE_MAX = 48; // m the flood's surface runs on past its end, sloping under the ground (more for deep water)
-const SHORE_FOAM = 16; // m of foam in from the shore // m between the flood water's vertices (the PSX waves move them)
+const SHORE_FOAM = 16;
+const TRAFFIC_FILL = 0.55, TRAFFIC_MAX = 45; // share of a crossing's lanes filled with stalled cars, and the most on one crossing // m of foam in from the shore // m between the flood water's vertices (the PSX waves move them)
 const FOAM_PILLAR = 1.3, FOAM_WRECK = 2.2; // m: foam rings round what stands in the flood
 const MOSS_BANDS = 5; // strands in hanging_moss.png
 const PALM_H = 7.8; // REF palm height at scale 1
@@ -67,6 +68,10 @@ const DRESS = {
 // blocks behind. h is total height above the ground; the deck runs 14 m up. The camera sits behind
 // and left of the courier, so every left-hand (side -1) block is kept low: the near rows stay well
 // under the deck and the back rows barely clear it.
+// Packed tighter than at first, closer to the blocks round the ramp loops (the owner's ask): every row
+// fills more of its run with narrower alleys, and a back row of taller blocks stands on the left too
+const CITY_FILL = 0.35; // added to each row's chance of a block
+const CITY_ALLEY = 0.45; // alleys this share of their old width
 // the blocks packed around the on- and off-ramp loops (buildRampBlocks)
 const RAMP_CITY_R = 190; // m from the loop's middle
 const RAMP_CITY_STEP = 21; // m between blocks on the street grid
@@ -104,6 +109,8 @@ const ROWS = {
     { side: 1, gap: [48, 90], w: [9, 34], d: [9, 30], h: [42, 96], alley: [8, 34], p: 0.3, mats: [0, 1, 2, 3], tower: true },
   ],
 };
+// (and the back row of taller blocks on the left, CITY_FILL above)
+for (const rows of Object.values(ROWS)) rows.push({ side: -1, gap: [42, 66], w: [14, 28], d: [14, 26], h: [20, 42], alley: [2, 8], p: 0.75, mats: [0, 1, 2, 3] });
 
 /** Builds and streams the freeway and the drowned city around the player in 80 m chunks. */
 export class World {
@@ -979,7 +986,7 @@ export class World {
     const { C, fwd, right, half, mainHalf } = cf;
     // a footbridge or the rail bridge is all roadside.js's; an ordinary overpass gets its rusted girders
     if (c.style) {
-      const m = crossingPieces(c, cf, frameAt(this.L, c.s, {}), this.mats.roadside);
+      const m = crossingPieces(c, cf, frameAt(this.L, c.s, {}), this.mats.roadside, (x, z, r) => this.clearOfRoute(x, z, r, c.s, c));
       if (m) g.add(m);
       this.root.add(g);
       return g;
@@ -1024,6 +1031,19 @@ export class World {
     const cars = [], grown = [], ferns = [[], [], [], []], moss = [...Array(MOSS_BANDS)].map(() => []);
     const up = new THREE.Vector3(0, 1, 0);
     const mat4 = (p, yw, s) => new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(up, yw), new THREE.Vector3(s, s, s));
+    // stalled traffic left where it stopped: lane by lane, nose to tail with gaps (its own rng, so the
+    // crossing's other dressing is as before)
+    const tr = mulberry32((c.seed * 7 + 3) >>> 0);
+    for (let lane = 0; lane < c.lanes; lane++) {
+      const ax = -half + LANE_W * (lane + 0.5), dir = lane < c.lanes / 2 ? 1 : -1;
+      for (let t = -c.lenL + tr.range(4, 20); t < c.lenR - 6 && cars.length < TRAFFIC_MAX; t += tr.range(6.5, 11)) {
+        if (tr() > TRAFFIC_FILL) { t += tr.range(5, 30); continue; } // a gap in the queue
+        if (Math.abs(t) < mainHalf + 3 && !c.over) continue; // (not under the route's own deck)
+        const p = C.clone().addScaledVector(fwd, t).addScaledVector(right, ax + tr.range(-0.5, 0.5));
+        const v = pickVehicle(tr() < 0.12 ? 'truck' : tr() < 0.6 ? 'car_sedan' : 'car_suv', tr);
+        cars.push([v.type, v.paint, mat4(p, yaw + (dir > 0 ? 0 : Math.PI) + tr.range(-0.25, 0.25), 1)]);
+      }
+    }
     for (let i = rng.int(1, 3); i > 0; i--) {
       const t = (rng.chance(0.5) ? -1 : 1) * rng.range(mainHalf + 10, 70);
       if (t < -c.lenL + 6 || t > c.lenR - 6) continue;
@@ -1144,9 +1164,9 @@ export class World {
           if (D.kind !== kind) { cur += 6; continue; }
           const w = rr.range(...row.w), d = rr.range(...row.d);
           const sc = cur + w / 2;
-          cur += w + rr.range(...row.alley);
+          cur += w + rr.range(...row.alley) * CITY_ALLEY;
           // (around the on- and off-ramps the packed blocks of buildRampBlocks stand instead)
-          if (sc >= s1 || sc > L.rampDownS - 30 || sc < L.rampUpS + 30 || !rr.chance(row.p)) continue;
+          if (sc >= s1 || sc > L.rampDownS - 30 || sc < L.rampUpS + 30 || !rr.chance(Math.min(1, row.p + CITY_FILL))) continue;
           frameAt(L, sc, F);
           const gap = rr.range(...row.gap);
           const lat = row.side * (F.half + EDGE + gap + d / 2);

@@ -82,7 +82,7 @@ const cutV = new THREE.Vector3();
 const cutP = new THREE.Vector3();
 const cutF = {};
 const CUTOUT = true; // a small, soft dithered hole just round the front of the bike (the owner's pick)
-const CUT_AHEAD = 12; // metres up the road where the see-through cone is widest
+const CUT_AHEAD = 15; // metres up the road where the see-through cone is widest
 const bufSize = new THREE.Vector2();
 
 function resize() {
@@ -492,8 +492,8 @@ function updateCutout(e) {
   const ahead = frameAt(L, player.s + CUT_AHEAD, cutF);
   U.uCutDepth2.value = toScreen(cutP.copy(ahead.pos).addScaledVector(ahead.right, player.x * 0.5).setY(ahead.pos.y + 1), U.uCutAhead.value);
   const m = Math.min(bufSize.x, bufSize.y);
-  U.uCutR.value = m * 0.2;
-  U.uCutR2.value = m * 0.32;
+  U.uCutR.value = m * 0.25;
+  U.uCutR2.value = m * 0.4;
 }
 
 // the red boost arrow comes up once the tank is full, fades as it's used, and goes when it's empty
