@@ -61,9 +61,14 @@ export const BLOCK_LEAD = 20; // m before its end where a fallen building's rubb
 export const TOPPLE_D = [10, 16]; // m: a tower's depth along the road
 export const TOPPLE_GAP = [1, 4]; // m of open sky between one tower and the next
 export const TOPPLE_FLOORS = [2, 4]; // storeys over the deck: the first at TUNNEL_H, then 3.6 m each
-export const TOPPLE_STEP = 5.4; // m between columns across the road (4.5 m gaps between them)
-export const TOPPLE_COL = 0.9; // m: a column's width
-const TOPPLE_KEEP = 0.2; // share of the columns across the lanes still standing
+// Lying on its side, a tower's floors stand on edge (planes running along the road, one every
+// TOPPLE_FLOOR across it) and its columns lie across the road overhead. The floors that broke away and
+// dropped onto the road stand in the lanes as fins: solid hazards to ride between.
+export const TOPPLE_FLOOR = 3.6; // m between floors (across the road, now it's lying down)
+export const TOPPLE_FIN = 0.4; // m: a fallen floor's thickness
+const TOPPLE_KEEP = 0.2; // share of the floors over the lanes that have dropped onto the road
+const FIN_LEN = [0.45, 1]; // of the tower's depth, a fallen floor's length along the road
+const FIN_H = [1.8, 4.2]; // m it stands up off the road
 
 export const SEC = { ROAD: 0, TUNNEL: 1, NARROW: 2, RAMP_UP: 3, RAMP_DOWN: 4 };
 export const WATER_Y = GROUND_Y + 1.4; // the flood's lowest level
@@ -709,23 +714,20 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     // a clear ride through: no wrecks or ramps inside, only the columns
     for (let i = hazards.length - 1; i >= 0; i--) if (!hazards[i].alt && hazards[i].s > sc.s0 - 6 && hazards[i].s < sc.s1 + 6) hazards.splice(i, 1);
     const towers = [];
-    let row = 0;
     for (let at = sc.s0 + 1; ;) {
       const d = Math.round(tr(...TOPPLE_D));
       if (at + d > sc.s1 - 1) break;
       const t = { s: at + d / 2, d, floors: Math.round(tr(...TOPPLE_FLOORS)), ends: tr(0, 1) < 0.2 ? (tr(0, 1) < 0.5 ? [-1] : [1]) : [-1, 1], seed: trng() * 1e9 | 0, cols: [] };
       t.h = TUNNEL_H + (t.floors - 1) * 3.6 + 0.2;
       const half = (t.half = lanes[Math.round(t.s)] * LANE_W / 2 + SHOULDER);
-      // a row of columns at each face (one in the middle of a shallow tower), every other row
-      // staggered so the gaps never line up, only TOPPLE_KEEP of them still standing
-      for (const dz of d < 12 ? [0] : [-(d / 2 - 0.9), d / 2 - 0.9]) {
-        const off = (row++ % 2 ? TOPPLE_STEP / 2 : 0) + trng() * 0.8;
-        for (let x = -half + 0.6 + off; x < half - 0.5; x += TOPPLE_STEP) {
-          if (trng() > TOPPLE_KEEP) continue;
-          const h = { type: 'pillar', s: t.s + dz, x, hl: TOPPLE_COL / 2, hw: TOPPLE_COL / 2, top: t.h, dz };
-          hazards.push(h);
-          t.cols.push(h);
-        }
+      // the fallen floors: on the tower's floor grid across the road, TOPPLE_KEEP of them dropped
+      const off = trng() * TOPPLE_FLOOR;
+      for (let x = -half + 0.8 + off; x < half - 0.6; x += TOPPLE_FLOOR) {
+        if (trng() > TOPPLE_KEEP) continue;
+        const len = d * tr(...FIN_LEN), dz = tr(-1, 1) * (d - len) / 2, fh = tr(...FIN_H);
+        const h = { type: 'pillar', s: t.s + dz, x, hl: len / 2, hw: TOPPLE_FIN / 2, top: fh, dz, len, fh };
+        hazards.push(h);
+        t.cols.push(h);
       }
       towers.push(t);
       at += d + Math.round(tr(...TOPPLE_GAP));
