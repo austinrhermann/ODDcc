@@ -53,19 +53,17 @@ const ALT_KICK_LEAD = 12; // m of flat side deck already beside the route at the
 const ALT_EXIT = { merge: 100, drop: 70, block: 60 };
 export const BLOCK_LEAD = 20; // m before its end where a fallen building's rubble throws you back
 
-// Towers toppled across the freeway one after another (the owner's pick of the set-piece sketches, then
-// made 4x+ longer): one run a route (not the title's), each tower's gutted floors over the road and a row
-// or two of its columns standing in the lanes to weave through. world.js builds them (buildToppled); the
-// columns are solid hazards ('pillar').
-export const TOPPLE_N = [5, 7]; // towers in the run
+// Towers toppled across the freeway one after another (the owner's pick of the set-piece sketches): every
+// other tunnel is one of these instead (a section with `ruin` set), ridden in first person like a tunnel.
+// Each tower's lowest floor is the tunnel's roof height, so the roof bump still holds; a few of its
+// columns stand in the lanes as solid hazards ('pillar'); its collapsed floors lie on the road as litter
+// rubble (litter.js). world.js builds the towers (buildToppled).
 export const TOPPLE_D = [10, 16]; // m: a tower's depth along the road
-export const TOPPLE_GAP = [2, 7]; // m of open sky between one tower and the next
-export const TOPPLE_FLOORS = [2, 4]; // storeys over the deck, 3.6 m each
+export const TOPPLE_GAP = [1, 4]; // m of open sky between one tower and the next
+export const TOPPLE_FLOORS = [2, 4]; // storeys over the deck: the first at TUNNEL_H, then 3.6 m each
 export const TOPPLE_STEP = 5.4; // m between columns across the road (4.5 m gaps between them)
 export const TOPPLE_COL = 0.9; // m: a column's width
-const TOPPLE_KEEP = 0.2; // share of the columns across the lanes still standing (80% fewer than at first)
-const TOPPLE_PAD = 30; // m kept clear of tunnels and crossings past either end (side decks, holes and broken edges: 20 m)
-const TOPPLE_BEND = 0.3; // rad the road may turn along the whole run
+const TOPPLE_KEEP = 0.2; // share of the columns across the lanes still standing
 
 export const SEC = { ROAD: 0, TUNNEL: 1, NARROW: 2, RAMP_UP: 3, RAMP_DOWN: 4 };
 export const WATER_Y = GROUND_Y + 1.4; // the flood's lowest level
@@ -150,6 +148,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
 
   // which straights get a special section
   const specialSlots = new Set();
+  let specialsDone = 0;
   while (specialSlots.size < Math.min(D.specials, D.turns - 1)) specialSlots.add(rng.int(1, D.turns - 1));
 
   // which turns are followed by an interchange's straight (IX_PER_ROUTE, one more on B and C)
@@ -171,7 +170,9 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     });
     push(SEC.ROAD, rng.range(95, 190), 0, lanes);
     if (specialSlots.has(i)) {
-      // every special is a roofed, snaking tunnel ridden in first person (no open-topped chutes)
+      // every special is a roofed, snaking tunnel ridden in first person (no open-topped chutes);
+      // every other one is towers toppled across the freeway instead, ridden the same way (ruin)
+      const ruin = specialsDone++ % 2 === 1;
       const sl = rng.int(2, 3);
       push(SEC.ROAD, 50, 0, sl, { approach: true });
       // a long tunnel that snakes left and right so the far end stays out of sight.
@@ -180,13 +181,13 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
       const bends = rng.int(3, 5);
       const amp = [...Array(bends - 1)].map(() => THREE.MathUtils.degToRad(rng.range(13, 21)));
       const sign = rng.chance(0.5) ? 1 : -1;
-      push(SEC.TUNNEL, rng.range(30, 45), 0, sl);
+      push(SEC.TUNNEL, rng.range(30, 45), 0, sl, { ruin });
       for (let b = 0; b < bends; b++) {
         const a = ((amp[b - 1] || 0) + (amp[b] || 0)) * (b % 2 ? -sign : sign);
-        push(SEC.TUNNEL, Math.max(30, Math.abs(a) * rng.range(90, 130)), a, sl);
-        if (b < bends - 1) push(SEC.TUNNEL, rng.range(14, 34), 0, sl);
+        push(SEC.TUNNEL, Math.max(30, Math.abs(a) * rng.range(90, 130)), a, sl, { ruin });
+        if (b < bends - 1) push(SEC.TUNNEL, rng.range(14, 34), 0, sl, { ruin });
       }
-      push(SEC.TUNNEL, rng.range(25, 40), 0, sl);
+      push(SEC.TUNNEL, rng.range(25, 40), 0, sl, { ruin });
       push(SEC.ROAD, 40, 0, sl);
     }
     // turn: keep overall heading roughly forward so the freeway never loops into itself
@@ -231,8 +232,8 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     if (sg.type !== SEC.ROAD) {
       // back-to-back pieces of one tunnel are one section (one pair of portals, one FPV stretch)
       const last = sections[sections.length - 1];
-      if (last && last.type === sg.type && last.s1 === sg.s0) last.s1 = sg.s1;
-      else sections.push({ type: sg.type, s0: sg.s0, s1: sg.s1 });
+      if (last && last.type === sg.type && last.s1 === sg.s0 && !!last.ruin === !!sg.ruin) last.s1 = sg.s1;
+      else sections.push(sg.ruin ? { type: sg.type, s0: sg.s0, s1: sg.s1, ruin: true } : { type: sg.type, s0: sg.s0, s1: sg.s1 });
     }
     if (sg.turn) turns.push({ s0: sg.s0, s1: sg.s1, dir: sg.dir, index: sg.turn });
     const taper = Math.min(40, sg.len * 0.6);
@@ -699,58 +700,25 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
   }
   hazards.sort((a, b) => a.s - b.s);
 
-  // ---- 8b) the toppled towers: one run a route, on a stretch clear of everything else (own rng) ----
-  let toppled = null;
+  // ---- 8b) the ruins: every other tunnel filled with toppled towers end to end (own rng) ----
+  const ruins = [];
   const trng = mulberry32((seed * 2246822519 + level * 31 + tier * 7 + 3) >>> 0);
   const tr = (lo, hi) => lo + trng() * (hi - lo);
-  // the run's towers first, so its length is known
-  const towers = [];
-  let run = 0;
-  for (let i = 0, n = Math.round(tr(...TOPPLE_N)); i < n; i++) {
-    const d = Math.round(tr(...TOPPLE_D));
-    if (i) run += Math.round(tr(...TOPPLE_GAP));
-    towers.push({ ds: run + d / 2, d, floors: Math.round(tr(...TOPPLE_FLOORS)), ends: tr(0, 1) < 0.25 ? (tr(0, 1) < 0.5 ? [-1] : [1]) : [-1, 1], seed: trng() * 1e9 | 0 });
-    run += d;
-  }
-  // (every spot along the route in turn, from a random start, until one fits; if none is clear of the
-  // side decks, a second pass takes the first spot that is clear of all else and drops the deck there)
-  const tStart = trng(), tSpan = rampDownS - rampUpS - 600 - run;
-  const fits = (ts, decks, cross = true) => {
-    const te = ts + run, a = ts - TOPPLE_PAD, b = te + TOPPLE_PAD, near = (u0, u1) => te + 20 > u0 && ts - 20 < u1;
-    if (sections.some((sc) => sc.type !== SEC.ROAD && b > sc.s0 && a < sc.s1)) return false;
-    if ((cross && crossings.some((c) => c.s > a && c.s < b)) || nearIx(a, b) || (decks && parallels.some((q) => near(q.s0, q.s1)))) return false;
-    if (gaps.some((g) => near(g.s0, g.s1)) || edges.some((e) => near(e.s0, e.s1))) return false;
-    if (Math.abs(hd[te + 10] - hd[ts - 10]) > TOPPLE_BEND) return false;
-    return true;
-  };
-  let tAt = -1;
-  // (and a third pass, the last resort, also takes away any crossing road over or under it)
-  for (const [decks, cross] of [[true, true], [false, true], [false, false]]) for (let k = 0; extras !== false && tAt < 0 && tSpan > 0 && k < tSpan; k += 10) {
-    const ts = Math.round(rampUpS + 300 + ((tStart * tSpan + k) % tSpan));
-    if (!fits(ts, decks, cross)) continue;
-    tAt = ts;
-    if (!cross) for (let i = crossings.length - 1; i >= 0; i--) if (crossings[i].s > ts - TOPPLE_PAD && crossings[i].s < ts + run + TOPPLE_PAD) crossings.splice(i, 1);
-    if (!decks) for (let i = parallels.length - 1; i >= 0; i--) {
-      const q = parallels[i];
-      if (ts + run + 20 <= q.s0 || ts - 20 >= q.s1) continue;
-      parallels.splice(i, 1);
-      for (let j = hazards.length - 1; j >= 0; j--) if (hazards[j].alt === q) hazards.splice(j, 1);
-    }
-  }
-  if (tAt >= 0) {
-    const ts = tAt;
-    // clear the wrecks along it, then each tower's columns (only TOPPLE_KEEP of them still standing): a row at each face (one in the middle of a
-    // shallow tower), every other row staggered so the gaps never line up
-    for (let i = hazards.length - 1; i >= 0; i--) if (hazards[i].s > ts - 12 && hazards[i].s < ts + run + 12) hazards.splice(i, 1);
-    toppled = { s0: ts, s1: ts + run, towers };
+  for (const sc of sections) {
+    if (!sc.ruin) continue;
+    // a clear ride through: no wrecks or ramps inside, only the columns
+    for (let i = hazards.length - 1; i >= 0; i--) if (!hazards[i].alt && hazards[i].s > sc.s0 - 6 && hazards[i].s < sc.s1 + 6) hazards.splice(i, 1);
+    const towers = [];
     let row = 0;
-    for (const t of towers) {
-      t.s = ts + t.ds;
-      const half = (t.half = lanes[Math.round(t.s)] * LANE_W / 2 + SHOULDER); // (the lanes may change along the run)
-      t.h = t.floors * 3.6 + 0.2;
-      t.cols = [];
-      const rows = t.d < 12 ? [0] : [-(t.d / 2 - 0.9), t.d / 2 - 0.9];
-      for (const dz of rows) {
+    for (let at = sc.s0 + 1; ;) {
+      const d = Math.round(tr(...TOPPLE_D));
+      if (at + d > sc.s1 - 1) break;
+      const t = { s: at + d / 2, d, floors: Math.round(tr(...TOPPLE_FLOORS)), ends: tr(0, 1) < 0.2 ? (tr(0, 1) < 0.5 ? [-1] : [1]) : [-1, 1], seed: trng() * 1e9 | 0, cols: [] };
+      t.h = TUNNEL_H + (t.floors - 1) * 3.6 + 0.2;
+      const half = (t.half = lanes[Math.round(t.s)] * LANE_W / 2 + SHOULDER);
+      // a row of columns at each face (one in the middle of a shallow tower), every other row
+      // staggered so the gaps never line up, only TOPPLE_KEEP of them still standing
+      for (const dz of d < 12 ? [0] : [-(d / 2 - 0.9), d / 2 - 0.9]) {
         const off = (row++ % 2 ? TOPPLE_STEP / 2 : 0) + trng() * 0.8;
         for (let x = -half + 0.6 + off; x < half - 0.5; x += TOPPLE_STEP) {
           if (trng() > TOPPLE_KEEP) continue;
@@ -759,9 +727,12 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
           t.cols.push(h);
         }
       }
+      towers.push(t);
+      at += d + Math.round(tr(...TOPPLE_GAP));
     }
-    hazards.sort((p, q) => p.s - q.s);
+    ruins.push({ s0: sc.s0, s1: sc.s1, towers });
   }
+  hazards.sort((p, q) => p.s - q.s);
 
   // scenery seed per chunk is derived from the level seed
   const avgSpeed = D.vmax * 0.66 * (1 - T.slack); // a little slack for the twistier routes
@@ -789,7 +760,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
 
   return {
     level, seed, tier, D, n, total, px, pz, py, hd, lanes, type, turnIdx, segs, sections, turns, hazards,
-    districts, crossings, interchanges, parallels, gaps, edges, toppled, exitS, rampDownS, rampUpS, endS, exitView, entryView, timeLimit, rivalSpeed: exitS / rivalTime, turnCount: D.turns, extras,
+    districts, crossings, interchanges, parallels, gaps, edges, ruins, exitS, rampDownS, rampUpS, endS, exitView, entryView, timeLimit, rivalSpeed: exitS / rivalTime, turnCount: D.turns, extras,
   };
 }
 

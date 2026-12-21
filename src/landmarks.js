@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { Boxes } from './roadside.js';
 import { pickVehicle } from './vehicles.js';
-import { GROUND_Y, TOPPLE_COL } from './track.js';
+import { GROUND_Y, TOPPLE_COL, TUNNEL_H } from './track.js';
 
 // chance a block becomes a landmark: tower rows (far back on the right) and the rest
 export const LANDMARK_TOWER = 0.2;
@@ -19,12 +19,6 @@ const LEAN = [0.14, 0.24]; // rad a leaning tower tips away from the road
 const FLOOR_H = 4.2; // m: the steel frame's storeys
 const GARAGE_H = 3.4; // m: the garage's decks
 const CRANE_OVER = 16; // m the crane's mast stands over the frame's top
-
-// the toppled towers' collapsed floors on the road, per tower
-const RUBBLE_N = 90; // small chunks across the lanes
-const RUBBLE_SLABS = 10; // flat broken slabs lying on the road
-const RUBBLE_BANK = 26; // big chunks heaped against each barrier
-const RUBBLE_REACH = 3; // m the rubble spills past the tower's faces, into the gaps between towers
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -237,7 +231,7 @@ export function buildLandmark(o) {
 }
 
 /**
- * One of the towers toppled across the freeway (L.toppled.towers): its gutted floors over the road, a row
+ * One of the towers toppled across the freeway in a ruin (L.ruins[].towers): its gutted floors over the road, a row
  * or two of its columns standing in the lanes (solid: track.js made them 'pillar' hazards), the broken
  * halves past the barriers (t.ends) slumped down to the ground. F: the road frame at its middle; road:
  * the road's half width.
@@ -254,7 +248,8 @@ export function buildToppled(t, road, F, wall, roof, slab, box, rng) {
     return new THREE.Matrix4().makeBasis(ax, ay, new THREE.Vector3().crossVectors(ax, ay)).setPosition(c);
   };
   // the floors over the road, whole, and the top one broken through
-  for (let k = 1; k < t.floors; k++) addBoxM(slab.wall, slab.roof, Mx(P(0, k * 3.6 - 0.35, 0)), half * 2, 0.5, D);
+  // (the lowest at the tunnel roof's height: the bike bumps its head on it just as in a tunnel)
+  for (let k = 1; k < t.floors; k++) addBoxM(slab.wall, slab.roof, Mx(P(0, TUNNEL_H + (k - 1) * 3.6, 0)), half * 2, 0.5, D);
   for (let x = -half; x < half - 2;) {
     const l = range(3, 7);
     if (rng() < 0.6) addBoxM(slab.wall, slab.roof, Mx(P(x + l / 2, H - 0.35, range(-1, 1))), l, 0.5, D * range(0.5, 1));
@@ -265,7 +260,7 @@ export function buildToppled(t, road, F, wall, roof, slab, box, rng) {
   for (const dz of [-D / 2 + 0.4, D / 2 - 0.4]) box.add('conc', P(-half, H / 2, dz), 0.8, H, 0.8, F.heading), box.add('conc', P(half, H / 2, dz), 0.8, H, 0.8, F.heading);
   // window panels still hanging off its two faces
   for (let x = -half; x < half; x += 3) {
-    for (const z of [-D / 2, D / 2]) if (rng() < 0.4) addBoxM(wall, roof, Mx(P(x + 1.5, range(1.5, H - 3), z)), 3, 3, 0.3);
+    for (const z of [-D / 2, D / 2]) if (rng() < 0.4) addBoxM(wall, roof, Mx(P(x + 1.5, range(TUNNEL_H + 0.3, H - 3), z)), 3, 3, 0.3); // (above the roof line: nothing hangs into the ride)
   }
   // the broken halves either side, slumped from the deck down to the ground
   const drop = F.pos.y - GROUND_Y;
@@ -274,23 +269,5 @@ export function buildToppled(t, road, F, wall, roof, slab, box, rng) {
     const c = P(sd * (half + len * 0.45), -drop * 0.55, 0);
     addBoxM(wall, roof, Mx(c.setY(c.y - H / 2), tilt), len, H, D);
   }
-  // the collapsed floors in heaps on the road under it and on into the gap before the next tower: low
-  // rubble and flat broken slabs across the lanes (scenery: the bike rides over it), banked up higher
-  // against both barriers, with bent rebar sticking out
-  const zr = D / 2 + RUBBLE_REACH;
-  for (let i = 0; i < RUBBLE_N; i++) {
-    const s = range(0.15, 0.5);
-    box.add('conc', P(range(-road, road), s * 0.2, range(-zr, zr)), s * range(1, 2.6), s * 0.45, s * range(1, 2.6), range(0, 6), range(-0.35, 0.35), range(-0.35, 0.35));
-  }
-  for (let i = 0; i < RUBBLE_SLABS; i++) {
-    box.add(rng() < 0.7 ? 'conc' : 'dark', P(range(-road + 1, road - 1), 0.12, range(-zr, zr)), range(1.2, 3.4), 0.16, range(1, 2.6), range(0, 6), range(-0.08, 0.08), range(-0.08, 0.08));
-  }
-  for (const sd of [-1, 1]) {
-    for (let i = 0; i < RUBBLE_BANK; i++) {
-      const s = range(0.5, 1.6), x = sd * (road - range(0, 1.6) - s * 0.3);
-      const q = P(x, s * 0.35, range(-zr, zr));
-      box.add(rng() < 0.85 ? 'conc' : 'rust', q, s * range(1, 2), s * range(0.6, 1), s * range(1, 2), range(0, 6), range(-0.5, 0.5), range(-0.5, 0.5));
-      if (rng() < 0.25) box.add('rust', q.clone().setY(q.y + s * 0.5), 0.05, 0.05, range(1, 2.4), range(0, 6), range(-0.9, 0.9), 0);
-    }
-  }
+  // (the collapsed floors on the road under it are litter rubble: litter.js, RUIN_*)
 }

@@ -868,7 +868,7 @@ export class World {
 
   buildTunnels(group, s0, s1) {
     for (const sc of this.L.sections) {
-      if (sc.type !== SEC.TUNNEL) continue;
+      if (sc.type !== SEC.TUNNEL || sc.ruin) continue; // (a ruin's toppled towers stand in for the roof: buildToppled)
       const a = Math.max(s0, sc.s0), b = Math.min(s1, sc.s1);
       if (b <= a) continue;
       const P = [], N = [], U = [], I = [];
@@ -1157,13 +1157,13 @@ export class World {
     return false;
   }
 
-  // ---------------- the towers toppled across the freeway (landmarks.js) ----------------
+  // ---------------- the ruins: towers toppled across the freeway (landmarks.js) ----------------
   buildToppled(group, s0, s1, foot) {
-    const tp = this.L.toppled;
-    if (!tp || tp.s1 < s0 - 120 || tp.s0 >= s1 + 120) return;
+    const ruins = (this.L.ruins || []).filter((r) => r.s1 > s0 - 120 && r.s0 < s1 + 120);
+    if (!ruins.length) return;
     const wall = newBucket(), roof = newBucket(), slabW = newBucket(), slabR = newBucket(), box = new Boxes();
     let built = false;
-    for (const t of tp.towers) {
+    for (const t of ruins.flatMap((r) => r.towers)) {
       if (t.s < s0 - 120 || t.s >= s1 + 120) continue;
       const F = frameAt(this.L, t.s, {});
       // keep the city off it, the broken halves either side included

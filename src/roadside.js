@@ -346,8 +346,7 @@ export function planRoadside(world) {
     L.sections.some((sc) => sc.type !== SEC.ROAD && s > sc.s0 - pad && s < sc.s1 + pad) ||
     L.crossings.some((c) => Math.abs(c.s - s) < pad) ||
     L.gaps.some((q) => s > q.s0 - pad * 0.5 && s < q.s1 + pad * 0.5) ||
-    (L.interchanges || []).some((ic) => Math.abs(s - ic.s) < 360) ||
-    (L.toppled && s > L.toppled.s0 - pad - 20 && s < L.toppled.s1 + pad + 20);
+    (L.interchanges || []).some((ic) => Math.abs(s - ic.s) < 360);
   const barrierGone = (s, side) => world.openEdge(s, side) || L.edges.some((e) => e.side === side && s > e.s0 - 6 && s < e.s1 + 6) ||
     L.parallels.some((p) => p.side === side && s > p.s0 && s < p.s1);
   const bend = (s) => { const a = Math.max(0, s - 12), b = Math.min(L.n - 1, s + 12); return (L.hd[b] - L.hd[a]) / (b - a); };
@@ -372,7 +371,7 @@ export function planRoadside(world) {
     s = e + 40;
   }
   // big green signs hung over the mouth of every tunnel
-  for (const sc of L.sections) if (sc.type === SEC.TUNNEL && sc.s0 > s0 - 100 && sc.s0 < s1 + 100) out.push({ kind: 'portal', s: sc.s0, seed: R() * 1e9 | 0 });
+  for (const sc of L.sections) if (sc.type === SEC.TUNNEL && !sc.ruin && sc.s0 > s0 - 100 && sc.s0 < s1 + 100) out.push({ kind: 'portal', s: sc.s0, seed: R() * 1e9 | 0 });
   const POSTS = ['speed', 'speed', 'merge', 'exit', 'lodge', 'lodge'];
   for (let s = s0 + rand(20, 80); s < s1; s += rand(...POST_EVERY)) {
     const side = R() < 0.5 ? -1 : 1;
