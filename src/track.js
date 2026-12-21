@@ -63,6 +63,7 @@ export const TOPPLE_GAP = [2, 7]; // m of open sky between one tower and the nex
 export const TOPPLE_FLOORS = [2, 4]; // storeys over the deck, 3.6 m each
 export const TOPPLE_STEP = 5.4; // m between columns across the road (4.5 m gaps between them)
 export const TOPPLE_COL = 0.9; // m: a column's width
+const TOPPLE_KEEP = 0.2; // share of the columns across the lanes still standing (80% fewer than at first)
 const TOPPLE_PAD = 30; // m kept clear of tunnels and crossings past either end (side decks, holes and broken edges: 20 m)
 const TOPPLE_BEND = 0.3; // rad the road may turn along the whole run
 
@@ -738,7 +739,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
   }
   if (tAt >= 0) {
     const ts = tAt;
-    // clear the wrecks along it, then each tower's columns: a row at each face (one in the middle of a
+    // clear the wrecks along it, then each tower's columns (only TOPPLE_KEEP of them still standing): a row at each face (one in the middle of a
     // shallow tower), every other row staggered so the gaps never line up
     for (let i = hazards.length - 1; i >= 0; i--) if (hazards[i].s > ts - 12 && hazards[i].s < ts + run + 12) hazards.splice(i, 1);
     toppled = { s0: ts, s1: ts + run, towers };
@@ -752,6 +753,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
       for (const dz of rows) {
         const off = (row++ % 2 ? TOPPLE_STEP / 2 : 0) + trng() * 0.8;
         for (let x = -half + 0.6 + off; x < half - 0.5; x += TOPPLE_STEP) {
+          if (trng() > TOPPLE_KEEP) continue;
           const h = { type: 'pillar', s: t.s + dz, x, hl: TOPPLE_COL / 2, hw: TOPPLE_COL / 2, top: t.h, dz };
           hazards.push(h);
           t.cols.push(h);

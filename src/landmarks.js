@@ -20,6 +20,12 @@ const FLOOR_H = 4.2; // m: the steel frame's storeys
 const GARAGE_H = 3.4; // m: the garage's decks
 const CRANE_OVER = 16; // m the crane's mast stands over the frame's top
 
+// the toppled towers' collapsed floors on the road, per tower
+const RUBBLE_N = 90; // small chunks across the lanes
+const RUBBLE_SLABS = 10; // flat broken slabs lying on the road
+const RUBBLE_BANK = 26; // big chunks heaped against each barrier
+const RUBBLE_REACH = 3; // m the rubble spills past the tower's faces, into the gaps between towers
+
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** Pick a kind for a block, or null to leave it plain. */
@@ -268,9 +274,23 @@ export function buildToppled(t, road, F, wall, roof, slab, box, rng) {
     const c = P(sd * (half + len * 0.45), -drop * 0.55, 0);
     addBoxM(wall, roof, Mx(c.setY(c.y - H / 2), tilt), len, H, D);
   }
-  // rubble across the road under it, low enough to ride over (litter never stops the bike)
-  for (let i = 0; i < 16; i++) {
-    const s = range(0.2, 0.5);
-    box.add('conc', P(range(-road, road), s * 0.25, range(-D / 2, D / 2)), s * range(1, 2.4), s * 0.5, s * range(1, 2.4), range(0, 6), range(-0.3, 0.3), range(-0.3, 0.3));
+  // the collapsed floors in heaps on the road under it and on into the gap before the next tower: low
+  // rubble and flat broken slabs across the lanes (scenery: the bike rides over it), banked up higher
+  // against both barriers, with bent rebar sticking out
+  const zr = D / 2 + RUBBLE_REACH;
+  for (let i = 0; i < RUBBLE_N; i++) {
+    const s = range(0.15, 0.5);
+    box.add('conc', P(range(-road, road), s * 0.2, range(-zr, zr)), s * range(1, 2.6), s * 0.45, s * range(1, 2.6), range(0, 6), range(-0.35, 0.35), range(-0.35, 0.35));
+  }
+  for (let i = 0; i < RUBBLE_SLABS; i++) {
+    box.add(rng() < 0.7 ? 'conc' : 'dark', P(range(-road + 1, road - 1), 0.12, range(-zr, zr)), range(1.2, 3.4), 0.16, range(1, 2.6), range(0, 6), range(-0.08, 0.08), range(-0.08, 0.08));
+  }
+  for (const sd of [-1, 1]) {
+    for (let i = 0; i < RUBBLE_BANK; i++) {
+      const s = range(0.5, 1.6), x = sd * (road - range(0, 1.6) - s * 0.3);
+      const q = P(x, s * 0.35, range(-zr, zr));
+      box.add(rng() < 0.85 ? 'conc' : 'rust', q, s * range(1, 2), s * range(0.6, 1), s * range(1, 2), range(0, 6), range(-0.5, 0.5), range(-0.5, 0.5));
+      if (rng() < 0.25) box.add('rust', q.clone().setY(q.y + s * 0.5), 0.05, 0.05, range(1, 2.4), range(0, 6), range(-0.9, 0.9), 0);
+    }
   }
 }
