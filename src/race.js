@@ -275,7 +275,7 @@ export class Race {
     const lim = Math.max(0.5, F.half - 0.9);
     const wobble = (1 - A.skill) * 6;
     A.line = Math.sin(this.clock * 0.3 + A.phase) * Math.min(2.5, lim);
-    const cars = L.hazards.filter((h) => (h.type === 'car' || h.type === 'pillar') && h.s > b.s - h.hl - 1 && h.s < b.s + BOT_LOOK)
+    const cars = L.hazards.filter((h) => h.type === 'car' && h.s > b.s - h.hl - 1 && h.s < b.s + BOT_LOOK)
       .concat(this.drones.debrisHazards.filter((h) => h.s > b.s - 2 && h.s < b.s + BOT_LOOK));
     const holes = L.gaps.filter((q) => q.s1 > b.s && q.s0 < b.s + BOT_LOOK);
     const edges = L.edges.filter((e) => e.s1 > b.s && e.s0 < b.s + BOT_LOOK);

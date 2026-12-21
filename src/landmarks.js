@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { Boxes } from './roadside.js';
 import { pickVehicle } from './vehicles.js';
-import { GROUND_Y, TOPPLE_FIN, TOPPLE_FLOOR, TUNNEL_H } from './track.js';
+import { GROUND_Y, XT_CLEAR } from './track.js';
 
 // chance a block becomes a landmark: tower rows (far back on the right) and the rest
 export const LANDMARK_TOWER = 0.2;
@@ -20,9 +20,10 @@ const FLOOR_H = 4.2; // m: the steel frame's storeys
 const GARAGE_H = 3.4; // m: the garage's decks
 const CRANE_OVER = 16; // m the crane's mast stands over the frame's top
 
-// a ruin's tower ends, buried in rubble past the barriers
-const SIDE_RUBBLE = 90; // chunks each side
-const SIDE_SPREAD = 1.0; // the heap runs this times the drop to the ground out from the barrier (plus 6 m)
+// the crossed towers' rubble: round each one's foot, and spilled down the building it fell against
+const FOOT_RUBBLE = 80; // chunks round a foot
+const REST_RUBBLE = 45; // chunks down the building it rests on
+const XT_OVER = 4; // m a tower runs on past where it rests
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -235,47 +236,49 @@ export function buildLandmark(o) {
 }
 
 /**
- * One of the towers toppled across the freeway in a ruin (L.ruins[].towers), lying on its side across
- * the road with its underside at the tunnel roof's height (the bike bumps its head on it, as in a
- * tunnel): its window face toward the road ahead and behind, its floors standing on edge across the
- * road, its columns lying across it overhead, the floors that fell standing in the lanes as fins (solid:
- * track.js made them 'pillar' hazards), and both its ends buried in rubble heaped down past the
- * barriers to the ground. F: the road frame at its middle; road: the road's half width.
+ * Crossed towers (L.xtowers): two skyscrapers fallen from opposite sides of the freeway into each other,
+ * an X high over the road (the owner's pick of the sketches). Each one's foot lies in a crater of rubble
+ * out past the barrier, far enough out that its underside clears the road by XT_CLEAR all the way across
+ * (worked out from how high it rests), and its top rests on a building across the road. They stand side
+ * by side along the road, just touching, so neither runs through the other. F: the road frame at the spot.
  */
-export function buildToppled(t, road, F, wall, roof, slab, box, rng) {
+export function buildCrossed(xt, F, wall, roof, box, rng) {
   const range = (a, b) => a + rng() * (b - a);
   const along = new THREE.Vector3(Math.sin(F.heading), 0, Math.cos(F.heading));
   const P = (x, y, z) => F.pos.clone().addScaledVector(F.right, x).addScaledVector(along, z).setY(F.pos.y + y);
-  const half = road + 1.4, D = t.d, H = t.h, Y0 = TUNNEL_H;
-  const Mx = (c) => new THREE.Matrix4().makeBasis(F.right.clone(), UP, new THREE.Vector3().crossVectors(F.right, UP)).setPosition(c);
-  // the body: its long side across the road, hollow underneath (gutted), its window faces to the road ahead and behind
-  const reach = half + 3;
-  addBoxM(wall, roof, Mx(P(0, Y0, 0)), reach * 2, H - Y0, D);
-  // its floors, standing on edge across the road now, some broken short
-  for (let x = -reach + range(0.5, TOPPLE_FLOOR); x < reach; x += TOPPLE_FLOOR) {
-    const k = rng() < 0.3 ? range(0.3, 0.7) : 1;
-    addBoxM(slab.wall, slab.roof, Mx(P(x, H - (H - Y0) * k, 0)), 0.3, (H - Y0) * k, D - 0.6);
-  }
-  // its columns, lying across the road overhead in two rows top and bottom
-  for (let z = -D / 2 + 0.5; z <= D / 2 - 0.4; z += Math.max(3, (D - 1) / Math.round((D - 1) / 5))) {
-    for (const y of [Y0 + 0.35, H - 0.4]) box.beam('conc', P(-reach, y, z), P(reach, y, z), 0.7);
-  }
-  // the floors that dropped onto the road, standing in the lanes (where track.js put the hazards), their tops broken
-  for (const h of t.cols) {
-    box.add('conc', P(h.x, h.fh / 2, h.dz), TOPPLE_FIN, h.fh, h.len, F.heading, 0, range(-0.06, 0.06));
-    for (let k = 0; k < 3; k++) box.add('conc', P(h.x, h.fh + 0.15, h.dz + range(-0.4, 0.4) * h.len), TOPPLE_FIN * 0.9, range(0.3, 0.8), range(0.4, 1.4), F.heading, range(-0.4, 0.4), 0);
-    if (rng() < 0.6) box.add('rust', P(h.x, h.fh + 0.5, h.dz + range(-0.3, 0.3) * h.len), 0.05, range(0.8, 1.6), 0.05, F.heading, range(-0.6, 0.6), range(-0.6, 0.6));
-  }
-  // both ends buried: rubble heaped from the barrier up against the body and down to the ground
-  const drop = F.pos.y - GROUND_Y, wide = drop * SIDE_SPREAD + 6;
-  for (const sd of [-1, 1]) {
-    for (let i = 0; i < SIDE_RUBBLE; i++) {
-      const u = Math.pow(rng(), 1.2), sz = range(1.4, 4) * (1 - u * 0.4);
-      const top = THREE.MathUtils.lerp(H * 0.75, -drop, Math.pow(u, 0.7));
-      const q = P(sd * (half + 0.6 + u * wide), top - sz * 0.35, range(-D / 2 - 1.5, D / 2 + 1.5));
-      box.add(rng() < 0.7 ? 'conc' : rng() < 0.5 ? 'dark' : 'brick', q, sz * range(0.8, 1.8), sz * range(0.5, 1), sz * range(0.8, 1.8), range(0, 6), range(-0.6, 0.6), range(-0.6, 0.6));
-      if (rng() < 0.15) box.add('rust', q.clone().setY(q.y + sz * 0.4), 0.06, 0.06, range(1.5, 3.5), range(0, 6), range(-1, 1), 0);
+  const half = F.half + 1.2, drop = F.pos.y - GROUND_Y;
+  const flat = new THREE.Matrix4().makeBasis(F.right, UP, new THREE.Vector3().crossVectors(F.right, UP));
+  const chunk = (q, sz, cell = 'conc') => box.add(cell, q, sz * range(0.8, 1.8), sz * range(0.5, 1), sz * range(0.8, 1.8), range(0, 6), range(-0.6, 0.6), range(-0.6, 0.6));
+  for (const t of xt.pair) {
+    const sd = t.side, z = t.z;
+    // how far out its foot must be for the underside to clear the barrier on that side by XT_CLEAR: the
+    // underside runs straight from the foot (on the ground, a little up its crater) to where it rests
+    const y0 = -drop + 2, rise = t.restH - y0, need = XT_CLEAR - y0;
+    const span = half * 2 + t.rest; // barrier to barrier, then out to where it rests
+    const foot = Math.max(8, (need * span) / (rise - need) + 1);
+    const b = P(-sd * (half + foot), y0, z), q = P(sd * (half + t.rest), t.restH, z);
+    const u = q.clone().sub(b).normalize();
+    const ax = new THREE.Vector3().crossVectors(u, F.right).normalize();
+    const az = new THREE.Vector3().crossVectors(ax, u).normalize();
+    if (az.y < 0) { az.negate(); ax.negate(); }
+    // its underside on that line: the box's middle is half its thickness above it
+    const base = b.clone().addScaledVector(az, t.d / 2).addScaledVector(u, -4);
+    addBoxM(wall, roof, new THREE.Matrix4().makeBasis(ax, u, az).setPosition(base), t.w, b.distanceTo(q) + 4 + XT_OVER, t.d);
+    // the building it fell against, its roof just under where the tower rests
+    const bw = range(16, 22);
+    addBoxM(wall, roof, flat.clone().setPosition(P(sd * (half + t.rest + bw / 2 - 2), -drop, z)), bw, t.restH + drop - t.d * 0.3, range(18, 24));
+    // the crater round its foot, and rubble spilled down the building it hit
+    for (let i = 0; i < FOOT_RUBBLE; i++) {
+      const r = Math.sqrt(rng()) * 14;
+      chunk(P(-sd * (half + foot + range(-0.6, 0.6) * r), -drop + (1 - r / 14) * 8 * rng(), z + range(-1, 1) * r), range(1.2, 3.6), rng() < 0.8 ? 'conc' : 'brick');
     }
+    // spilled down the building it hit: a heap at the wall's foot, and broken pieces on its roof where it struck
+    const face = half + t.rest - 2;
+    for (let i = 0; i < REST_RUBBLE; i++) {
+      const r = rng();
+      chunk(P(sd * (face - r * 9), -drop + (1 - r) * 9 * rng(), z + range(-10, 10)), range(1, 3), rng() < 0.85 ? 'conc' : 'dark');
+    }
+    for (let i = 0; i < 12; i++) chunk(P(sd * (face + range(1, 8)), t.restH - t.d * 0.3 + range(0, 1.5), z + range(-7, 7)), range(0.8, 2.2));
   }
-  // (the rest of its collapsed floors lie on the road under it as litter rubble: litter.js, RUIN_*)
+  // (what broke off them lies on the road under them as litter rubble: litter.js, XT_*)
 }

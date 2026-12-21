@@ -13,7 +13,7 @@ import { Litter, jitter } from './litter.js';
 import { vehicleMesh, vehicleBatch, trafficBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots } from './vehicles.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { roadsideMaterial, planRoadside, buildRoadside, crossingPieces, Boxes } from './roadside.js';
-import { landmarkKind, buildLandmark, buildToppled } from './landmarks.js';
+import { landmarkKind, buildLandmark, buildCrossed } from './landmarks.js';
 import { layoutInterchange, onInterchange, interchangeMaterials, pieces as interchangePieces, IX_REACH } from './interchange.js';
 
 const CHUNK = 80;
@@ -414,7 +414,7 @@ export class World {
     this.buildHazards(group, s0, s1);
     const foot = [];
     buildRoadside(this, group, s0, s1, foot);
-    this.buildToppled(group, s0, s1, foot);
+    this.buildCrossed(group, s0, s1, foot);
     this.buildCity(group, s0, s1, rng, foot);
     this.buildWater(group, s0, s1);
     this.buildScenery(group, s0, s1, rng, foot);
@@ -868,7 +868,7 @@ export class World {
 
   buildTunnels(group, s0, s1) {
     for (const sc of this.L.sections) {
-      if (sc.type !== SEC.TUNNEL || sc.ruin) continue; // (a ruin's toppled towers stand in for the roof: buildToppled)
+      if (sc.type !== SEC.TUNNEL) continue;
       const a = Math.max(s0, sc.s0), b = Math.min(s1, sc.s1);
       if (b <= a) continue;
       const P = [], N = [], U = [], I = [];
@@ -1157,29 +1157,23 @@ export class World {
     return false;
   }
 
-  // ---------------- the ruins: towers toppled across the freeway (landmarks.js) ----------------
-  buildToppled(group, s0, s1, foot) {
-    const ruins = (this.L.ruins || []).filter((r) => r.s1 > s0 - 120 && r.s0 < s1 + 120);
-    if (!ruins.length) return;
-    const wall = newBucket(), roof = newBucket(), slabW = newBucket(), slabR = newBucket(), box = new Boxes();
-    let built = false;
-    for (const t of ruins.flatMap((r) => r.towers)) {
-      if (t.s < s0 - 120 || t.s >= s1 + 120) continue;
-      const F = frameAt(this.L, t.s, {});
-      // keep the city off it, the broken halves either side included
-      for (let x = -t.half - 50; x <= t.half + 50; x += 8) {
+  // ---------------- crossed towers fallen over the freeway (landmarks.js) ----------------
+  buildCrossed(group, s0, s1, foot) {
+    for (const xt of this.L.xtowers || []) {
+      if (xt.s < s0 - 150 || xt.s >= s1 + 150) continue;
+      const F = frameAt(this.L, xt.s, {});
+      // keep the city off their feet and the buildings they rest on
+      for (let x = -F.half - 60; x <= F.half + 60; x += 8) {
         const q = F.pos.clone().addScaledVector(F.right, x);
-        foot.push({ x: q.x, z: q.z, r: Math.max(8, t.d) });
+        foot.push({ x: q.x, z: q.z, r: 16 });
       }
-      if (t.s < s0 || t.s >= s1) continue;
-      buildToppled(t, t.half, F, wall, roof, { wall: slabW, roof: slabR }, box, mulberry32(t.seed));
-      built = true;
+      if (xt.s < s0 || xt.s >= s1) continue;
+      const wall = newBucket(), roof = newBucket(), box = new Boxes();
+      buildCrossed(xt, F, wall, roof, box, mulberry32(xt.seed));
+      group.add(bucketMesh(wall, this.mats.blds[1]), bucketMesh(roof, this.mats.roofTop));
+      const m = box.mesh(this.mats.roadside);
+      if (m) group.add(m);
     }
-    if (!built) return;
-    const plain = this.mats.blds[this.mats.blds.length - 1];
-    group.add(bucketMesh(wall, this.mats.blds[1]), bucketMesh(roof, this.mats.roofTop), bucketMesh(slabW, plain), bucketMesh(slabR, this.mats.roofTop));
-    const m = box.mesh(this.mats.roadside);
-    if (m) group.add(m);
   }
 
   // ---------------- city blocks ----------------
@@ -1382,7 +1376,7 @@ export class World {
     const F = this.tmp;
     const grown = [];
     for (const hz of this.L.hazards) {
-      if (hz.s < s0 || hz.s >= s1 || hz.type === 'pillar') continue; // (the toppled tower's columns: buildToppled)
+      if (hz.s < s0 || hz.s >= s1) continue;
       frameAt(this.L, hz.s, F);
       const p = F.pos.clone().addScaledVector(F.right, hz.x);
       const obj = new THREE.Group();
@@ -1437,7 +1431,6 @@ export class World {
   pickWrecks() {
     let lastOdd = -1e9;
     for (const hz of this.L.hazards) {
-      if (hz.type === 'pillar') continue;
       const r = mulberry32(((hz.s * 97) | 0) ^ (this.L.seed * 131));
       hz.veh = pickVehicle(hz.model, r, hz.type === 'ramp');
       hz.veh.pose = 'up';

@@ -18,9 +18,9 @@ const LITTER_HEAP = 520;
 const LITTER_BONES = 45;
 const LITTER_TRASH = 32;
 const LITTER_RUBBLE = 55;
-// the ruins (track.js: every other tunnel is toppled towers): their collapsed floors heaped on the road
-const RUIN_STEP = 2.5; // m of ruin per try
-const RUIN_HEAPS = 3; // heaps tried each step
+// under the crossed towers (track.js): what broke off them heaped on the road
+const XT_REACH = 22; // m either side of the crossing
+const XT_HEAPS = 14; // heaps tried
 const LITTER_DENSITY = 0.48; // scales how many heaps of every kind there are (0.8, then 40% fewer)
 const LITTER_SCALE = 1.15; // every piece is built this much larger (hit radius and stacking follow)
 // these are built this much larger again (the owner's pick from the litter lineup)
@@ -873,11 +873,9 @@ export class Litter {
       const p = find(S0, S1, 1.5);
       if (p) heap(p.s, p.x, 1.5, names(int(4, 8), RUBBLE), 2);
     }
-    for (const r of L.ruins || []) for (let s = r.s0 + 2; s < r.s1 - 2; s += RUIN_STEP) {
-      for (let k = 0; k < RUIN_HEAPS; k++) {
-        const p = find(s, s + RUIN_STEP, 1.3);
-        if (p) heap(p.s, p.x, 1.3, names(int(5, 9), RUBBLE), 2);
-      }
+    for (const t of L.xtowers || []) for (let k = 0; k < XT_HEAPS; k++) {
+      const p = find(t.s - XT_REACH, t.s + XT_REACH, 1.3);
+      if (p) heap(p.s, p.x, 1.3, names(int(5, 9), RUBBLE), 2);
     }
     out.sort((a, b) => a.s - b.s);
     for (const o of out) {
