@@ -13,7 +13,7 @@ import { Litter, jitter } from './litter.js';
 import { vehicleMesh, vehicleBatch, trafficBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots } from './vehicles.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { roadsideMaterial, planRoadside, buildRoadside, crossingPieces, Boxes } from './roadside.js';
-import { landmarkKind, buildLandmark, buildCrossed, XT_TRIGGER, XT_SHAKE, XT_FPS, XT_TIME } from './landmarks.js';
+import { landmarkKind, buildLandmark, buildCrossed, XT_TRIGGER, XT_SHAKE, XT_FPS, XT_TIME, XT_PACE } from './landmarks.js';
 
 import { layoutInterchange, onInterchange, interchangeMaterials, pieces as interchangePieces, IX_REACH } from './interchange.js';
 const XT_DUST = 40; // dust puffs along each crossed tower when it lands, and rolling down the road
@@ -1203,7 +1203,7 @@ export class World {
       if (!a.go) {
         if (d > XT_TRIGGER || d < -20) continue;
         a.go = true;
-        a.T = THREE.MathUtils.clamp((d - 4) / Math.max(P.v, 6), ...XT_TIME);
+        a.T = THREE.MathUtils.clamp((XT_PACE * (d - 4)) / Math.max(P.v, 6), ...XT_TIME);
       }
       a.t += dt;
       a.acc += dt;

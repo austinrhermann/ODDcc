@@ -26,10 +26,11 @@ const REST_RUBBLE = 45; // chunks down the building it rests on
 const XT_OVER = 4; // m a tower runs on past where it rests
 // the fall (World.updateCrossed): it stands until the courier comes within XT_TRIGGER, shakes, then falls,
 // timed to land just as they pass under it, drawn at XT_FPS like the rider
-export const XT_TRIGGER = 150; // m before the towers when they start to go
+export const XT_TRIGGER = 220; // m before the towers when they start to go
 export const XT_SHAKE = 0.22; // share of the fall's time spent shaking before it tips
 export const XT_FPS = 12;
-export const XT_TIME = [1.8, 4.5]; // s the whole thing takes, at the least and the most
+export const XT_TIME = [1.44, 6]; // s the whole thing takes, at the least and the most
+export const XT_PACE = 0.8; // of the time the courier takes to reach them: it's down a little before they're under it
 
 const UP = new THREE.Vector3(0, 1, 0);
 
