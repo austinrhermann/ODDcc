@@ -13,8 +13,10 @@ import { Litter, jitter } from './litter.js';
 import { vehicleMesh, vehicleBatch, trafficBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots } from './vehicles.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { roadsideMaterial, planRoadside, buildRoadside, crossingPieces, Boxes } from './roadside.js';
-import { landmarkKind, buildLandmark, buildCrossed } from './landmarks.js';
+import { landmarkKind, buildLandmark, buildCrossed, XT_TRIGGER, XT_SHAKE, XT_FPS, XT_TIME } from './landmarks.js';
+
 import { layoutInterchange, onInterchange, interchangeMaterials, pieces as interchangePieces, IX_REACH } from './interchange.js';
+const XT_DUST = 40; // dust puffs along each crossed tower when it lands, and rolling down the road
 
 const CHUNK = 80;
 const ROW = 2;
@@ -324,6 +326,7 @@ export class World {
   update(s, playerPos) {
     const L = this.L;
     if (!L) return;
+    this.lastS = s;
     toonUniforms.uTime.value = performance.now() / 1000;
     if (playerPos && (this.foamTick = (this.foamTick || 0) + 1) % 10 === 0) this.updateFoam(playerPos);
     let first = Math.max(0, Math.floor((s - 70) / CHUNK));
@@ -1169,10 +1172,78 @@ export class World {
       }
       if (xt.s < s0 || xt.s >= s1) continue;
       const wall = newBucket(), roof = newBucket(), box = new Boxes();
-      buildCrossed(xt, F, wall, roof, box, mulberry32(xt.seed));
+      const parts = buildCrossed(xt, F, wall, roof, box, mulberry32(xt.seed));
       group.add(bucketMesh(wall, this.mats.blds[1]), bucketMesh(roof, this.mats.roofTop));
       const m = box.mesh(this.mats.roadside);
       if (m) group.add(m);
+      // each tower in its own group, to be stood up and knocked down (updateCrossed); already down
+      // if the courier's past it (a chunk built again behind them)
+      const done = this.lastS > xt.s - 10;
+      xt.anim = { parts, group, t: 0, go: done, done, acc: 0, T: 3, hit: done };
+      for (const pt of parts) {
+        pt.g = new THREE.Group();
+        pt.g.add(bucketMesh(pt.wall, this.mats.blds[1]), bucketMesh(pt.roof, this.mats.roofTop));
+        group.add(pt.g);
+        pose(pt, done ? 1 : 0);
+      }
+    }
+  }
+
+  /**
+   * The crossed towers come down as the courier rides at them: once they're within XT_TRIGGER the
+   * towers shake, then tip and fall, timed (from the courier's speed) to land just as they pass under,
+   * and drawn at XT_FPS, held between steps like the rider. fx: { sprite, rubble, shake, blast } from
+   * main.js (the dust, flung chunks, camera shake and the litter they throw).
+   */
+  updateCrossed(dt, P, fx) {
+    for (const xt of this.L.xtowers || []) {
+      const a = xt.anim;
+      if (!a || a.done || !a.group.parent) continue;
+      const d = xt.s - P.s;
+      if (!a.go) {
+        if (d > XT_TRIGGER || d < -20) continue;
+        a.go = true;
+        a.T = THREE.MathUtils.clamp((d - 4) / Math.max(P.v, 6), ...XT_TIME);
+      }
+      a.t += dt;
+      a.acc += dt;
+      if (a.acc < 1 / XT_FPS) continue;
+      a.acc %= 1 / XT_FPS;
+      const k = Math.min(1, a.t / a.T);
+      const R = Math.random;
+      for (const pt of a.parts) {
+        if (k < XT_SHAKE) {
+          // shaking on its foot, grit pouring off it
+          pose(pt, 0, 0.012 * (R() - 0.5), 0.012 * (R() - 0.5));
+          if (R() < 0.6) fx.sprite(pt.up.clone().add(new THREE.Vector3((R() - 0.5) * 14, R() * 4, (R() - 0.5) * 14)), { tex: 'puff', color: R() < 0.5 ? '#bdb6a8' : '#9c9487', size: [3, 9 + R() * 6], max: 2 + R(), vel: [(R() - 0.5) * 3, 1 + R() * 2, (R() - 0.5) * 3], drag: 0.6, opacity: 0.8, fadeIn: 0.15 });
+        } else {
+          // falling: slow to start, faster all the way down
+          const e = Math.pow((k - XT_SHAKE) / (1 - XT_SHAKE), 2);
+          pose(pt, e);
+          if (R() < 0.5) fx.sprite(pt.g.position.clone().add(new THREE.Vector3((R() - 0.5) * 10, R() * 10, (R() - 0.5) * 10)), { tex: 'puff', color: '#bdb6a8', size: [4, 12], max: 2.5, vel: [(R() - 0.5) * 2, 2, (R() - 0.5) * 2], drag: 0.5, opacity: 0.7, fadeIn: 0.1 });
+        }
+      }
+      if (k < 1) { if (k > XT_SHAKE) fx.shake(0.15); continue; }
+      a.done = true;
+      // the landing: dust rolling out along both of them and down onto the road, chunks flung, junk thrown
+      for (const pt of a.parts) {
+        for (let i = 0; i < XT_DUST; i++) {
+          const f = R(), at = pt.foot.clone().lerp(pt.top, f).add(new THREE.Vector3((R() - 0.5) * 8, R() * 4, (R() - 0.5) * 8));
+          fx.sprite(at, { tex: 'puff', color: R() < 0.6 ? '#c9c2b4' : '#a39a8a', size: [6, 18 + R() * 14], max: 3.5 + R() * 2.5, vel: [(R() - 0.5) * 14, R() * 5 - 1, (R() - 0.5) * 14], drag: 0.8, opacity: 0.9, fadeIn: 0.05 });
+        }
+        fx.rubble(pt.top, 22, P.root ? P.root.position.y : pt.top.y - 20);
+        fx.rubble(pt.foot.clone().lerp(pt.top, 0.5), 18, P.root ? P.root.position.y : pt.top.y - 20);
+      }
+      // and a wall of dust rolling down the road both ways from under them
+      for (let i = 0; i < XT_DUST; i++) {
+        const ds = (R() - 0.5) * 30, Fr = frameAt(this.L, xt.s + ds, this.tmp);
+        const at = Fr.pos.clone().addScaledVector(Fr.right, (R() - 0.5) * Fr.half * 2.2);
+        at.y += R() * 3;
+        const go = Math.sign(ds) * (6 + R() * 10);
+        fx.sprite(at, { tex: 'puff', color: R() < 0.5 ? '#c9c2b4' : '#b3ab9c', size: [4, 12 + R() * 8], max: 2.5 + R() * 2, vel: [Math.sin(Fr.heading) * go, 1 + R() * 2, Math.cos(Fr.heading) * go], drag: 0.9, opacity: 0.8, fadeIn: 0.05 });
+      }
+      fx.blast(xt.s, 0, 14);
+      if (Math.abs(d) < 80) fx.shake(1);
     }
   }
 
@@ -1626,6 +1697,15 @@ class Buf {
 }
 
 function newBucket() { return { pos: [], nor: [], uv: [], idx: [] }; }
+
+/** A crossed tower's pose, e from 0 (standing on its foot) to 1 (where it rests), with a little shake. */
+const _q = new THREE.Quaternion(), _qs = new THREE.Quaternion(), _e = new THREE.Euler();
+function pose(pt, e, sx = 0, sz = 0) {
+  pt.g.quaternion.slerpQuaternions(pt.qUp, pt.qDown, e);
+  if (sx || sz) pt.g.quaternion.premultiply(_qs.setFromEuler(_e.set(sx, 0, sz)));
+  pt.g.position.lerpVectors(pt.up, pt.base, e);
+  pt.g.updateMatrixWorld(true);
+}
 
 /** Append a building box (4 facade walls into `b`, flat roof into `roof`) with facade UVs in real metres. */
 function addBox(b, roof, p, baseY, w, h, d, yaw) {

@@ -373,6 +373,8 @@ export class Drones {
     this.sparks = new Sparks(scene);
     this.debrisGeo = new THREE.BoxGeometry(1, 1, 1);
     this.debrisMats = [FX.navy, FX.navy, FX.rust, FX.acid, FX.metal].map((c) => toonMaterial({ color: c }));
+    // concrete, for the crossed towers' landing (World.updateCrossed)
+    this.rubbleMats = [0xb8b1a2, 0x8f897c, 0x6b6359, 0x8a4a34].map((c) => toonMaterial({ color: c }));
     this.list = [];
     this.debris = [];
     this.fx = [];
@@ -1166,6 +1168,20 @@ export class Drones {
       m.castShadow = true;
       const a = R.range(0, Math.PI * 2), sp = R.range(5, 14);
       this.addFx({ obj: m, vel: new THREE.Vector3(Math.cos(a) * sp, R.range(5, 14), Math.sin(a) * sp), gravity: 26, floor: floorY + 0.08, spin: R.range(4, 12), max: R.range(5, 7), shrink: true });
+    }
+  }
+
+  /** Chunks of concrete flung out from p, falling to floorY: a crossed tower landing. */
+  rubble(p, n, floorY) {
+    const R = this.rng;
+    for (let i = 0; i < n; i++) {
+      const m = new THREE.Mesh(this.debrisGeo, R.pick(this.rubbleMats));
+      const sz = R.range(0.3, 1.4);
+      m.scale.set(sz * R.range(0.6, 1.4), sz * R.range(0.4, 0.9), sz * R.range(0.6, 1.4));
+      m.position.set(p.x + R.range(-3, 3), p.y + R.range(-1, 2), p.z + R.range(-3, 3));
+      m.castShadow = true;
+      const a = R.range(0, Math.PI * 2), sp = R.range(3, 11);
+      this.addFx({ obj: m, vel: new THREE.Vector3(Math.cos(a) * sp, R.range(2, 9), Math.sin(a) * sp), gravity: 26, floor: floorY + 0.1, spin: R.range(2, 8), max: R.range(4, 6), shrink: true });
     }
   }
 

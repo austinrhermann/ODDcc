@@ -24,6 +24,12 @@ const CRANE_OVER = 16; // m the crane's mast stands over the frame's top
 const FOOT_RUBBLE = 80; // chunks round a foot
 const REST_RUBBLE = 45; // chunks down the building it rests on
 const XT_OVER = 4; // m a tower runs on past where it rests
+// the fall (World.updateCrossed): it stands until the courier comes within XT_TRIGGER, shakes, then falls,
+// timed to land just as they pass under it, drawn at XT_FPS like the rider
+export const XT_TRIGGER = 150; // m before the towers when they start to go
+export const XT_SHAKE = 0.22; // share of the fall's time spent shaking before it tips
+export const XT_FPS = 12;
+export const XT_TIME = [1.8, 4.5]; // s the whole thing takes, at the least and the most
 
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -241,6 +247,8 @@ export function buildLandmark(o) {
  * out past the barrier, far enough out that its underside clears the road by XT_CLEAR all the way across
  * (worked out from how high it rests), and its top rests on a building across the road. They stand side
  * by side along the road, just touching, so neither runs through the other. F: the road frame at the spot.
+ * The towers themselves come back as parts ({ wall, roof } local geometry and their poses) for world.js
+ * to give each its own mesh, so they can stand and then fall as the courier comes.
  */
 export function buildCrossed(xt, F, wall, roof, box, rng) {
   const range = (a, b) => a + rng() * (b - a);
@@ -249,6 +257,7 @@ export function buildCrossed(xt, F, wall, roof, box, rng) {
   const half = F.half + 1.2, drop = F.pos.y - GROUND_Y;
   const flat = new THREE.Matrix4().makeBasis(F.right, UP, new THREE.Vector3().crossVectors(F.right, UP));
   const chunk = (q, sz, cell = 'conc') => box.add(cell, q, sz * range(0.8, 1.8), sz * range(0.5, 1), sz * range(0.8, 1.8), range(0, 6), range(-0.6, 0.6), range(-0.6, 0.6));
+  const parts = [];
   for (const t of xt.pair) {
     const sd = t.side, z = t.z;
     // how far out its foot must be for the underside to clear the barrier on that side by XT_CLEAR: the
@@ -261,9 +270,16 @@ export function buildCrossed(xt, F, wall, roof, box, rng) {
     const ax = new THREE.Vector3().crossVectors(u, F.right).normalize();
     const az = new THREE.Vector3().crossVectors(ax, u).normalize();
     if (az.y < 0) { az.negate(); ax.negate(); }
-    // its underside on that line: the box's middle is half its thickness above it
+    // its underside on that line: the box's middle is half its thickness above it. Built standing at the
+    // origin in its own mesh, so it can fall: qUp stands it on its foot, qDown lays it where it rests
+    // (a turn about ax, the axis along the road)
     const base = b.clone().addScaledVector(az, t.d / 2).addScaledVector(u, -4);
-    addBoxM(wall, roof, new THREE.Matrix4().makeBasis(ax, u, az).setPosition(base), t.w, b.distanceTo(q) + 4 + XT_OVER, t.d);
+    const tw = { pos: [], nor: [], uv: [], idx: [] }, tr = { pos: [], nor: [], uv: [], idx: [] };
+    addBoxM(tw, tr, new THREE.Matrix4(), t.w, b.distanceTo(q) + 4 + XT_OVER, t.d);
+    const qDown = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ax, u, az));
+    const qUp = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ax, UP, new THREE.Vector3().crossVectors(ax, UP)));
+    // standing, its foot sits down in the ground (the crater it leaves is what it lies in)
+    parts.push({ wall: tw, roof: tr, base, up: base.clone().setY(F.pos.y - drop - 1), qUp, qDown, foot: b, top: q, axis: ax.clone(), len: b.distanceTo(q) });
     // the building it fell against, its roof just under where the tower rests
     const bw = range(16, 22);
     addBoxM(wall, roof, flat.clone().setPosition(P(sd * (half + t.rest + bw / 2 - 2), -drop, z)), bw, t.restH + drop - t.d * 0.3, range(18, 24));
@@ -281,4 +297,5 @@ export function buildCrossed(xt, F, wall, roof, box, rng) {
     for (let i = 0; i < 12; i++) chunk(P(sd * (face + range(1, 8)), t.restH - t.d * 0.3 + range(0, 1.5), z + range(-7, 7)), range(0.8, 2.2));
   }
   // (what broke off them lies on the road under them as litter rubble: litter.js, XT_*)
+  return parts;
 }

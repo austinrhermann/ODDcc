@@ -64,7 +64,7 @@ sfx.setVolume(settings.sfx);
 const save = JSON.parse(localStorage.getItem('oddcc.save.v1') || '{"credits":0,"best":0}');
 const persist = () => localStorage.setItem('oddcc.save.v1', JSON.stringify(save));
 
-let assets, world, player, drones, hud, boostFlame, race, weather, vista;
+let assets, world, player, drones, hud, boostFlame, race, weather, vista, crossFx;
 let tunnelDark = 0; // 0 open sky .. 1 inside a tunnel or the handlebar view
 let roofK = 0; // 0 open sky .. 1 under a tunnel's roof (for its sound)
 const WET_GRIP = 0.16; // share of cornering grip lost on a soaked road
@@ -107,6 +107,13 @@ resize();
   drones = new Drones(scene, assets.gltf.drone);
   drones.litter = world.litter; // a crashing drone scatters the junk where it lands
   drones.cam = rig.cam;
+  // what the crossed towers throw about when they come down (World.updateCrossed)
+  crossFx = {
+    sprite: (p, o) => drones.sprite(p, o),
+    rubble: (p, n, floorY) => drones.rubble(p, n, floorY),
+    shake: (k) => { rig.shake = Math.max(rig.shake, k); },
+    blast: (s, x, r) => world.litter.blast(s, x, r),
+  };
   boostFlame = new BoostFlame(scene);
   boostFlame.mount(player.lean, EXHAUST_HOLES, BOOST_JET); // fixed to the tailpipe, turning with the bike
   weather = new Weather(scene, { phone: input.isTouch });
@@ -450,6 +457,7 @@ function loop(now) {
   scene.fog.density = lighting.fogNow * (1 - 0.7 * rig.o);
   player.setLights(Math.max(lighting.darkNow, tunnelDark));
   world.update(player.s, player.root.position);
+  if (state === 'play') world.updateCrossed(dt, player, crossFx);
   world.fires.update(performance.now() / 1000, Math.max(lighting.darkNow, lighting.tunnelDim || 0, THREE.MathUtils.clamp(settings.fog, 0, 1)), L, player.s - 6, rig.cam.position.y);
   const e = rig.update(state === 'play' ? dt : 0.0001, L, player);
   player.updateHead(rig.cam);
