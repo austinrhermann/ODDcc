@@ -1157,19 +1157,25 @@ export class World {
     return false;
   }
 
-  // ---------------- the tower toppled across the freeway (landmarks.js) ----------------
+  // ---------------- the towers toppled across the freeway (landmarks.js) ----------------
   buildToppled(group, s0, s1, foot) {
     const tp = this.L.toppled;
-    if (!tp || tp.s < s0 - 120 || tp.s >= s1 + 120) return;
-    const F = frameAt(this.L, tp.s, {});
-    // keep the city off it, the broken halves either side included
-    for (let x = -tp.half - 50; x <= tp.half + 50; x += 8) {
-      const q = F.pos.clone().addScaledVector(F.right, x);
-      foot.push({ x: q.x, z: q.z, r: 14 });
-    }
-    if (tp.s < s0 || tp.s >= s1) return;
+    if (!tp || tp.s1 < s0 - 120 || tp.s0 >= s1 + 120) return;
     const wall = newBucket(), roof = newBucket(), slabW = newBucket(), slabR = newBucket(), box = new Boxes();
-    buildToppled(tp, F, wall, roof, { wall: slabW, roof: slabR }, box, mulberry32(tp.seed));
+    let built = false;
+    for (const t of tp.towers) {
+      if (t.s < s0 - 120 || t.s >= s1 + 120) continue;
+      const F = frameAt(this.L, t.s, {});
+      // keep the city off it, the broken halves either side included
+      for (let x = -t.half - 50; x <= t.half + 50; x += 8) {
+        const q = F.pos.clone().addScaledVector(F.right, x);
+        foot.push({ x: q.x, z: q.z, r: Math.max(8, t.d) });
+      }
+      if (t.s < s0 || t.s >= s1) continue;
+      buildToppled(t, t.half, F, wall, roof, { wall: slabW, roof: slabR }, box, mulberry32(t.seed));
+      built = true;
+    }
+    if (!built) return;
     const plain = this.mats.blds[this.mats.blds.length - 1];
     group.add(bucketMesh(wall, this.mats.blds[1]), bucketMesh(roof, this.mats.roofTop), bucketMesh(slabW, plain), bucketMesh(slabR, this.mats.roofTop));
     const m = box.mesh(this.mats.roadside);

@@ -347,7 +347,7 @@ export function planRoadside(world) {
     L.crossings.some((c) => Math.abs(c.s - s) < pad) ||
     L.gaps.some((q) => s > q.s0 - pad * 0.5 && s < q.s1 + pad * 0.5) ||
     (L.interchanges || []).some((ic) => Math.abs(s - ic.s) < 360) ||
-    (L.toppled && Math.abs(s - L.toppled.s) < pad + 20);
+    (L.toppled && s > L.toppled.s0 - pad - 20 && s < L.toppled.s1 + pad + 20);
   const barrierGone = (s, side) => world.openEdge(s, side) || L.edges.some((e) => e.side === side && s > e.s0 - 6 && s < e.s1 + 6) ||
     L.parallels.some((p) => p.side === side && s > p.s0 && s < p.s1);
   const bend = (s) => { const a = Math.max(0, s - 12), b = Math.min(L.n - 1, s + 12); return (L.hd[b] - L.hd[a]) / (b - a); };

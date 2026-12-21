@@ -1,4 +1,4 @@
-// Landmark buildings mixed in among the city's plain blocks, and the tower toppled across the freeway.
+// Landmark buildings mixed in among the city's plain blocks, and the towers toppled across the freeway.
 // The owner's picks from the building sketches: an art-deco stepped tower, an open parking garage with
 // wrecks parked inside, a tower leaning away from the road, an unfinished steel frame with a tower crane,
 // a drowned tower with a shanty town on its roof, and a block with giant letters on its roof. Their walls
@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { Boxes } from './roadside.js';
 import { pickVehicle } from './vehicles.js';
-import { GROUND_Y, TOPPLE_D, TOPPLE_H, TOPPLE_ROWS, TOPPLE_COL } from './track.js';
+import { GROUND_Y, TOPPLE_COL } from './track.js';
 
 // chance a block becomes a landmark: tower rows (far back on the right) and the rest
 export const LANDMARK_TOWER = 0.2;
@@ -231,33 +231,31 @@ export function buildLandmark(o) {
 }
 
 /**
- * The tower toppled across the freeway (L.toppled): its gutted floors over the road, two rows of its
- * columns standing in the lanes (solid: track.js made them 'pillar' hazards), the broken halves past
- * either barrier slumped down to the ground. F: the road frame at its middle.
+ * One of the towers toppled across the freeway (L.toppled.towers): its gutted floors over the road, a row
+ * or two of its columns standing in the lanes (solid: track.js made them 'pillar' hazards), the broken
+ * halves past the barriers (t.ends) slumped down to the ground. F: the road frame at its middle; road:
+ * the road's half width.
  */
-export function buildToppled(tp, F, wall, roof, slab, box, rng) {
+export function buildToppled(t, road, F, wall, roof, slab, box, rng) {
   const range = (a, b) => a + rng() * (b - a);
   const along = new THREE.Vector3(Math.sin(F.heading), 0, Math.cos(F.heading));
   const P = (x, y, z) => F.pos.clone().addScaledVector(F.right, x).addScaledVector(along, z).setY(F.pos.y + y);
-  const half = tp.half + 1.4, D = TOPPLE_D, H = TOPPLE_H;
+  const half = road + 1.4, D = t.d, H = t.h;
   // a frame whose x runs across the road (the tower's length), z along it
   const Mx = (c, tilt = 0) => {
     const ax = F.right.clone(), ay = UP.clone();
     if (tilt) { ax.applyAxisAngle(along, tilt); ay.applyAxisAngle(along, tilt); }
     return new THREE.Matrix4().makeBasis(ax, ay, new THREE.Vector3().crossVectors(ax, ay)).setPosition(c);
   };
-  // the floors over the road: two whole slabs, the top one broken through
-  for (const y of [H / 3, (2 * H) / 3]) addBoxM(slab.wall, slab.roof, Mx(P(0, y - 0.35, 0)), half * 2, 0.5, D);
+  // the floors over the road, whole, and the top one broken through
+  for (let k = 1; k < t.floors; k++) addBoxM(slab.wall, slab.roof, Mx(P(0, k * 3.6 - 0.35, 0)), half * 2, 0.5, D);
   for (let x = -half; x < half - 2;) {
     const l = range(3, 7);
     if (rng() < 0.6) addBoxM(slab.wall, slab.roof, Mx(P(x + l / 2, H - 0.35, range(-1, 1))), l, 0.5, D * range(0.5, 1));
     x += l + range(0, 3);
   }
-  // the columns: the solid ones in the lanes (where track.js put the hazards), and the rest of the grid
-  // standing on the shoulders and on past the barriers
-  for (const dz of TOPPLE_ROWS) {
-    for (const h of tp.cols.filter((c) => Math.abs(c.s - tp.s - dz) < 0.1)) box.add('conc', P(h.x, H / 2, dz), TOPPLE_COL, H, TOPPLE_COL, F.heading);
-  }
+  // the columns: the solid ones in the lanes (where track.js put the hazards), and the corners on the shoulders
+  for (const h of t.cols) box.add('conc', P(h.x, H / 2, h.dz), TOPPLE_COL, H, TOPPLE_COL, F.heading);
   for (const dz of [-D / 2 + 0.4, D / 2 - 0.4]) box.add('conc', P(-half, H / 2, dz), 0.8, H, 0.8, F.heading), box.add('conc', P(half, H / 2, dz), 0.8, H, 0.8, F.heading);
   // window panels still hanging off its two faces
   for (let x = -half; x < half; x += 3) {
@@ -265,7 +263,7 @@ export function buildToppled(tp, F, wall, roof, slab, box, rng) {
   }
   // the broken halves either side, slumped from the deck down to the ground
   const drop = F.pos.y - GROUND_Y;
-  for (const sd of [-1, 1]) {
+  for (const sd of t.ends) {
     const len = drop * 1.6 + H, tilt = sd * Math.atan2(drop + H * 0.3, len * 0.9);
     const c = P(sd * (half + len * 0.45), -drop * 0.55, 0);
     addBoxM(wall, roof, Mx(c.setY(c.y - H / 2), tilt), len, H, D);
@@ -273,6 +271,6 @@ export function buildToppled(tp, F, wall, roof, slab, box, rng) {
   // rubble across the road under it, low enough to ride over (litter never stops the bike)
   for (let i = 0; i < 16; i++) {
     const s = range(0.2, 0.5);
-    box.add('conc', P(range(-tp.half, tp.half), s * 0.25, range(-D / 2, D / 2)), s * range(1, 2.4), s * 0.5, s * range(1, 2.4), range(0, 6), range(-0.3, 0.3), range(-0.3, 0.3));
+    box.add('conc', P(range(-road, road), s * 0.25, range(-D / 2, D / 2)), s * range(1, 2.4), s * 0.5, s * range(1, 2.4), range(0, 6), range(-0.3, 0.3), range(-0.3, 0.3));
   }
 }
