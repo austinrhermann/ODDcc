@@ -34,7 +34,7 @@ const KEY_OF = {
   bashHeavy: 'bash', bashLight: 'bash', hover: 'thief', latched: 'thief', tug: 'thief', stolen: 'thief', recovered: 'thief',
   shook: 'thief', lost: 'thief', countGo: 'count', deliver: 'finish', boostOn: 'boost', respawn: 'fall',
   bone: 'debris', glass: 'debris', tin: 'debris', wood: 'debris', rock: 'debris', soft: 'debris',
-  click: 'ui', tick: 'ui', select: 'ui', back: 'ui', go: 'ui', groan: 'collapse',
+  click: 'ui', tick: 'ui', select: 'ui', back: 'ui', go: 'ui', groan: 'collapse', bend: 'collapse', snap: 'collapse',
 };
 // a sample to audition each MIX name with in the mixer
 export const SAMPLE_OF = {
@@ -338,6 +338,36 @@ function make() {
     return norm(sat(y, 2));
   });
 
+  // a steel beam bending under the load: a metal bar's ringing modes (1 : 2.76 : 5.4 : 8.9) sagging in
+  // pitch, juddering as it sticks and slips, with gritty friction riding on the judder
+  S.bend = [0, 1].map(() => {
+    const len = 2.6, y = arr(len), grit = bp(Float32Array.from(y, noise), 1300 + R() * 500, 4);
+    const f0 = 120 + R() * 50, f1 = f0 * (0.62 + R() * 0.1), modes = [1, 2.76, 5.4, 8.9], amps = [1, 0.6, 0.35, 0.18];
+    const ph = modes.map(() => R());
+    let jp = 0, jr = 18 + R() * 8;
+    for (let i = 0; i < y.length; i++) {
+      const t = i / SR, u = t / len, f = f0 * Math.pow(f1 / f0, u * u);
+      jp += (jr + 9 * Math.sin(TAU * 0.7 * t) + (R() - 0.5) * 30) / SR;
+      const jud = 0.25 + 0.75 * (1 - (jp % 1)) ** 3;
+      const env = Math.min(1, t / 0.25) * Math.min(1, (len - t) / 0.35) * (0.6 + 0.4 * u);
+      let v = 0;
+      for (let k = 0; k < 4; k++) { ph[k] += f * modes[k] / SR; v += amps[k] * Math.sin(TAU * ph[k]); }
+      y[i] = (v * 0.55 + grit[i] * 2.5) * jud * env;
+    }
+    return norm(sat(y, 1.8));
+  });
+  // ... and snapping: a sharp crack, the beam ringing off it, a thud under it
+  S.snap = [0, 1, 2].map(() => {
+    const y = arr(1);
+    burst(y, 0, 0.012, 250, 1.4);
+    hp(y, 900);
+    const f = 520 + R() * 380;
+    partials(y, 0.002, f, [1, 2.76, 5.4, 8.9], [0.9, 0.55, 0.3, 0.15], [7, 10, 14, 18], 0.8);
+    partials(y, 0, 55 + R() * 20, [1, 1.5], [1, 0.4], [14, 18], 0.9);
+    for (let k = 0; k < 5; k++) burst(y, 0.02 + R() * 0.25, 0.006, 600, 0.3 + R() * 0.4);
+    return norm(sat(y, 2.4));
+  });
+
   // the crasher's timer, beeping faster as it falls
   S.beep = norm(tone(arr(0.07), 0, 0.07, 1600));
   // thief drones
@@ -639,19 +669,33 @@ export class Sfx {
   }
 
   /**
-   * The crossed towers (World.updateCrossed): 'go' as they start to shake (the groan, held on as they
-   * tip), 'tip' as they start to fall (a second groan, a deep crack), 'land' when they come down.
+   * The crossed towers (World.updateCrossed): 'go' as they start to shake (the groan, steel bending, a
+   * beam snapping), 'tip' as they start to fall (beams snapping one after another, a deep crack),
+   * 'creak' now and then on the way down (a snap or a bend), 'land' when they come down.
    * Always heard big: never quieter than XT_NEAR of full, however far off.
    */
   towers(stage, pos) {
     const a = this.at(pos), gain = MIX.collapse * Math.max(XT_NEAR, a.gain), pan = a.pan * 0.6;
-    if (stage === 'go') this.play('groan', { gain: gain * 0.8, pan, send: 0.4 });
-    else if (stage === 'tip') {
+    const r = () => 0.85 + Math.random() * 0.3;
+    if (stage === 'go') {
+      // the frame starts to give: steel bending and a first beam snapping as it shakes
+      this.play('groan', { gain: gain * 0.8, pan, send: 0.4 });
+      this.play('bend', { gain: gain * 0.9, pan, rate: r(), send: 0.45 });
+      this.play('snap', { gain: gain * 0.7, pan, rate: r(), delay: 0.4 + Math.random() * 0.5, send: 0.5 });
+    } else if (stage === 'tip') {
+      // it goes: beams snapping one after another, steel bending all the way down
       this.play('groan', { gain: gain * 0.9, pan, rate: 0.85, send: 0.4 });
       this.play('thunder', { gain: gain * 0.5, pan, rate: 0.55, send: 0.3, k: 'collapse' });
+      this.play('bend', { gain, pan, rate: 0.8 * r(), send: 0.45 });
+      for (let i = 0; i < 3; i++) this.play('snap', { gain: gain * (1 - i * 0.2), pan: pan + (Math.random() - 0.5) * 0.4, rate: r(), delay: i * (0.12 + Math.random() * 0.2), send: 0.5 });
+    } else if (stage === 'creak') {
+      // now and then while it falls
+      if (Math.random() < 0.55) this.play('snap', { gain: gain * 0.75, pan: pan + (Math.random() - 0.5) * 0.5, rate: r(), send: 0.5 });
+      else this.play('bend', { gain: gain * 0.7, pan, rate: 0.7 + Math.random() * 0.4, send: 0.45 });
     } else {
       this.play('collapse', { gain, pan, send: 0.5 });
       this.play('boom', { gain: gain * 0.6, pan, rate: 0.6, send: 0.3, k: 'collapse' });
+      this.play('snap', { gain: gain * 0.8, pan, rate: 0.7, send: 0.5 });
       for (let i = 0; i < 6; i++) this.play('rock', { gain: gain * 0.35, pan: pan + (Math.random() - 0.5) * 0.6, rate: 0.8 + Math.random() * 0.4, delay: 0.3 + Math.random() * 1.6, k: 'collapse' });
     }
   }

@@ -17,6 +17,7 @@ import { landmarkKind, buildLandmark, buildCrossed, XT_TRIGGER, XT_SHAKE, XT_FPS
 
 import { layoutInterchange, onInterchange, interchangeMaterials, pieces as interchangePieces, IX_REACH } from './interchange.js';
 const XT_DUST = 20; // dust puffs along each crossed tower when it lands, and rolling down the road
+const XT_CREAK = 0.45; // s between the steel snaps and bends while a crossed tower falls
 const XT_HAZE = 0.6; // the dust's opacity, a share of what it was: thin enough to see the road through
 
 const CHUNK = 80;
@@ -1213,7 +1214,13 @@ export class World {
       a.acc %= 1 / XT_FPS;
       const k = Math.min(1, a.t / a.T);
       const R = Math.random;
-      if (k >= XT_SHAKE && !a.tipped) { a.tipped = true; fx.sound('tip', a.parts[0].up.clone().lerp(a.parts[1].up, 0.5)); }
+      if (k >= XT_SHAKE && !a.tipped) { a.tipped = true; a.creak = 0.35; fx.sound('tip', a.parts[0].up.clone().lerp(a.parts[1].up, 0.5)); }
+      // steel snapping and bending on the way down, every XT_CREAK or so
+      if (a.tipped && k < 0.95 && (a.creak -= 1 / XT_FPS) <= 0) {
+        a.creak = XT_CREAK * (0.6 + R() * 0.8);
+        const pt = a.parts[R() < 0.5 ? 0 : 1];
+        fx.sound('creak', pt.g.position.clone().lerp(pt.top, 0.4));
+      }
       for (const pt of a.parts) {
         if (k < XT_SHAKE) {
           // shaking on its foot, grit pouring off it
