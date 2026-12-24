@@ -15,13 +15,15 @@ const XT_NEAR = 0.55; // the crossed towers coming down are never heard quieter 
 // the bike's own crashes and bumps (into wrecks, other riders, debris) over MIX.bash
 const HIT_LOUD = 2;
 // how loud each sound sits in the mix (0..1, before the SFX slider); the desktop mixer (main.js) changes it live
-// the owner's mix (the sound mixer's `sfx mix` copy), plus collapse: the crossed towers coming down
+// the owner's mix (the sound mixer's `sfx mix` copy), plus the crossed towers coming down (tower*): their
+// groan, steel bending, beams snapping, and the crash on landing, each on its own row
 export const MIX = {
   engine: 0.75, tyre: 0.59, scrape: 0.4, bash: 0.42, debris: 0.79, land: 0.78, shift: 0.9,
   drone: 0.48, rival: 0.44, beep: 0.34, crasher: 0.75, boom: 0.8, thunder: 0.87, rain: 0.75,
   wind: 0.67, rush: 0.81, spray: 0.34, thief: 0.45, ui: 0.21, boost: 1.1, flame: 0.73, fall: 1.59,
   rivalHit: 0.9, taunt: 0.63, riders: 0.29, count: 0.18, finish: 0.31, coin: 0.4, fire: 0.97,
-  cave: 0.92, drip: 0.82, slam: 0.71, clock: 0.21, collapse: 1.2,
+  cave: 0.92, drip: 0.82, slam: 0.71, clock: 0.21,
+  towerGroan: 1.2, towerBend: 1.2, towerSnap: 1.2, towerCrash: 1.2,
 };
 // each sound's pitch over PITCH, by its MIX name (1 = as made); `all` moves everything. The owner's pitches:
 export const TUNE = Object.fromEntries(['all', ...Object.keys(MIX)].map((k) => [k, 1]));
@@ -34,7 +36,8 @@ const KEY_OF = {
   bashHeavy: 'bash', bashLight: 'bash', hover: 'thief', latched: 'thief', tug: 'thief', stolen: 'thief', recovered: 'thief',
   shook: 'thief', lost: 'thief', countGo: 'count', deliver: 'finish', boostOn: 'boost', respawn: 'fall',
   bone: 'debris', glass: 'debris', tin: 'debris', wood: 'debris', rock: 'debris', soft: 'debris',
-  click: 'ui', tick: 'ui', select: 'ui', back: 'ui', go: 'ui', groan: 'collapse', bend: 'collapse', snap: 'collapse',
+  click: 'ui', tick: 'ui', select: 'ui', back: 'ui', go: 'ui', groan: 'towerGroan', bend: 'towerBend', snap: 'towerSnap',
+  collapse: 'towerCrash',
 };
 // a sample to audition each MIX name with in the mixer
 export const SAMPLE_OF = {
@@ -42,7 +45,8 @@ export const SAMPLE_OF = {
   drone: 'fan', rival: 'fan', beep: 'beep', crasher: 'fan', boom: 'boom', thunder: 'thunder', rain: 'rain', wind: 'wind',
   rush: 'wind', spray: 'spray', thief: 'thief', ui: 'select', boost: 'boostOn', flame: 'flame', fall: 'fall',
   rivalHit: 'rivalHit', taunt: 'taunt', riders: 'engLo', count: 'count', finish: 'finish', coin: 'coin', fire: 'fire',
-  cave: 'wind', drip: 'drip', slam: 'land', clock: 'clock', collapse: 'collapse',
+  cave: 'wind', drip: 'drip', slam: 'land', clock: 'clock',
+  towerGroan: 'groan', towerBend: 'bend', towerSnap: 'snap', towerCrash: 'collapse',
 };
 const ECHO_S = 0.19, ECHO_FB = 0.42; // s between a tunnel's echoes, and how much of each comes back
 const TUNNEL_REV = 1.1; // the reverb's return under a tunnel roof (0.25 in the open)
@@ -675,28 +679,29 @@ export class Sfx {
    * Always heard big: never quieter than XT_NEAR of full, however far off.
    */
   towers(stage, pos) {
-    const a = this.at(pos), gain = MIX.collapse * Math.max(XT_NEAR, a.gain), pan = a.pan * 0.6;
+    const a = this.at(pos), near = Math.max(XT_NEAR, a.gain), pan = a.pan * 0.6;
+    const gG = MIX.towerGroan * near, gB = MIX.towerBend * near, gS = MIX.towerSnap * near, gC = MIX.towerCrash * near;
     const r = () => 0.85 + Math.random() * 0.3;
     if (stage === 'go') {
       // the frame starts to give: steel bending and a first beam snapping as it shakes
-      this.play('groan', { gain: gain * 0.8, pan, send: 0.4 });
-      this.play('bend', { gain: gain * 0.9, pan, rate: r(), send: 0.45 });
-      this.play('snap', { gain: gain * 0.7, pan, rate: r(), delay: 0.4 + Math.random() * 0.5, send: 0.5 });
+      this.play('groan', { gain: gG * 0.8, pan, send: 0.4 });
+      this.play('bend', { gain: gB * 0.9, pan, rate: r(), send: 0.45 });
+      this.play('snap', { gain: gS * 0.7, pan, rate: r(), delay: 0.4 + Math.random() * 0.5, send: 0.5 });
     } else if (stage === 'tip') {
       // it goes: beams snapping one after another, steel bending all the way down
-      this.play('groan', { gain: gain * 0.9, pan, rate: 0.85, send: 0.4 });
-      this.play('thunder', { gain: gain * 0.5, pan, rate: 0.55, send: 0.3, k: 'collapse' });
-      this.play('bend', { gain, pan, rate: 0.8 * r(), send: 0.45 });
-      for (let i = 0; i < 3; i++) this.play('snap', { gain: gain * (1 - i * 0.2), pan: pan + (Math.random() - 0.5) * 0.4, rate: r(), delay: i * (0.12 + Math.random() * 0.2), send: 0.5 });
+      this.play('groan', { gain: gG * 0.9, pan, rate: 0.85, send: 0.4 });
+      this.play('thunder', { gain: gC * 0.5, pan, rate: 0.55, send: 0.3, k: 'towerCrash' });
+      this.play('bend', { gain: gB, pan, rate: 0.8 * r(), send: 0.45 });
+      for (let i = 0; i < 3; i++) this.play('snap', { gain: gS * (1 - i * 0.2), pan: pan + (Math.random() - 0.5) * 0.4, rate: r(), delay: i * (0.12 + Math.random() * 0.2), send: 0.5 });
     } else if (stage === 'creak') {
       // now and then while it falls
-      if (Math.random() < 0.55) this.play('snap', { gain: gain * 0.75, pan: pan + (Math.random() - 0.5) * 0.5, rate: r(), send: 0.5 });
-      else this.play('bend', { gain: gain * 0.7, pan, rate: 0.7 + Math.random() * 0.4, send: 0.45 });
+      if (Math.random() < 0.55) this.play('snap', { gain: gS * 0.75, pan: pan + (Math.random() - 0.5) * 0.5, rate: r(), send: 0.5 });
+      else this.play('bend', { gain: gB * 0.7, pan, rate: 0.7 + Math.random() * 0.4, send: 0.45 });
     } else {
-      this.play('collapse', { gain, pan, send: 0.5 });
-      this.play('boom', { gain: gain * 0.6, pan, rate: 0.6, send: 0.3, k: 'collapse' });
-      this.play('snap', { gain: gain * 0.8, pan, rate: 0.7, send: 0.5 });
-      for (let i = 0; i < 6; i++) this.play('rock', { gain: gain * 0.35, pan: pan + (Math.random() - 0.5) * 0.6, rate: 0.8 + Math.random() * 0.4, delay: 0.3 + Math.random() * 1.6, k: 'collapse' });
+      this.play('collapse', { gain: gC, pan, send: 0.5 });
+      this.play('boom', { gain: gC * 0.6, pan, rate: 0.6, send: 0.3, k: 'towerCrash' });
+      this.play('snap', { gain: gS * 0.8, pan, rate: 0.7, send: 0.5 });
+      for (let i = 0; i < 6; i++) this.play('rock', { gain: gC * 0.35, pan: pan + (Math.random() - 0.5) * 0.6, rate: 0.8 + Math.random() * 0.4, delay: 0.3 + Math.random() * 1.6, k: 'towerCrash' });
     }
   }
 
