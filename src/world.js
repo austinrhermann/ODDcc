@@ -16,7 +16,8 @@ import { roadsideMaterial, planRoadside, buildRoadside, crossingPieces, Boxes } 
 import { landmarkKind, buildLandmark, buildCrossed, XT_TRIGGER, XT_SHAKE, XT_FPS, XT_TIME, XT_PACE } from './landmarks.js';
 
 import { layoutInterchange, onInterchange, interchangeMaterials, pieces as interchangePieces, IX_REACH } from './interchange.js';
-const XT_DUST = 40; // dust puffs along each crossed tower when it lands, and rolling down the road
+const XT_DUST = 20; // dust puffs along each crossed tower when it lands, and rolling down the road
+const XT_HAZE = 0.6; // the dust's opacity, a share of what it was: thin enough to see the road through
 
 const CHUNK = 80;
 const ROW = 2;
@@ -1203,6 +1204,7 @@ export class World {
       if (!a.go) {
         if (d > XT_TRIGGER || d < -20) continue;
         a.go = true;
+        fx.sound('go', a.parts[0].up.clone().lerp(a.parts[1].up, 0.5));
         a.T = THREE.MathUtils.clamp((XT_PACE * (d - 4)) / Math.max(P.v, 6), ...XT_TIME);
       }
       a.t += dt;
@@ -1211,25 +1213,27 @@ export class World {
       a.acc %= 1 / XT_FPS;
       const k = Math.min(1, a.t / a.T);
       const R = Math.random;
+      if (k >= XT_SHAKE && !a.tipped) { a.tipped = true; fx.sound('tip', a.parts[0].up.clone().lerp(a.parts[1].up, 0.5)); }
       for (const pt of a.parts) {
         if (k < XT_SHAKE) {
           // shaking on its foot, grit pouring off it
           pose(pt, 0, 0.012 * (R() - 0.5), 0.012 * (R() - 0.5));
-          if (R() < 0.6) fx.sprite(pt.up.clone().add(new THREE.Vector3((R() - 0.5) * 14, R() * 4, (R() - 0.5) * 14)), { tex: 'puff', color: R() < 0.5 ? '#bdb6a8' : '#9c9487', size: [3, 9 + R() * 6], max: 2 + R(), vel: [(R() - 0.5) * 3, 1 + R() * 2, (R() - 0.5) * 3], drag: 0.6, opacity: 0.8, fadeIn: 0.15 });
+          if (R() < 0.3) fx.sprite(pt.up.clone().add(new THREE.Vector3((R() - 0.5) * 14, R() * 4, (R() - 0.5) * 14)), { tex: 'puff', color: R() < 0.5 ? '#bdb6a8' : '#9c9487', size: [3, 9 + R() * 6], max: 2 + R(), vel: [(R() - 0.5) * 3, 1 + R() * 2, (R() - 0.5) * 3], drag: 0.6, opacity: 0.8 * XT_HAZE, fadeIn: 0.15 });
         } else {
           // falling: slow to start, faster all the way down
           const e = Math.pow((k - XT_SHAKE) / (1 - XT_SHAKE), 2);
           pose(pt, e);
-          if (R() < 0.5) fx.sprite(pt.g.position.clone().add(new THREE.Vector3((R() - 0.5) * 10, R() * 10, (R() - 0.5) * 10)), { tex: 'puff', color: '#bdb6a8', size: [4, 12], max: 2.5, vel: [(R() - 0.5) * 2, 2, (R() - 0.5) * 2], drag: 0.5, opacity: 0.7, fadeIn: 0.1 });
+          if (R() < 0.25) fx.sprite(pt.g.position.clone().add(new THREE.Vector3((R() - 0.5) * 10, R() * 10, (R() - 0.5) * 10)), { tex: 'puff', color: '#bdb6a8', size: [4, 12], max: 2.5, vel: [(R() - 0.5) * 2, 2, (R() - 0.5) * 2], drag: 0.5, opacity: 0.7 * XT_HAZE, fadeIn: 0.1 });
         }
       }
       if (k < 1) { if (k > XT_SHAKE) fx.shake(0.15); continue; }
       a.done = true;
+      fx.sound('land', a.parts[0].top.clone().lerp(a.parts[1].top, 0.5));
       // the landing: dust rolling out along both of them and down onto the road, chunks flung, junk thrown
       for (const pt of a.parts) {
         for (let i = 0; i < XT_DUST; i++) {
           const f = R(), at = pt.foot.clone().lerp(pt.top, f).add(new THREE.Vector3((R() - 0.5) * 8, R() * 4, (R() - 0.5) * 8));
-          fx.sprite(at, { tex: 'puff', color: R() < 0.6 ? '#c9c2b4' : '#a39a8a', size: [6, 18 + R() * 14], max: 3.5 + R() * 2.5, vel: [(R() - 0.5) * 14, R() * 5 - 1, (R() - 0.5) * 14], drag: 0.8, opacity: 0.9, fadeIn: 0.05 });
+          fx.sprite(at, { tex: 'puff', color: R() < 0.6 ? '#c9c2b4' : '#a39a8a', size: [6, 18 + R() * 14], max: 3.5 + R() * 2.5, vel: [(R() - 0.5) * 14, R() * 5 - 1, (R() - 0.5) * 14], drag: 0.8, opacity: 0.9 * XT_HAZE, fadeIn: 0.05 });
         }
         fx.rubble(pt.top, 22, P.root ? P.root.position.y : pt.top.y - 20);
         fx.rubble(pt.foot.clone().lerp(pt.top, 0.5), 18, P.root ? P.root.position.y : pt.top.y - 20);
@@ -1240,7 +1244,7 @@ export class World {
         const at = Fr.pos.clone().addScaledVector(Fr.right, (R() - 0.5) * Fr.half * 2.2);
         at.y += R() * 3;
         const go = Math.sign(ds) * (6 + R() * 10);
-        fx.sprite(at, { tex: 'puff', color: R() < 0.5 ? '#c9c2b4' : '#b3ab9c', size: [4, 12 + R() * 8], max: 2.5 + R() * 2, vel: [Math.sin(Fr.heading) * go, 1 + R() * 2, Math.cos(Fr.heading) * go], drag: 0.9, opacity: 0.8, fadeIn: 0.05 });
+        fx.sprite(at, { tex: 'puff', color: R() < 0.5 ? '#c9c2b4' : '#b3ab9c', size: [4, 10 + R() * 6], max: 2.5 + R() * 2, vel: [Math.sin(Fr.heading) * go, 1 + R() * 2, Math.cos(Fr.heading) * go], drag: 0.9, opacity: 0.8 * XT_HAZE * 0.8, fadeIn: 0.05 });
       }
       fx.blast(xt.s, 0, 14);
       if (Math.abs(d) < 80) fx.shake(1);

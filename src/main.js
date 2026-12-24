@@ -22,7 +22,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { Net, COLORS, cleanName } from './net.js';
 import { Race, paintRider, startSpot, RIDER_HEX, COUNTDOWN, BOT_NAMES } from './race.js';
 import { Music } from './music.js';
-import { Sfx, MIX, TUNE, MIX_DEFAULT } from './sfx.js';
+import { Sfx, MIX, TUNE, MIX_DEFAULT, TUNE_DEFAULT } from './sfx.js';
 import { Vista } from './vista.js';
 import { deliveryScore, fetchBoard, submitScore, BOARD_SIZE } from './score.js';
 
@@ -113,6 +113,7 @@ resize();
     rubble: (p, n, floorY) => drones.rubble(p, n, floorY),
     shake: (k) => { rig.shake = Math.max(rig.shake, k); },
     blast: (s, x, r) => world.litter.blast(s, x, r),
+    sound: (stage, p) => sfx.towers(stage, p),
   };
   boostFlame = new BoostFlame(scene);
   boostFlame.mount(player.lean, EXHAUST_HOLES, BOOST_JET); // fixed to the tailpipe, turning with the bike
@@ -1084,16 +1085,16 @@ function buildMixerUI() {
   const sync = () => {
     for (const [k, c] of Object.entries(cells)) {
       if (k !== 'all') { c.level.value = MIX[k]; c.lv.textContent = MIX[k].toFixed(2); c.lv.classList.toggle('off', MIX[k] !== MIX_DEFAULT[k]); }
-      c.pitch.value = TUNE[k]; c.pv.textContent = TUNE[k].toFixed(2); c.pv.classList.toggle('off', TUNE[k] !== 1);
+      c.pitch.value = TUNE[k]; c.pv.textContent = TUNE[k].toFixed(2); c.pv.classList.toggle('off', TUNE[k] !== TUNE_DEFAULT[k]);
     }
     const changed = keys.filter((k) => MIX[k] !== MIX_DEFAULT[k]).map((k) => `${k} ${MIX[k]}`)
-      .concat(Object.entries(TUNE).filter(([, v]) => v !== 1).map(([k, v]) => `${k} pitch ${v}`));
+      .concat(Object.entries(TUNE).filter(([k, v]) => v !== TUNE_DEFAULT[k]).map(([k, v]) => `${k} pitch ${v}`));
     $('mix-readout').textContent = changed.length ? changed.join(' · ') : 'defaults';
   };
   // only what differs from the defaults is kept, so a new default in sfx.js still reaches this browser
   const save = () => {
     const mix = Object.fromEntries(keys.filter((k) => MIX[k] !== MIX_DEFAULT[k]).map((k) => [k, MIX[k]]));
-    const pitch = Object.fromEntries(Object.entries(TUNE).filter(([, v]) => v !== 1));
+    const pitch = Object.fromEntries(Object.entries(TUNE).filter(([k, v]) => v !== TUNE_DEFAULT[k]));
     localStorage.setItem(MIX_KEY, JSON.stringify({ mix, pitch }));
     sync();
   };
@@ -1111,7 +1112,7 @@ function buildMixerUI() {
     if (navigator.clipboard?.readText) navigator.clipboard.readText().then(load, () => load(prompt('Paste a mix')));
     else load(prompt('Paste a mix'));
   };
-  $('mix-reset').onclick = () => { Object.assign(MIX, MIX_DEFAULT); for (const k of Object.keys(TUNE)) TUNE[k] = 1; save(); };
+  $('mix-reset').onclick = () => { Object.assign(MIX, MIX_DEFAULT); Object.assign(TUNE, TUNE_DEFAULT); save(); };
   const toggle = (on = panel.classList.contains('hidden')) => { panel.classList.toggle('hidden', !on); if (on) sync(); };
   $('mix-close').onclick = () => toggle(false);
   $('btn-mixer').onclick = () => toggle(true);

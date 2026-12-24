@@ -11,17 +11,22 @@ const SR = 22050; // Hz, the samples' rate
 const PITCH = 0.75; // every sound plays this much lower than it was made (TUNE.all scales it live)
 const REF_D = 14; // m: a sound this far from the camera plays at full level
 const FAR = 160; // m: past this, nothing
+const XT_NEAR = 0.55; // the crossed towers coming down are never heard quieter than this share of full
 // the bike's own crashes and bumps (into wrecks, other riders, debris) over MIX.bash
 const HIT_LOUD = 2;
 // how loud each sound sits in the mix (0..1, before the SFX slider); the desktop mixer (main.js) changes it live
+// the owner's mix (the sound mixer's `sfx mix` copy), plus collapse: the crossed towers coming down
 export const MIX = {
-  engine: 0.43, tyre: 0.32, scrape: 0.4, bash: 0.85, debris: 0.6, land: 0.5, shift: 0.8,
-  drone: 0.3, rival: 0.18, beep: 0.16, crasher: 0.5, boom: 1, thunder: 1.3, rain: 0.64, wind: 0.44, rush: 0.16, spray: 0.2,
-  thief: 0.45, ui: 0.21, boost: 1.5, flame: 0.54, fall: 0.5, rivalHit: 0.4, taunt: 0.35, riders: 0.29,
-  count: 0.45, finish: 0.5, coin: 0.35, fire: 0.3, cave: 0.25, drip: 0.25, slam: 0.9, clock: 0.35,
+  engine: 0.75, tyre: 0.59, scrape: 0.4, bash: 0.42, debris: 0.79, land: 0.78, shift: 0.9,
+  drone: 0.48, rival: 0.44, beep: 0.34, crasher: 0.75, boom: 0.8, thunder: 0.87, rain: 0.75,
+  wind: 0.67, rush: 0.81, spray: 0.34, thief: 0.45, ui: 0.21, boost: 1.1, flame: 0.73, fall: 1.59,
+  rivalHit: 0.9, taunt: 0.63, riders: 0.29, count: 0.18, finish: 0.31, coin: 0.4, fire: 0.97,
+  cave: 0.92, drip: 0.82, slam: 0.71, clock: 0.21, collapse: 1.2,
 };
-// each sound's pitch over PITCH, by its MIX name (1 = as made); `all` moves everything
+// each sound's pitch over PITCH, by its MIX name (1 = as made); `all` moves everything. The owner's pitches:
 export const TUNE = Object.fromEntries(['all', ...Object.keys(MIX)].map((k) => [k, 1]));
+Object.assign(TUNE, { engine: 0.63, tyre: 1.1, scrape: 1.25, bash: 0.73, debris: 1.6, land: 1.1, shift: 1.64, drone: 1.53, rival: 1.76, beep: 0.8, thunder: 1.75, boost: 1.51, flame: 2, fall: 1.54, rivalHit: 1.63, taunt: 0.89, riders: 0.8, slam: 2, clock: 0.8 });
+export const TUNE_DEFAULT = { ...TUNE };
 export const MIX_DEFAULT = { ...MIX };
 const tune = (k) => TUNE.all * (TUNE[k] ?? 1);
 // which MIX name each one-shot sample answers to, where it isn't its own
@@ -29,7 +34,7 @@ const KEY_OF = {
   bashHeavy: 'bash', bashLight: 'bash', hover: 'thief', latched: 'thief', tug: 'thief', stolen: 'thief', recovered: 'thief',
   shook: 'thief', lost: 'thief', countGo: 'count', deliver: 'finish', boostOn: 'boost', respawn: 'fall',
   bone: 'debris', glass: 'debris', tin: 'debris', wood: 'debris', rock: 'debris', soft: 'debris',
-  click: 'ui', tick: 'ui', select: 'ui', back: 'ui', go: 'ui',
+  click: 'ui', tick: 'ui', select: 'ui', back: 'ui', go: 'ui', groan: 'collapse',
 };
 // a sample to audition each MIX name with in the mixer
 export const SAMPLE_OF = {
@@ -37,7 +42,7 @@ export const SAMPLE_OF = {
   drone: 'fan', rival: 'fan', beep: 'beep', crasher: 'fan', boom: 'boom', thunder: 'thunder', rain: 'rain', wind: 'wind',
   rush: 'wind', spray: 'spray', thief: 'thief', ui: 'select', boost: 'boostOn', flame: 'flame', fall: 'fall',
   rivalHit: 'rivalHit', taunt: 'taunt', riders: 'engLo', count: 'count', finish: 'finish', coin: 'coin', fire: 'fire',
-  cave: 'wind', drip: 'drip', slam: 'land', clock: 'clock',
+  cave: 'wind', drip: 'drip', slam: 'land', clock: 'clock', collapse: 'collapse',
 };
 const ECHO_S = 0.19, ECHO_FB = 0.42; // s between a tunnel's echoes, and how much of each comes back
 const TUNNEL_REV = 1.1; // the reverb's return under a tunnel roof (0.25 in the open)
@@ -293,6 +298,44 @@ function make() {
       y[i] = y[i] * 14 * (e + 0.6 * Math.exp(-t * 1.2)) * Math.min(1, (4.6 - t) / 0.5) + crack[i] * Math.exp(-t * 10) * 0.9;
     }
     return norm(sat(y, 1.5));
+  });
+
+  // a crossed tower coming down (World.updateCrossed): its frame groaning as it shakes and tips, deep
+  // creaks and pops over a low rumble, the pitch sagging as it goes
+  S.groan = [0, 1].map(() => {
+    const len = 3.4, y = arr(len), rum = lp(Float32Array.from(y, noise), 90, 2);
+    let ph = 0;
+    for (let i = 0; i < y.length; i++) {
+      const t = i / SR, e = Math.min(1, t / 0.4) * Math.min(1, (len - t) / 0.6);
+      ph += (52 - 16 * t / len + Math.sin(TAU * 5.5 * t) * 2) / SR;
+      const saw = (ph % 1) * 2 - 1;
+      y[i] = (rum[i] * 9 + saw * 0.35) * e;
+    }
+    // steel creaking: short ringing groans in the mids
+    for (let k = 0; k < 9; k++) { const t0 = 0.2 + R() * (len - 0.8); partials(y, t0, 180 + R() * 260, [1, 1.52, 2.7], [0.5, 0.3, 0.15], [5, 7, 9], 0.6); }
+    // concrete popping
+    for (let k = 0; k < 22; k++) burst(y, R() * len, 0.008, 700, 0.3 + R() * 0.4);
+    return norm(sat(lp(y, 2400), 1.6));
+  });
+  // ... and landing: a huge crash, the sub thump of it, the rumble rolling on, then the clatter of
+  // everything that broke off coming down
+  S.collapse = [0, 1].map(() => {
+    const len = 4.8, y = Float32Array.from({ length: Math.round(len * SR) }, noise);
+    const roll = lp(Float32Array.from(y), 120, 2);
+    for (let i = 0; i < y.length; i++) y[i] *= Math.min(1, i / (0.003 * SR)) * Math.exp(-i / SR * 2.2);
+    lp(y, (i) => 180 + 7000 * Math.exp(-i / SR * 3));
+    let ph = 0;
+    const bumps = Array.from({ length: 4 }, () => [0.4 + R() * 2.6, 0.3 + R() * 0.5, 0.3 + R() * 0.5]);
+    for (let i = 0; i < y.length; i++) {
+      const t = i / SR;
+      ph += (42 * Math.exp(-t * 1.5) + 24) / SR;
+      let e = 0.9 * Math.exp(-t * 0.9);
+      for (const [c, w, a] of bumps) e += a * Math.exp(-(((t - c) / w) ** 2));
+      y[i] += Math.sin(TAU * ph) * Math.exp(-t * 1.8) * 1.3 + roll[i] * 10 * e * Math.min(1, (len - t) / 0.8);
+    }
+    for (let k = 0; k < 90; k++) { const t = 0.15 + R() ** 1.4 * 2.8; burst(y, t, 0.006 + R() * 0.02, 300 + R() * 500, (1 - t / 3.2) * (0.4 + R() * 0.6)); }
+    for (let k = 0; k < 14; k++) { const t = 0.2 + R() * 2; partials(y, t, 2200 + R() * 2500, [1, 1.7, 2.9], [0.3, 0.2, 0.1], [40, 50, 60], 0.35); }
+    return norm(sat(y, 2));
   });
 
   // the crasher's timer, beeping faster as it falls
@@ -593,6 +636,24 @@ export class Sfx {
     src.connect(g).connect(p).connect(bus);
     if (send > 0 && bus === this.ride) { const s = ctx.createGain(); s.gain.value = send; p.connect(s).connect(this.rev); }
     src.start(ctx.currentTime + delay);
+  }
+
+  /**
+   * The crossed towers (World.updateCrossed): 'go' as they start to shake (the groan, held on as they
+   * tip), 'tip' as they start to fall (a second groan, a deep crack), 'land' when they come down.
+   * Always heard big: never quieter than XT_NEAR of full, however far off.
+   */
+  towers(stage, pos) {
+    const a = this.at(pos), gain = MIX.collapse * Math.max(XT_NEAR, a.gain), pan = a.pan * 0.6;
+    if (stage === 'go') this.play('groan', { gain: gain * 0.8, pan, send: 0.4 });
+    else if (stage === 'tip') {
+      this.play('groan', { gain: gain * 0.9, pan, rate: 0.85, send: 0.4 });
+      this.play('thunder', { gain: gain * 0.5, pan, rate: 0.55, send: 0.3, k: 'collapse' });
+    } else {
+      this.play('collapse', { gain, pan, send: 0.5 });
+      this.play('boom', { gain: gain * 0.6, pan, rate: 0.6, send: 0.3, k: 'collapse' });
+      for (let i = 0; i < 6; i++) this.play('rock', { gain: gain * 0.35, pan: pan + (Math.random() - 0.5) * 0.6, rate: 0.8 + Math.random() * 0.4, delay: 0.3 + Math.random() * 1.6, k: 'collapse' });
+    }
   }
 
   /** Level and pan of a sound at world position pos, heard from the camera. */
