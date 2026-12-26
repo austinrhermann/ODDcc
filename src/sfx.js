@@ -22,7 +22,7 @@ const EAR_Y = 1.2; // m: the rider's head over the bike's root
 // higher and one pulling away lower, by c / (c + its closing speed), so a drone you pass under drops in
 // pitch as it falls behind
 const SOUND_C = 343; // m/s
-const DOPPLER = 3.2; // closing speeds count this many times over, so the shift is heard over the engine (1.6, then doubled)
+const DOPPLER = 4; // closing speeds count this many times over, so the shift is heard over the engine (1.6, then doubled, then 25% more)
 const DOP_T = 0.12; // s: smoothing of each source's closing speed
 const DOP_RANGE = [0.45, 2.2]; // the shift never goes past these
 // the crossed towers are huge and their rumble carries: their level REF_D is XT_REF, falling off gentler, heard to XT_FAR
