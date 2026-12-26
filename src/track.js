@@ -72,7 +72,7 @@ const FLOOD_HIGH = 0.35; // share of flooded districts where the water stands al
 const FLOOD_GAP = 2.6; // m kept between the high water and the lowest road over it (the deck is 1.9 deep)
 const KICK_KEEP = 0.4; // share of the side decks' kicker ramps kept (60% fewer than at first)
 
-const SPEED = 1.265; // scales every top speed (was 1.2; cut 20%, then 10% more, then 10% back up, then 10% more, then 10% more, then 10% more)
+const SPEED = 1.3915; // scales every top speed (was 1.2; cut 20%, then 10% more, then 10% back up, then 10% more, then 10% more, then 10% more, then 10% more)
 const BOOST_TOP = 1.7; // boost top speed over cruising top speed (was 2; cut 15%)
 // Hills: the freeway rises and dips in long, gentle waves, more on later routes and harder tiers.
 // HILL_A m of rise per level step from HILL_A0 (and HILL_TIER more per tier), up to HILL_MAX;

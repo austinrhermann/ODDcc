@@ -46,6 +46,7 @@ export const COUNTDOWN = 3; // s of 3-2-1 at the line
 export const BOT_NAMES = ['VEX', 'ZIG', 'NOVA', 'RUST', 'KITE', 'JUNO'];
 const BOT_SKILL = [0.82, 0.97]; // lowest and highest
 const BOT_LOOK = 42; // m ahead it plans its line over
+const BOT_REV = [0.2, 0.7], BOT_REST = [0.25, 0.9]; // s: a bot on the line blips the gas this long, then rests this long
 const BOT_GRIP = 0.92; // share of the corner grip it dares to use (past CORNER_GRIP the bike slides)
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -205,6 +206,7 @@ export class Race {
     else b.kick = (b.kick || 0) * Math.exp(-dt * 4.5);
     b.vy = 0;
     b.boosting = !!n.bo;
+    b.rev = n.rv || 0;
     b.pkg.visible = n.pk !== 0; // their package, unless a thief took it
     b.falling = n.fl ? (b.falling || { t: 0 }) : null;
     b.invuln = 0;
@@ -238,6 +240,7 @@ export class Race {
       t: 'st', s: r2(P.s), x: r2(P.x), y: r2(P.yAir + (P.deckY || 0)), v: r2(P.v), xd: r2(xd), sv: r2(P.steerVis),
       wh: r2(P.wheelie), cr: r2(P.crashT), fl: P.falling ? 1 : 0, rx: r2(P.root.rotation.x), bo: P.boosting ? 1 : 0,
       pk: P.hasPackage ? 1 : 0, kk: r2(P.kick || 0), // the sideways shove, so the others see the rider thrown by it
+      rv: P.rev ? 1 : 0, // revving on the line, so the others hear it
     };
   }
 
@@ -245,6 +248,7 @@ export class Race {
   driveBot(id, g, dt, held) {
     const b = g.bike, A = g.bot, L = this.L;
     let inp;
+    b.rev = held ? this.botRev(A, dt) : 0;
     if (held) inp = { steer: 0, gas: false, brake: true };
     else if (A.done) inp = { steer: THREE.MathUtils.clamp(-b.x * 0.6 - b.xdot * 0.12, -1, 1), gas: b.v < 20, brake: b.v > 26, auto: true };
     else inp = this.botInput(g, b, A, L);
@@ -267,6 +271,17 @@ export class Race {
       A.sendT = SEND_EVERY;
       this.net.sendAs(id, this.report(b, b.xdot));
     }
+  }
+
+  /** A bot on the line revs its engine in blips (BOT_REV s on, BOT_REST s off), each bot to its own beat. */
+  botRev(A, dt) {
+    A.revT = (A.revT ?? Math.random() * BOT_REST[1]) - dt;
+    if (A.revT <= 0) {
+      A.revOn = !A.revOn;
+      const [a, b] = A.revOn ? BOT_REV : BOT_REST;
+      A.revT = a + Math.random() * (b - a);
+    }
+    return A.revOn ? 1 : 0;
   }
 
   /** The bot's hands: pick the clearest line through what's ahead, ease off for bends, boost on the straights. */

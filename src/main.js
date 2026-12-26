@@ -532,6 +532,8 @@ function step(dt) {
   if (raceMode) tickCountdown(dt);
   const inp = auto ? outroDrive()
     : pendingEnd || held ? { steer: 0, gas: false, brake: true, assist: true } : input.read();
+  // on the line the gas only revs the engine (sfx.js), it doesn't move the bike
+  player.rev = held && !auto && input.read().gas ? 1 : 0;
   player.update(dt, inp, drones.debrisHazards);
   // the ramp shots run faster than the early routes' top speed, so the autopilot is allowed past it
   if (auto && player.v < OUTRO_SPEED) player.v = Math.min(OUTRO_SPEED, player.v + 12 * dt);

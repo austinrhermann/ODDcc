@@ -13,19 +13,22 @@ const PITCH = 0.75; // every sound plays this much lower than it was made (TUNE.
 // rider, panned by the way the camera faces: at their mix level REF_D away, louder closer (no louder
 // than at NEAR_D), falling off with distance as 1/d^ROLLOFF, and gone by FAR
 const REF_D = 14; // m
-const NEAR_D = 6; // m: closer than this gets no louder (so up to (REF_D / NEAR_D)^ROLLOFF, 2.8x, right on top of you)
-const ROLLOFF = 1.2; // 1 = plain 1/d
-const FAR = 200; // m: past this, nothing
+const NEAR_D = 8; // m: closer than this gets no louder (so up to (REF_D / NEAR_D)^ROLLOFF, 1.65x, right on top of you)
+const ROLLOFF = 0.9; // 1 = plain 1/d; under 1, a long gentle fade
+const FAR = 450; // m: past this, nothing
+const FADE_POW = 1.5; // and it eases out to nothing by FAR as (1 - d / FAR)^FADE_POW, so there's no edge
 const EAR_Y = 1.2; // m: the rider's head over the bike's root
 // Doppler on the moving loops (drone fans, other riders' engines): a sound closing on the rider plays
 // higher and one pulling away lower, by c / (c + its closing speed), so a drone you pass under drops in
 // pitch as it falls behind
 const SOUND_C = 343; // m/s
-const DOPPLER = 1.6; // closing speeds count this many times over, so the shift is heard over the engine
+const DOPPLER = 3.2; // closing speeds count this many times over, so the shift is heard over the engine (1.6, then doubled)
 const DOP_T = 0.12; // s: smoothing of each source's closing speed
-const DOP_RANGE = [0.6, 1.6]; // the shift never goes past these
+const DOP_RANGE = [0.45, 2.2]; // the shift never goes past these
 // the crossed towers are huge and their rumble carries: their level REF_D is XT_REF, falling off gentler, heard to XT_FAR
-const XT_REF = 30, XT_ROLL = 0.8, XT_FAR = 600; // m, -, m
+const XT_REF = 30, XT_ROLL = 0.8, XT_FAR = 700; // m, -, m
+// revving on the line before a race: the revs climb this fast (per s) to the limiter while the gas is held
+const REV_RISE = 14;
 // the bike's own crashes and bumps (into wrecks, other riders, debris) over MIX.bash
 const HIT_LOUD = 2;
 // how loud each sound sits in the mix (0..1, before the SFX slider); the desktop mixer (main.js) changes it live
@@ -733,7 +736,7 @@ export class Sfx {
     // the camera's right: from its world matrix; right on top of you it's in both ears
     const e = c.matrixWorld.elements, near = ref * NEAR_D / REF_D;
     const pan = Math.max(-1, Math.min(1, (dx * e[0] + dy * e[1] + dz * e[2]) / Math.max(d, 1) * 1.3)) * Math.min(1, d / near);
-    return { gain: (ref / Math.max(d, near)) ** roll * (1 - d / far), pan, d };
+    return { gain: (ref / Math.max(d, near)) ** roll * (1 - d / far) ** FADE_POW, pan, d };
   }
 
   /** Doppler: the pitch factor for source key (any object) at distance d from the rider now. */
@@ -826,14 +829,15 @@ export class Sfx {
     const air = P.yAir > 0.3 || !!P.hop;
     if (!air && this.airT > 0) this.airLast = this.airT;
     this.airT = air ? this.airT + dt : 0;
-    this.thr += ((P.throttle || 0) - this.thr) * Math.min(1, dt * 10);
+    const rev = P.rev > 0; // revving on the line: the gas held with the bike standing
+    this.thr += ((rev ? 1 : P.throttle || 0) - this.thr) * Math.min(1, dt * 10);
     let want = Math.max(0.1, P.rpm || 0);
     if (P.v < 4 && P.throttle) want = Math.max(want, 0.5); // revving at a standstill
-    if (this.airT > AIR_REV) want = 1.02; // the back wheel spins free in the air
+    if (this.airT > AIR_REV || rev) want = 1.02; // the back wheel spins free in the air; on the line it's revved to the limiter
     // off the limiter (boost let go, wheels back on the road) the revs drop at once
-    const fall = P.shiftT > 0 ? 16 : this.limit ? 30 : 6;
-    this.rpm += (want - this.rpm) * Math.min(1, dt * (want > this.rpm ? 9 : fall));
-    const limit = this.limit = this.airT > AIR_REV || (P.boosting && this.rpm > 0.99);
+    const fall = P.shiftT > 0 ? 16 : this.limit && P.v > 4 ? 30 : 6;
+    this.rpm += (want - this.rpm) * Math.min(1, dt * (want > this.rpm ? (rev ? REV_RISE : 9) : fall));
+    const limit = this.limit = this.airT > AIR_REV || ((P.boosting || rev) && this.rpm > 0.99);
     const hz = IDLE_HZ + (RED_HZ - IDLE_HZ) * Math.min(1, this.rpm);
     const x = Math.min(1, Math.max(0, (hz - 55) / 55));
     const lvl = MIX.engine * (0.45 + 0.35 * this.thr + 0.2 * this.rpm) * (P.falling ? 0.5 : 1) * (limit ? LIMIT_LEVEL : 1);
@@ -910,16 +914,25 @@ export class Sfx {
 
     // ---- RACE: the two nearest other riders' engines ----
     const rs = [];
-    for (const b of o.riders || []) { const a = this.at(b.root.position); a.k = this.dop(b, a.d, dt); if (a.gain > 0.01) rs.push({ b, a }); }
+    for (const b of o.riders || []) {
+      const a = this.at(b.root.position);
+      a.k = this.dop(b, a.d, dt);
+      // its revs: from its speed and gear, or up to the limiter while it revs on the line
+      const top = b.vmax || 30;
+      let g = 0;
+      while (g < GEARS.length - 1 && b.v > GEARS[g] * top * 0.97) g++;
+      const want = b.rev ? 1.02 : Math.max(0.1, Math.min(1, b.v / (GEARS[g] * top)));
+      b.sndRpm = (b.sndRpm ?? want) + (want - (b.sndRpm ?? want)) * Math.min(1, dt * (want > (b.sndRpm ?? want) ? (b.rev ? REV_RISE : 9) : 6));
+      if (a.gain > 0.01) rs.push({ b, a });
+    }
     rs.sort((p, q) => q.a.gain - p.a.gain);
     this.riders.forEach((voice, i) => {
       const e = rs[i];
       if (!e) return voice.set(0);
-      const top = e.b.vmax || 30;
-      let g = 0;
-      while (g < GEARS.length - 1 && e.b.v > GEARS[g] * top * 0.97) g++;
-      const rpm = Math.max(0.1, Math.min(1, e.b.v / (GEARS[g] * top)));
-      voice.set(MIX.riders * e.a.gain, (IDLE_HZ + (RED_HZ - IDLE_HZ) * rpm) / 30 * e.a.k, e.a.pan, 0.08);
+      const rpm = Math.min(1, e.b.sndRpm), lim = e.b.rev && e.b.sndRpm > 0.99;
+      // on the limiter it stutters (a frame can't chop at the engine's 17 Hz, so it flutters instead)
+      const flutter = lim ? 1 + (Math.random() - 0.5) * 0.08 : 1;
+      voice.set(MIX.riders * e.a.gain * (e.b.rev ? 1.4 : 1) * (lim ? 0.7 + Math.random() * 0.3 : 1), (IDLE_HZ + (RED_HZ - IDLE_HZ) * rpm) / 30 * e.a.k * flutter, e.a.pan, 0.04);
     });
 
     // ---- the clock running out ----
