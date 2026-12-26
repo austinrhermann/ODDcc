@@ -2,6 +2,7 @@
 // thieves that swoop for the box and can be ridden down to snatch it back, bombers that tumble
 // into the road and explode, and the shared puff/flash/debris effects. All share the REF drone
 // model, slimmed for drawing many (slimDrone).
+import { addLight } from './lod.js';
 import * as THREE from 'three';
 import { frameAt, SEC, sectionAt } from './track.js';
 import { mulberry32 } from './rng.js';
@@ -326,6 +327,7 @@ export class Drones {
     this.src = gltf.scene;
     const clip = gltf.animations[0];
     slimDrone(this.src, new Set([...clip.tracks.map((t) => t.name.split('.')[0]), ...JAWS]));
+    addLight(this.src);
     // hang each jaw from a hinge at its top, turned so a positive angle swings its foot outward
     const ropeNode = this.src.getObjectByName('Ropeup');
     for (const name of JAWS) {

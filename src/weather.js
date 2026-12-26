@@ -387,7 +387,7 @@ export class Weather {
       fragmentShader: /* glsl */ `
         uniform vec3 uCol; varying float vA;
         void main() { gl_FragColor = vec4(uCol, vA); }`,
-      transparent: true, depthWrite: false, side: THREE.DoubleSide, // a quad's winding flips with the streak's slant on screen
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, // a quad's winding flips with the streak's slant on screen
     });
     this.rainLines = new THREE.Mesh(geo, this.rainMat);
     this.rainLines.frustumCulled = false;

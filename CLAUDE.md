@@ -80,6 +80,7 @@ URL parameters:
 | `assets.js` | Loads `public/assets` and toonifies the models |
 | `net.js` | RACE lobbies over WebRTC (PeerJS): the host's browser is the hub and relays every guest's messages; invite links are `?race=CODE` |
 | `race.js` | RACE riding: other riders as remote bikes that follow their reports, bashing, rider colours (`paintRider`), start slots, finish order |
+| `lod.js` | Light versions of meshes: `clusterLod` (coarse copies), and `addLight` for the bikes, riders and drones: a coarse run of triangles on the end of the mesh's own index, drawn for its shadow and past `LIGHT_FAR` (hooks on `Mesh.prototype`, so clones get it too) |
 | `skids.js`, `rng.js` | Tyre marks; seeded RNG (`mulberry32`), so routes are reproducible |
 
 ## Concepts that span files
@@ -188,9 +189,14 @@ These are already in place; keep them working.
   - With the PS1 look the scene draws into a linear target, a separate shader variant: `warmShaders` compiles both (screen and target), so switching it never compiles mid-ride. Anything that sizes itself in screen pixels (the cut-out, rain streaks, point sprites) asks `renderer.psxPass.bufferSize` for the size the scene is drawn at.
   - Shadows use `PCFShadowMap`. three r187 removed `PCFSoftShadowMap` and swaps it at the first
     shadow render, which recompiles every shader.
-- **Typical cost.** Level 6, seed 1234, solo route with `Math.random` seeded: ~380–550 draw calls, ~120–380k triangles
-  (shadow pass included). Litter is one draw call, and only pieces from 30 m behind to
-  170 m ahead of the bike are drawn (`DRAW_AHEAD` in litter.js).
+- **Litter slots.** Litter is one BatchedMesh, and three re-sends every slot's matrix each time one piece moves,
+  so it only has `SLOTS` (768) of them, handed to the pieces from 30 m behind to 170 m ahead of the bike
+  (`cull`, `DRAW_AHEAD` in litter.js; further on the title). Never size it for the whole level.
+- **See-through sheets.** Set `forceSinglePass: true` on any transparent double-sided material: three
+  otherwise draws it twice and looks its shader up again each time.
+- **Canvas smoothing.** The canvas is made without antialiasing when the PS1 look is on (nothing but one flat picture goes to it).
+- **Typical cost.** Level 6, seed 1234, solo route with `Math.random` seeded, phone settings: median ~330 draw calls
+  and ~190k triangles, worst ~450 and ~350k (shadow pass included).
 - **Measuring.** Wrap `oddcc.lighting.renderer.render` with an `EXT_disjoint_timer_query_webgl2`
   query for GPU time, and read `renderer.info.render` for calls and triangles. Use a fixed `?seed`
   to compare before and after. The built-in browser pane caps at 30 fps, so look at GPU and CPU

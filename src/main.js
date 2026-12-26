@@ -24,6 +24,7 @@ import { Race, paintRider, startSpot, RIDER_HEX, COUNTDOWN, BOT_NAMES } from './
 import { Music } from './music.js';
 import { Sfx, MIX, TUNE, MIX_DEFAULT, TUNE_DEFAULT } from './sfx.js';
 import { Vista } from './vista.js';
+import { addLight } from './lod.js';
 import { deliveryScore, fetchBoard, submitScore, BOARD_SIZE } from './score.js';
 
 const $ = (id) => document.getElementById(id);
@@ -42,7 +43,9 @@ const settings = loadSettings();
 if (settings.camV !== CAM_VERSION) { settings.cam = { ...CAM_DEFAULTS }; settings.camV = CAM_VERSION; }
 settings.cam = { ...CAM_DEFAULTS, ...(settings.cam || {}) };
 const canvas = $('gl');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+// with the PS1 look only one flat picture is drawn to the canvas, so smoothing its edges at full size is
+// wasted (it's set for good here: switching the look off mid-session leaves edges unsmoothed until a reload)
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: settings.psx === false, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
 // PCF, not PCFSoft: three r187 dropped PCFSoft and swaps it out at the first shadow render, which
@@ -102,6 +105,7 @@ resize();
   useCars(assets.cars);
   world = new World(scene, assets, settings);
   // a clean copy of the courier for the other RACE riders, taken before the player's own bike is dressed
+  addLight(assets.gltf.courier_bike.scene); // before it's cloned, so every rider has it
   const riderTemplate = cloneSkinned(assets.gltf.courier_bike.scene);
   player = new Player(scene, assets.gltf.courier_bike);
   drones = new Drones(scene, assets.gltf.drone);

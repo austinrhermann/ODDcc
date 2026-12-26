@@ -10,6 +10,7 @@ import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
 import { Litter, jitter } from './litter.js';
+import { clusterLod } from './lod.js';
 import { vehicleMesh, vehicleBatch, trafficBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots } from './vehicles.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { roadsideMaterial, planRoadside, buildRoadside, crossingPieces, Boxes } from './roadside.js';
@@ -188,7 +189,7 @@ export class World {
       slab: toonMaterial({ map: rep(T.barrier, 1, 1), color: 0xd8d2c4 }),
       water: toonMaterial({ color: 0x2f5a72 }, { water: true, still: true }), // its waves roll smoothly instead of jumping between snapped pixels
       // REF moss is black strands whose density lives in alpha: blend it so the wisps show
-      moss: enableCutout(toonMaterial({ name: 'hanging moss', map: T.hanging_moss, transparent: true, depthWrite: false, alphaTest: 0.03, side: THREE.DoubleSide }, { foliage: true })),
+      moss: enableCutout(toonMaterial({ name: 'hanging moss', map: T.hanging_moss, transparent: true, depthWrite: false, alphaTest: 0.03, side: THREE.DoubleSide, forceSinglePass: true }, { foliage: true })),
     };
   }
 
@@ -1785,8 +1786,9 @@ function prepare(src, segs = 0) {
   src.traverse((o) => {
     if (!o.isMesh) return;
     const geo = o.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
-    if (Array.isArray(o.material) || geo.groups.length) parts.push({ geo, mat: o.material });
-    else (byMat.get(o.material) || byMat.set(o.material, []).get(o.material)).push(geo);
+    if (Array.isArray(o.material)) { parts.push({ geo, mat: o.material }); return; }
+    geo.clearGroups(); // boxes come with a group a side: they mean nothing with one material, and would split the merge
+    (byMat.get(o.material) || byMat.set(o.material, []).get(o.material)).push(geo);
   });
   for (const [mat, geos] of byMat) {
     const merged = geos.length > 1 ? mergeGeometries(geos, false) : geos[0];
@@ -1851,36 +1853,6 @@ function stripLod(geo, segs) {
     }
   }
   if (out.length > I.length * 0.85) return null;
-  const lo = new THREE.BufferGeometry();
-  for (const k in geo.attributes) lo.setAttribute(k, geo.attributes[k]);
-  lo.setIndex(out);
-  return lo;
-}
-
-/**
- * A coarse copy of a solid mesh for the distance: vertices snapped together within `cell` metres
- * (each cluster keeps its first vertex), and the triangles that collapse dropped. Shares the
- * original vertices. Returns null when that saves little.
- */
-function clusterLod(geo, cell) {
-  const pos = geo.attributes.position, n = pos.count;
-  const I = geo.index ? geo.index.array : Array.from({ length: n }, (_, i) => i);
-  const rep = new Int32Array(n), cells = new Map();
-  for (let i = 0; i < n; i++) {
-    const k = `${Math.round(pos.getX(i) / cell)},${Math.round(pos.getY(i) / cell)},${Math.round(pos.getZ(i) / cell)}`;
-    if (!cells.has(k)) cells.set(k, i);
-    rep[i] = cells.get(k);
-  }
-  const out = [], seen = new Set();
-  for (let i = 0; i < I.length; i += 3) {
-    const a = rep[I[i]], b = rep[I[i + 1]], c = rep[I[i + 2]];
-    if (a === b || b === c || a === c) continue;
-    const key = [a, b, c].sort((x, y) => x - y).join();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(a, b, c);
-  }
-  if (out.length > I.length * 0.6) return null;
   const lo = new THREE.BufferGeometry();
   for (const k in geo.attributes) lo.setAttribute(k, geo.attributes[k]);
   lo.setIndex(out);

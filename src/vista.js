@@ -12,6 +12,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 // the route the view stands on: level 4, seed 1234, route A, a long straight running into a bend
 const ROUTE = { level: 4, seed: 1234, tier: 0 };
 // the camera, in track space: s m along the road, x as a share of the half-width (-1 the left barrier), y m up
+const LITTER_AHEAD = 330; // m of road junk drawn: the long lens sees all the world's chunks reach
 const CAM = { s: 610, x: -0.8, y: 6 };
 const LOOK = { s: 800, x: 0.3, y: 0 }; // a little below the camera: it tilts down onto the road
 const FOV = 36; // deg, a long lens: the road stacks up toward the city
@@ -116,6 +117,7 @@ export class Vista {
     lighting.setTunnel(0);
     scene.fog.density = lighting.fogNow;
     world.update(PARK_S, player.root.position);
+    world.litter.cull(CAM.s, LITTER_AHEAD);
     world.fires.update(performance.now() / 1000, Math.max(lighting.darkNow, THREE.MathUtils.clamp(this.settings.fog, 0, 1)), this.L, CAM.s, cam.position.y);
     // no courier in the shot: its headlight and the see-through cut-out are off
     toonUniforms.uHeadCol.value.setScalar(0);

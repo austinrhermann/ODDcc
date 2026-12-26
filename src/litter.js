@@ -45,7 +45,11 @@ const PILE_CELL = 0.1; // m, the height field's cell
 const BONE_PILE_N = [10, 16];
 const GROWN = new Set(['brick', 'jerry', 'cone', 'drum', 'drumUp', 'can', 'bottle', 'bucket',
   'skull', 'ribs', 'pelvis', 'spine', 'femur', 'shin', 'arm', 'forearm']);
-const MAX_PIECES = 12000; // instances the one BatchedMesh holds
+const MAX_PIECES = 12000; // in a level
+// The BatchedMesh only holds the pieces near the bike, in slots handed on as it rides: three sends every
+// slot's matrix to the GPU whenever one piece moves, and walks them all three times a frame. The most in
+// reach at once on any of 90 test routes was 340.
+const SLOTS = 768;
 // Only pieces this close are drawn (m ahead of and behind the bike): past that they're specks in
 // the haze, and on a phone every triangle counts (each piece draws in the sun and headlight shadows too)
 const DRAW_AHEAD = 170, DRAW_BEHIND = 30;
@@ -654,7 +658,7 @@ export class Litter {
     this.geos = {};
     const built = Object.entries(PIECES).map(([name, [make]]) => { const k = LITTER_SCALE * (GROWN.has(name) ? GROW : 1); return [name, make().scale(k, k, k)]; });
     const verts = built.reduce((n, [, g]) => n + g.attributes.position.count, 0);
-    this.mesh = new THREE.BatchedMesh(MAX_PIECES, verts, 0, mat);
+    this.mesh = new THREE.BatchedMesh(SLOTS, verts, 0, mat);
     for (const [name, g] of built) {
       g.computeBoundingBox();
       const bb = g.boundingBox;
@@ -663,6 +667,14 @@ export class Litter {
         // resting height of its centre, and a hit radius from its footprint
         base: -bb.min.y + 0.012, r: Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.4, ht: bb.max.y - bb.min.y,
       };
+    }
+    this.free = [];
+    this.col = new THREE.Color(1, 1, 1);
+    for (let i = 0; i < SLOTS; i++) {
+      const slot = this.mesh.addInstance(this.geos.skull.id);
+      this.mesh.setVisibleAt(slot, false);
+      this.mesh.setColorAt(slot, this.col);
+      this.free.push(slot);
     }
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
@@ -678,7 +690,6 @@ export class Litter {
     this.E = new THREE.Euler(0, 0, 0, 'YXZ');
     this.S = new THREE.Vector3(1, 1, 1);
     this.T = new THREE.Vector3();
-    this.col = new THREE.Color();
     this.hits = [];
     this.fan = { v: 0, xdot: 0 }; // what a drone's downwash or crash kicks with, standing in for a bike
     this.t = 0;
@@ -886,26 +897,26 @@ export class Litter {
       const p = {
         name: o.name, cls: G.cls, r: G.r, base: G.base, L,
         s: o.s, x: o.x, h: o.h, yaw: o.yaw, tx: o.tx, tz: o.tz,
-        vs: 0, vx: 0, vh: 0, wy: 0, wt: 0, wr: 0, cool: 0, seed: R() * 6.28, above: null,
+        vs: 0, vx: 0, vh: 0, wy: 0, wt: 0, wr: 0, cool: 0, seed: R() * 6.28, above: null, geo: G.id, slot: -1,
       };
       o.piece = p;
-      p.id = this.mesh.addInstance(G.id);
-      const tint = rand(0.82, 1.08);
-      this.mesh.setColorAt(p.id, this.col.setRGB(tint, tint * rand(0.97, 1.02), tint));
-      this.place(p);
+      p.tint = rand(0.82, 1.08);
+      p.tintG = p.tint * rand(0.97, 1.02);
       this.pieces.push(p);
     }
     // tell each piece what rests on it
     for (const o of out) if (o.piece && o.under) for (const u of o.under) if (u.piece) (u.piece.above ||= []).push(o.piece);
   }
 
+  /** Put a drawn piece where it lies (one out of reach has no slot and nothing to place). */
   place(p) {
+    if (p.slot < 0) return;
     const F = frameAt(this.L, p.s, this.F);
     this.T.copy(F.pos).addScaledVector(F.right, p.x);
     this.T.y += p.base + p.h;
     this.E.set(p.tx, F.heading + p.yaw, p.tz);
     this.Q.setFromEuler(this.E);
-    this.mesh.setMatrixAt(p.id, this.M.compose(this.T, this.Q, this.S));
+    this.mesh.setMatrixAt(p.slot, this.M.compose(this.T, this.Q, this.S));
   }
 
   /** Throw a piece: strength 1 for a direct hit, less for the wake of a bike passing close by. */
@@ -959,15 +970,29 @@ export class Litter {
     }
   }
 
-  /** Draw only the pieces near the bike. */
-  cull(s) {
+  /** Draw only the pieces near the bike (the title's long lens looks further ahead). */
+  cull(s, ahead = DRAW_AHEAD) {
     if (Math.abs(s - (this.cullS ?? -1e9)) < 4) return;
     this.cullS = s;
-    const a = s - DRAW_BEHIND, b = s + DRAW_AHEAD;
-    for (const p of this.pieces) {
-      const on = p.s > a && p.s < b;
-      if (on !== p.shown) { p.shown = on; this.mesh.setVisibleAt(p.id, on); }
+    const a = s - DRAW_BEHIND, b = s + ahead;
+    // give up the slots of what's gone out of reach first, then hand them to what's come into it
+    for (const p of this.pieces) if (p.slot >= 0 && !(p.s > a && p.s < b)) this.drop(p);
+    for (const p of this.near(a, b)) {
+      if (p.slot >= 0) continue;
+      if (!this.free.length) break;
+      p.slot = this.free.pop();
+      this.mesh.setGeometryIdAt(p.slot, p.geo);
+      this.mesh.setColorAt(p.slot, this.col.setRGB(p.tint, p.tintG, p.tint));
+      this.mesh.setVisibleAt(p.slot, true);
+      this.place(p);
     }
+  }
+
+  drop(p) {
+    if (p.slot < 0) return;
+    this.mesh.setVisibleAt(p.slot, false);
+    this.free.push(p.slot);
+    p.slot = -1;
   }
 
   /** Hit-test against the bike and fly whatever was hit. Returns pieces hit hard this frame. */
@@ -1079,7 +1104,7 @@ export class Litter {
   }
 
   clear() {
-    for (const p of this.pieces) this.mesh.deleteInstance(p.id);
+    for (const p of this.pieces) this.drop(p);
     this.pieces = [];
     this.active.clear();
     this.cullS = null;

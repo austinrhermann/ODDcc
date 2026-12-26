@@ -615,7 +615,8 @@ export class Hud {
     this.lines.style.opacity = k.toFixed(2);
     if (k <= 0.01) return;
     const c = this.lines;
-    const w = (c.width = innerWidth), h = (c.height = innerHeight);
+    const w = innerWidth, h = innerHeight;
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } // resizing throws the canvas away: only when it changed
     const g = this.lg;
     g.clearRect(0, 0, w, h);
     g.strokeStyle = 'rgba(20,18,16,0.55)';

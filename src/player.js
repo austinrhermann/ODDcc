@@ -314,7 +314,7 @@ export class Player {
     // the beam seen in the air: a faint cone of light from the lamp, strongest in the dark
     const len = 16, cone = new THREE.ConeGeometry(Math.tan(HEAD_OUTER * 0.8) * len, len, 20, 1, true)
       .translate(0, -len / 2, 0).rotateX(-Math.PI / 2);
-    const sm = new THREE.MeshBasicMaterial({ map: shaftTexture(), color: HEAD_COL, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false, toneMapped: false });
+    const sm = new THREE.MeshBasicMaterial({ map: shaftTexture(), color: HEAD_COL, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true, fog: false, toneMapped: false });
     MATERIALS.add(sm);
     this.shaft = new THREE.Mesh(cone, sm);
     this.shaft.renderOrder = 3;

@@ -269,7 +269,7 @@ export class BoostFlame {
       const map = base.clone();
       map.repeat.set(1 / FRAMES, 1);
       map.userData.phase = i * 3.3;
-      const mat = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+      const mat = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, toneMapped: false });
       const g = new THREE.Group();
       g.position.copy(h);
       g.quaternion.copy(along);
