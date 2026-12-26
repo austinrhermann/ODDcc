@@ -18,15 +18,13 @@ const ROLLOFF = 0.9; // 1 = plain 1/d; under 1, a long gentle fade
 const FAR = 450; // m: past this, nothing
 const FADE_POW = 1.5; // and it eases out to nothing by FAR as (1 - d / FAR)^FADE_POW, so there's no edge
 const EAR_Y = 1.2; // m: the rider's head over the bike's root
-// Doppler on every sound out in the world (drone fans, other riders' engines, fires, blasts, beeps, the
-// rival's taunt, the crossed towers): one closing on the rider plays higher and one pulling away lower,
-// by c / (c + its closing speed), so a drone you pass under drops in pitch as it falls behind
+// Doppler on the moving loops (drone fans, other riders' engines): a sound closing on the rider plays
+// higher and one pulling away lower, by c / (c + its closing speed), so a drone you pass under drops in
+// pitch as it falls behind
 const SOUND_C = 343; // m/s
-const DOPPLER = 3.2; // closing in, closing speeds count this many times over, so the shift is heard over the engine (1.6, then doubled)
-const DOPPLER_BACK = 12; // pulling away they count far more, so what's left behind at speed drops right down (to 0.36x at 50 m/s)
-const DOP_T = 0.12; // s: smoothing of each source's closing speed, and of the rider's own speed
-const DOP_RANGE = [0.3, 2.2]; // the shift never goes past these
-const dopK = (vr) => Math.max(DOP_RANGE[0], Math.min(DOP_RANGE[1], SOUND_C / (SOUND_C + vr * (vr > 0 ? DOPPLER_BACK : DOPPLER))));
+const DOPPLER = 3.2; // closing speeds count this many times over, so the shift is heard over the engine (1.6, then doubled)
+const DOP_T = 0.12; // s: smoothing of each source's closing speed
+const DOP_RANGE = [0.45, 2.2]; // the shift never goes past these
 // the crossed towers are huge and their rumble carries: their level REF_D is XT_REF, falling off gentler, heard to XT_FAR
 const XT_REF = 30, XT_ROLL = 0.8, XT_FAR = 700; // m, -, m
 // revving on the line before a race: the revs climb this fast (per s) to the limiter while the gas is held
@@ -698,30 +696,29 @@ export class Sfx {
    * Heard from far off (XT_REF, XT_FAR), building as they come closer.
    */
   towers(stage, pos) {
-    const a = this.at(pos, XT_REF, XT_FAR, XT_ROLL), pan = a.pan * 0.6, k = this.dopAt(pos);
-    const play = (name, o) => this.play(name, { ...o, rate: (o.rate ?? 1) * k });
+    const a = this.at(pos, XT_REF, XT_FAR, XT_ROLL), pan = a.pan * 0.6;
     const gG = MIX.towerGroan * a.gain, gB = MIX.towerBend * a.gain, gS = MIX.towerSnap * a.gain, gC = MIX.towerCrash * a.gain;
     const r = () => 0.85 + Math.random() * 0.3;
     if (stage === 'go') {
       // the frame starts to give: steel bending and a first beam snapping as it shakes
-      play('groan', { gain: gG * 0.8, pan, send: 0.4 });
-      play('bend', { gain: gB * 0.9, pan, rate: r(), send: 0.45 });
-      play('snap', { gain: gS * 0.7, pan, rate: r(), delay: 0.4 + Math.random() * 0.5, send: 0.5 });
+      this.play('groan', { gain: gG * 0.8, pan, send: 0.4 });
+      this.play('bend', { gain: gB * 0.9, pan, rate: r(), send: 0.45 });
+      this.play('snap', { gain: gS * 0.7, pan, rate: r(), delay: 0.4 + Math.random() * 0.5, send: 0.5 });
     } else if (stage === 'tip') {
       // it goes: beams snapping one after another, steel bending all the way down
-      play('groan', { gain: gG * 0.9, pan, rate: 0.85, send: 0.4 });
-      play('thunder', { gain: gC * 0.5, pan, rate: 0.55, send: 0.3, k: 'towerCrash' });
-      play('bend', { gain: gB, pan, rate: 0.8 * r(), send: 0.45 });
-      for (let i = 0; i < 3; i++) play('snap', { gain: gS * (1 - i * 0.2), pan: pan + (Math.random() - 0.5) * 0.4, rate: r(), delay: i * (0.12 + Math.random() * 0.2), send: 0.5 });
+      this.play('groan', { gain: gG * 0.9, pan, rate: 0.85, send: 0.4 });
+      this.play('thunder', { gain: gC * 0.5, pan, rate: 0.55, send: 0.3, k: 'towerCrash' });
+      this.play('bend', { gain: gB, pan, rate: 0.8 * r(), send: 0.45 });
+      for (let i = 0; i < 3; i++) this.play('snap', { gain: gS * (1 - i * 0.2), pan: pan + (Math.random() - 0.5) * 0.4, rate: r(), delay: i * (0.12 + Math.random() * 0.2), send: 0.5 });
     } else if (stage === 'creak') {
       // now and then while it falls
-      if (Math.random() < 0.55) play('snap', { gain: gS * 0.75, pan: pan + (Math.random() - 0.5) * 0.5, rate: r(), send: 0.5 });
-      else play('bend', { gain: gB * 0.7, pan, rate: 0.7 + Math.random() * 0.4, send: 0.45 });
+      if (Math.random() < 0.55) this.play('snap', { gain: gS * 0.75, pan: pan + (Math.random() - 0.5) * 0.5, rate: r(), send: 0.5 });
+      else this.play('bend', { gain: gB * 0.7, pan, rate: 0.7 + Math.random() * 0.4, send: 0.45 });
     } else {
-      play('collapse', { gain: gC, pan, send: 0.5 });
-      play('boom', { gain: gC * 0.6, pan, rate: 0.6, send: 0.3, k: 'towerCrash' });
-      play('snap', { gain: gS * 0.8, pan, rate: 0.7, send: 0.5 });
-      for (let i = 0; i < 6; i++) play('rock', { gain: gC * 0.35, pan: pan + (Math.random() - 0.5) * 0.6, rate: 0.8 + Math.random() * 0.4, delay: 0.3 + Math.random() * 1.6, k: 'towerCrash' });
+      this.play('collapse', { gain: gC, pan, send: 0.5 });
+      this.play('boom', { gain: gC * 0.6, pan, rate: 0.6, send: 0.3, k: 'towerCrash' });
+      this.play('snap', { gain: gS * 0.8, pan, rate: 0.7, send: 0.5 });
+      for (let i = 0; i < 6; i++) this.play('rock', { gain: gC * 0.35, pan: pan + (Math.random() - 0.5) * 0.6, rate: 0.8 + Math.random() * 0.4, delay: 0.3 + Math.random() * 1.6, k: 'towerCrash' });
     }
   }
 
@@ -752,16 +749,7 @@ export class Sfx {
     o.v += (raw - o.v) * Math.min(1, dt / DOP_T);
     o.d = d;
     o.t = t;
-    return dopK(o.v);
-  }
-
-  /** Doppler for a one-shot at pos (moving at vel, if it is): from the rider's own motion and its. */
-  dopAt(pos, vel) {
-    const e = this.ear, w = this.earV;
-    if (!e || !w || !pos) return 1;
-    const dx = pos.x - e.x, dy = pos.y - e.y, dz = pos.z - e.z, d = Math.hypot(dx, dy, dz) || 1;
-    // how fast the gap opens (+) or closes (-)
-    return dopK((((vel?.x || 0) - w.x) * dx + ((vel?.y || 0) - w.y) * dy + ((vel?.z || 0) - w.z) * dz) / d);
+    return Math.max(DOP_RANGE[0], Math.min(DOP_RANGE[1], SOUND_C / (SOUND_C + o.v * DOPPLER)));
   }
 
   /** A gameplay event (player.js, drones.js and race.js event types). */
@@ -793,8 +781,8 @@ export class Sfx {
       case 'recovered': this.play('recovered', { gain: MIX.thief, send: 0 }); break;
       case 'shook': this.play('shook', { gain: MIX.thief * 0.8 }); break;
       case 'lost': this.play('lost', { gain: MIX.thief }); break;
-      case 'beep': { const a = this.at(ev.pos); this.play('beep', { gain: MIX.beep * Math.max(0.2, a.gain), pan: a.pan, rate: (1 + 0.5 * (ev.k || 0)) * this.dopAt(ev.pos), send: 0 }); break; }
-      case 'impact': { const a = this.at(ev.pos); this.play('boom', { gain: MIX.boom * a.gain, pan: a.pan, rate: v() * this.dopAt(ev.pos), send: 0.35 }); break; }
+      case 'beep': { const a = this.at(ev.pos); this.play('beep', { gain: MIX.beep * Math.max(0.2, a.gain), pan: a.pan, rate: 1 + 0.5 * (ev.k || 0), send: 0 }); break; }
+      case 'impact': { const a = this.at(ev.pos); this.play('boom', { gain: MIX.boom * a.gain, pan: a.pan, rate: v(), send: 0.35 }); break; }
     }
   }
 
@@ -831,17 +819,7 @@ export class Sfx {
     const P = o.player, tun = o.tunnel || 0;
     this.cam = o.cam;
     // sounds out in the world are heard from the rider's head
-    if (P.root) {
-      this.ear = (this.ear || P.root.position.clone()).copy(P.root.position);
-      this.ear.y += EAR_Y;
-      // the rider's own velocity, smoothed, for the doppler on one-shots (a jump past 200 m/s is a respawn)
-      const w = this.earV || (this.earV = { x: 0, y: 0, z: 0 }), q = this.earP;
-      if (q) {
-        const vx = (this.ear.x - q.x) / dt, vy = (this.ear.y - q.y) / dt, vz = (this.ear.z - q.z) / dt, k = Math.min(1, dt / DOP_T);
-        if (Math.hypot(vx, vy, vz) < 200) { w.x += (vx - w.x) * k; w.y += (vy - w.y) * k; w.z += (vz - w.z) * k; }
-      }
-      this.earP = (q || this.ear.clone()).copy(this.ear);
-    }
+    if (P.root) { this.ear = (this.ear || P.root.position.clone()).copy(P.root.position); this.ear.y += EAR_Y; }
     const roofK = o.roof || 0;
     this.revOut.gain.setTargetAtTime(0.25 + (TUNNEL_REV - 0.25) * roofK + 0.2 * tun, t, 0.2);
     this.echoIn.gain.setTargetAtTime(0.38 * roofK, t, 0.15);
@@ -913,22 +891,18 @@ export class Sfx {
     if (rv && !rv.won) {
       const ahead = rv.s > P.s + 2;
       this.tauntT = (this.tauntT || 0) - dt;
-      if (ahead && this.rivalBehind && this.tauntT <= 0) { const a = this.at(rv.g?.position); const ov = this.dists?.get(rv); this.play('taunt', { gain: MIX.taunt * Math.max(0.3, a.gain), pan: a.pan, rate: ov ? dopK(ov.v) : this.dopAt(rv.g?.position) }); this.tauntT = TAUNT_COOL; }
+      if (ahead && this.rivalBehind && this.tauntT <= 0) { const a = this.at(rv.g?.position); this.play('taunt', { gain: MIX.taunt * Math.max(0.3, a.gain), pan: a.pan }); this.tauntT = TAUNT_COOL; }
       this.rivalBehind = rv.s < P.s - 2 ? true : ahead ? false : this.rivalBehind;
     }
 
     // ---- the nearest burning wreck ----
-    let fireG = 0, fireP = 0, fireK = 1;
-    const heat = (pos, key) => {
-      const a = this.at(pos), k = this.dop(key, a.d, dt);
-      const d = Math.hypot(pos.x - this.ear.x, pos.z - this.ear.z);
-      if (d < FIRE_R && a.gain * (1 - d / FIRE_R) > fireG) { fireG = a.gain * (1 - d / FIRE_R); fireP = a.pan; fireK = k; }
-    };
+    let fireG = 0, fireP = 0;
+    const heat = (pos) => { const a = this.at(pos); const d = Math.hypot(pos.x - this.ear.x, pos.z - this.ear.z); if (d < FIRE_R && a.gain * (1 - d / FIRE_R) > fireG) { fireG = a.gain * (1 - d / FIRE_R); fireP = a.pan; } };
     if (this.cam && this.ear) {
-      for (const f of o.fires?.live || []) heat(f.obj.getWorldPosition(this.tmp || (this.tmp = f.obj.position.clone())), f);
-      for (const h of o.drones?.debris || []) if (h.burn > 0 && h.obj) heat(h.obj.position, h);
+      for (const f of o.fires?.live || []) heat(f.obj.getWorldPosition(this.tmp || (this.tmp = f.obj.position.clone())));
+      for (const h of o.drones?.debris || []) if (h.burn > 0 && h.obj) heat(h.obj.position);
     }
-    this.fire.set(MIX.fire * Math.min(1, fireG * 1.5), fireK, fireP, 0.15);
+    this.fire.set(MIX.fire * Math.min(1, fireG * 1.5), 1, fireP, 0.15);
 
     // ---- in a tunnel: the hollow draught and drips ----
     const roof = o.roof || 0;
