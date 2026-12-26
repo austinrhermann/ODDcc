@@ -26,6 +26,9 @@ const IX_PER_ROUTE = 1, IX_PAD = 60; // m of plain straight past each end
 const IX_SWAY = [0.15, 0.24]; // rad: the route weaves this far off straight through an interchange (and back)
 const IX_SWELL = [4.5, 8]; // m: and rises and dips this much
 const IX_EASE = 150; // m over which the hills level out to run flat through an interchange
+// the long straight through an interchange drew 2.3x the wrecks, holes and broken edges of the rest of the
+// route (wide open lanes get strewn traffic): only this share of them is kept there, so it rides clean
+const IX_KEEP = 0.35;
 const RAMP_SHARE = 0.55; // jump ramps on the freeway, against the first tuning (about 40% fewer, once their spots are cleared)
 const OPEN_GAP = 0.85; // spacing between hazards on open road, against the first tuning (more wrecks)
 const ROW_W = 8; // weight of a stalled jam among the hazard kinds (was a 15-weight straight queue)
@@ -69,7 +72,7 @@ const FLOOD_HIGH = 0.35; // share of flooded districts where the water stands al
 const FLOOD_GAP = 2.6; // m kept between the high water and the lowest road over it (the deck is 1.9 deep)
 const KICK_KEEP = 0.4; // share of the side decks' kicker ramps kept (60% fewer than at first)
 
-const SPEED = 1.15; // scales every top speed (was 1.2; cut 20%, then 10% more, then 10% back up, then 10% more, then 10% more)
+const SPEED = 1.265; // scales every top speed (was 1.2; cut 20%, then 10% more, then 10% back up, then 10% more, then 10% more, then 10% more)
 const BOOST_TOP = 1.7; // boost top speed over cruising top speed (was 2; cut 15%)
 // Hills: the freeway rises and dips in long, gentle waves, more on later routes and harder tiers.
 // HILL_A m of rise per level step from HILL_A0 (and HILL_TIER more per tier), up to HILL_MAX;
@@ -507,6 +510,15 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
   const interchanges = segs.filter((sg) => sg.ix).map((sg) => planVariant(xrng, Math.round(sg.s0 + sg.len / 2)));
   for (const ic of interchanges) for (const d of districts) if (d.s1 > ic.s - IX_REACH && d.s0 < ic.s + IX_REACH) d.wet = false;
   const nearIx = (a, b, pad = 40) => interchanges.some((ic) => b > ic.s - IX_REACH - pad && a < ic.s + IX_REACH + pad);
+  // thin out the hazards through each interchange (IX_KEEP), with its own rng so the rest of the route is as before
+  {
+    const irng = mulberry32((seed * 1597334677 + 41) >>> 0);
+    const onIx = (s0, s1 = s0) => interchanges.some((ic) => s1 > ic.s - IX_REACH && s0 < ic.s + IX_REACH);
+    const keep = (a, b) => !onIx(a, b) || irng() < IX_KEEP;
+    for (let i = hazards.length - 1; i >= 0; i--) if (!keep(hazards[i].s - hazards[i].hl, hazards[i].s + hazards[i].hl)) hazards.splice(i, 1);
+    for (let i = gaps.length - 1; i >= 0; i--) if (!keep(gaps[i].s0, gaps[i].s1)) gaps.splice(i, 1);
+    for (let i = edges.length - 1; i >= 0; i--) if (!keep(edges[i].s0, edges[i].s1)) edges.splice(i, 1);
+  }
 
   // ---- 5) crossing highways, perpendicular, over and under the route ----
   const crossings = [];

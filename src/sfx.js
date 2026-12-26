@@ -9,9 +9,23 @@ import { GEARS } from './player.js';
 
 const SR = 22050; // Hz, the samples' rate
 const PITCH = 0.75; // every sound plays this much lower than it was made (TUNE.all scales it live)
-const REF_D = 14; // m: a sound this far from the camera plays at full level
-const FAR = 160; // m: past this, nothing
-const XT_NEAR = 0.55; // the crossed towers coming down are never heard quieter than this share of full
+// Sounds out in the world (drones, other riders, fires, blasts, the crossed towers) are heard from the
+// rider, panned by the way the camera faces: at their mix level REF_D away, louder closer (no louder
+// than at NEAR_D), falling off with distance as 1/d^ROLLOFF, and gone by FAR
+const REF_D = 14; // m
+const NEAR_D = 6; // m: closer than this gets no louder (so up to (REF_D / NEAR_D)^ROLLOFF, 2.8x, right on top of you)
+const ROLLOFF = 1.2; // 1 = plain 1/d
+const FAR = 200; // m: past this, nothing
+const EAR_Y = 1.2; // m: the rider's head over the bike's root
+// Doppler on the moving loops (drone fans, other riders' engines): a sound closing on the rider plays
+// higher and one pulling away lower, by c / (c + its closing speed), so a drone you pass under drops in
+// pitch as it falls behind
+const SOUND_C = 343; // m/s
+const DOPPLER = 1.6; // closing speeds count this many times over, so the shift is heard over the engine
+const DOP_T = 0.12; // s: smoothing of each source's closing speed
+const DOP_RANGE = [0.6, 1.6]; // the shift never goes past these
+// the crossed towers are huge and their rumble carries: their level REF_D is XT_REF, falling off gentler, heard to XT_FAR
+const XT_REF = 30, XT_ROLL = 0.8, XT_FAR = 600; // m, -, m
 // the bike's own crashes and bumps (into wrecks, other riders, debris) over MIX.bash
 const HIT_LOUD = 2;
 // how loud each sound sits in the mix (0..1, before the SFX slider); the desktop mixer (main.js) changes it live
@@ -676,11 +690,11 @@ export class Sfx {
    * The crossed towers (World.updateCrossed): 'go' as they start to shake (the groan, steel bending, a
    * beam snapping), 'tip' as they start to fall (beams snapping one after another, a deep crack),
    * 'creak' now and then on the way down (a snap or a bend), 'land' when they come down.
-   * Always heard big: never quieter than XT_NEAR of full, however far off.
+   * Heard from far off (XT_REF, XT_FAR), building as they come closer.
    */
   towers(stage, pos) {
-    const a = this.at(pos), near = Math.max(XT_NEAR, a.gain), pan = a.pan * 0.6;
-    const gG = MIX.towerGroan * near, gB = MIX.towerBend * near, gS = MIX.towerSnap * near, gC = MIX.towerCrash * near;
+    const a = this.at(pos, XT_REF, XT_FAR, XT_ROLL), pan = a.pan * 0.6;
+    const gG = MIX.towerGroan * a.gain, gB = MIX.towerBend * a.gain, gS = MIX.towerSnap * a.gain, gC = MIX.towerCrash * a.gain;
     const r = () => 0.85 + Math.random() * 0.3;
     if (stage === 'go') {
       // the frame starts to give: steel bending and a first beam snapping as it shakes
@@ -705,17 +719,34 @@ export class Sfx {
     }
   }
 
-  /** Level and pan of a sound at world position pos, heard from the camera. */
-  at(pos) {
-    const c = this.cam;
-    if (!c || !pos) return { gain: 1, pan: 0 };
-    const dx = pos.x - c.position.x, dy = pos.y - c.position.y, dz = pos.z - c.position.z;
+  /**
+   * Level, pan and distance of a sound at world position pos, heard from the rider (ear; the camera
+   * before the first ride frame), panned by the camera's facing. ref: how far off it plays at its mix
+   * level; far: past this, silent; roll: how fast it falls off.
+   */
+  at(pos, ref = REF_D, far = FAR, roll = ROLLOFF) {
+    const c = this.cam, o = this.ear || c?.position;
+    if (!c || !pos) return { gain: 1, pan: 0, d: 0 };
+    const dx = pos.x - o.x, dy = pos.y - o.y, dz = pos.z - o.z;
     const d = Math.hypot(dx, dy, dz);
-    if (d > FAR) return { gain: 0, pan: 0 };
-    // the camera's right: from its world matrix
-    const e = c.matrixWorld.elements;
-    const pan = Math.max(-1, Math.min(1, (dx * e[0] + dy * e[1] + dz * e[2]) / Math.max(d, 1) * 1.3));
-    return { gain: Math.min(1, REF_D / Math.max(d, 1)) * (1 - d / FAR), pan };
+    if (d > far) return { gain: 0, pan: 0, d };
+    // the camera's right: from its world matrix; right on top of you it's in both ears
+    const e = c.matrixWorld.elements, near = ref * NEAR_D / REF_D;
+    const pan = Math.max(-1, Math.min(1, (dx * e[0] + dy * e[1] + dz * e[2]) / Math.max(d, 1) * 1.3)) * Math.min(1, d / near);
+    return { gain: (ref / Math.max(d, near)) ** roll * (1 - d / far), pan, d };
+  }
+
+  /** Doppler: the pitch factor for source key (any object) at distance d from the rider now. */
+  dop(key, d, dt) {
+    const m = this.dists || (this.dists = new WeakMap()), t = this.ctx.currentTime;
+    const o = m.get(key);
+    const raw = o ? (d - o.d) / Math.max(dt, 1e-3) : 0;
+    // new, unheard for a while, or jumped (a respawn, a teleport): start again from still
+    if (!o || t - o.t > 0.25 || Math.abs(raw) > 200) { m.set(key, { d, v: 0, t }); return 1; }
+    o.v += (raw - o.v) * Math.min(1, dt / DOP_T);
+    o.d = d;
+    o.t = t;
+    return Math.max(DOP_RANGE[0], Math.min(DOP_RANGE[1], SOUND_C / (SOUND_C + o.v * DOPPLER)));
   }
 
   /** A gameplay event (player.js, drones.js and race.js event types). */
@@ -747,8 +778,8 @@ export class Sfx {
       case 'recovered': this.play('recovered', { gain: MIX.thief, send: 0 }); break;
       case 'shook': this.play('shook', { gain: MIX.thief * 0.8 }); break;
       case 'lost': this.play('lost', { gain: MIX.thief }); break;
-      case 'beep': { const a = this.at(ev.pos); this.play('beep', { gain: MIX.beep * Math.max(0.35, a.gain), pan: a.pan, rate: 1 + 0.5 * (ev.k || 0), send: 0 }); break; }
-      case 'impact': { const a = this.at(ev.pos); this.play('boom', { gain: MIX.boom * Math.max(0.25, a.gain), pan: a.pan, rate: v(), send: 0.35 }); break; }
+      case 'beep': { const a = this.at(ev.pos); this.play('beep', { gain: MIX.beep * Math.max(0.2, a.gain), pan: a.pan, rate: 1 + 0.5 * (ev.k || 0), send: 0 }); break; }
+      case 'impact': { const a = this.at(ev.pos); this.play('boom', { gain: MIX.boom * a.gain, pan: a.pan, rate: v(), send: 0.35 }); break; }
     }
   }
 
@@ -784,6 +815,8 @@ export class Sfx {
     if (!riding || !o.player) return;
     const P = o.player, tun = o.tunnel || 0;
     this.cam = o.cam;
+    // sounds out in the world are heard from the rider's head
+    if (P.root) { this.ear = (this.ear || P.root.position.clone()).copy(P.root.position); this.ear.y += EAR_Y; }
     const roofK = o.roof || 0;
     this.revOut.gain.setTargetAtTime(0.25 + (TUNNEL_REV - 0.25) * roofK + 0.2 * tun, t, 0.2);
     this.echoIn.gain.setTargetAtTime(0.38 * roofK, t, 0.15);
@@ -823,6 +856,7 @@ export class Sfx {
     for (const d of o.drones?.list || []) {
       if (d.state === 'gone' || !d.g?.visible) continue;
       const a = this.at(d.g.position);
+      a.k = this.dop(d, a.d, dt); // every drone in earshot, so each one's closing speed stays current
       if (a.gain > 0.01) ds.push({ d, a });
     }
     ds.sort((p, q) => q.a.gain - p.a.gain);
@@ -832,7 +866,7 @@ export class Sfx {
       const { d, a } = e;
       f.k = d.kind === 'rival' ? 'rival' : d.kind === 'crasher' ? 'crasher' : 'drone';
       const rate = 1 + i * 0.04 + (d.kind === 'crasher' ? 0.5 * Math.min(1, d.t / d.dur) : 0) + (d.kind === 'thief' && d.state === 'escape' ? 0.25 : 0);
-      f.set((d.kind === 'rival' ? MIX.rival : MIX.drone) * (d.kind === 'crasher' ? MIX.crasher : 1) * a.gain, rate, a.pan, 0.08);
+      f.set((d.kind === 'rival' ? MIX.rival : MIX.drone) * (d.kind === 'crasher' ? MIX.crasher : 1) * a.gain, rate * a.k, a.pan, 0.08);
     });
 
     // ---- weather and the air ----
@@ -853,14 +887,14 @@ export class Sfx {
     if (rv && !rv.won) {
       const ahead = rv.s > P.s + 2;
       this.tauntT = (this.tauntT || 0) - dt;
-      if (ahead && this.rivalBehind && this.tauntT <= 0) { const a = this.at(rv.g?.position); this.play('taunt', { gain: MIX.taunt * Math.max(0.5, a.gain), pan: a.pan }); this.tauntT = TAUNT_COOL; }
+      if (ahead && this.rivalBehind && this.tauntT <= 0) { const a = this.at(rv.g?.position); this.play('taunt', { gain: MIX.taunt * Math.max(0.3, a.gain), pan: a.pan }); this.tauntT = TAUNT_COOL; }
       this.rivalBehind = rv.s < P.s - 2 ? true : ahead ? false : this.rivalBehind;
     }
 
     // ---- the nearest burning wreck ----
     let fireG = 0, fireP = 0;
-    const heat = (pos) => { const a = this.at(pos); const d = Math.hypot(pos.x - this.cam.position.x, pos.z - this.cam.position.z); if (d < FIRE_R && a.gain * (1 - d / FIRE_R) > fireG) { fireG = a.gain * (1 - d / FIRE_R); fireP = a.pan; } };
-    if (this.cam) {
+    const heat = (pos) => { const a = this.at(pos); const d = Math.hypot(pos.x - this.ear.x, pos.z - this.ear.z); if (d < FIRE_R && a.gain * (1 - d / FIRE_R) > fireG) { fireG = a.gain * (1 - d / FIRE_R); fireP = a.pan; } };
+    if (this.cam && this.ear) {
       for (const f of o.fires?.live || []) heat(f.obj.getWorldPosition(this.tmp || (this.tmp = f.obj.position.clone())));
       for (const h of o.drones?.debris || []) if (h.burn > 0 && h.obj) heat(h.obj.position);
     }
@@ -876,7 +910,7 @@ export class Sfx {
 
     // ---- RACE: the two nearest other riders' engines ----
     const rs = [];
-    for (const b of o.riders || []) { const a = this.at(b.root.position); if (a.gain > 0.01) rs.push({ b, a }); }
+    for (const b of o.riders || []) { const a = this.at(b.root.position); a.k = this.dop(b, a.d, dt); if (a.gain > 0.01) rs.push({ b, a }); }
     rs.sort((p, q) => q.a.gain - p.a.gain);
     this.riders.forEach((voice, i) => {
       const e = rs[i];
@@ -885,7 +919,7 @@ export class Sfx {
       let g = 0;
       while (g < GEARS.length - 1 && e.b.v > GEARS[g] * top * 0.97) g++;
       const rpm = Math.max(0.1, Math.min(1, e.b.v / (GEARS[g] * top)));
-      voice.set(MIX.riders * e.a.gain, (IDLE_HZ + (RED_HZ - IDLE_HZ) * rpm) / 30, e.a.pan, 0.08);
+      voice.set(MIX.riders * e.a.gain, (IDLE_HZ + (RED_HZ - IDLE_HZ) * rpm) / 30 * e.a.k, e.a.pan, 0.08);
     });
 
     // ---- the clock running out ----

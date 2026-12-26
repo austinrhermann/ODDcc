@@ -66,7 +66,7 @@ const POSE = { neutral: 105 };
 const CUT_HARD = 0.8; // full stick: this much more sideways speed than a straight-line share of the stick
 const CUT_SNAP = 6; // 1/s quicker response at full stick
 const RAMP_KICK = 5; // m/s added as the bike leaves a ramp jump (the landing adds its own)
-const TURN_ACC = 22.02; // m/s²: sideways pull from full stick (before CUT_HARD); a bend needs v²/R of it (13, then 40% more, then 10% more, then 10% more)
+const TURN_ACC = 26.64; // m/s²: sideways pull from full stick (before CUT_HARD); a bend needs v²/R of it (13, then 40% more, then 10% more, then 10% more, then 21% more for 10% more speed)
 const TURN_GRIP = 2.517; // share of CORNER_GRIP the stick can use before the tyres let go (1.15, then 40% more, then 30% more, then 10% more, then 10% more)
 const PSI_MAX = 1.0; // rad: most the bike can point off the road's direction
 const LEAN_GAIN = 0.55; // share of the physical lean angle in a bend, atan(v²/R / g)
@@ -172,7 +172,7 @@ const ROOF_SLOW = 0.9; // share of its speed it keeps
 const HOP_TIME = 1.0; // s in the air on a hop between the route and a side deck, either way
 // Sharp turns: the road only holds the bike round a bend up to this much sideways pull (m/s², v²/R).
 // Past it the bike slides wide by CORNER_SLIDE m/s per m/s² over, so a tight bend has to be taken slower.
-export const CORNER_GRIP = 15;
+export const CORNER_GRIP = 18.15; // (15, then 21% more with the 10% faster top speed, since a bend at speed needs v² of it)
 const CORNER_SLIDE = 0.35;
 // A kicker throws the bike all the way across to a higher deck only at this share of top speed or more
 const KICK_FULL = 0.75;
