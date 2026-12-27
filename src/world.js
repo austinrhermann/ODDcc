@@ -10,7 +10,8 @@ import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
 import { Litter, jitter } from './litter.js';
-import { vehicleMesh, vehicleBatch, trafficBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots, verge } from './vehicles.js';
+import { vehicleMesh, vehicleBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots, verge } from './vehicles.js';
+import { trafficBatch } from './carshells.js';
 import { ruin, debris, overgrow } from './ruin.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { roadsideMaterial, planRoadside, buildRoadside, crossingPieces, Boxes } from './roadside.js';
@@ -1105,7 +1106,7 @@ export class World {
       }
     }
     if (cars.length) g.add(vehicleBatch(cars), overgrowth(grown, rng));
-    if (traffic.length) g.add(trafficBatch(traffic)); // low-poly stand-ins (vehicles.js)
+    if (traffic.length) g.add(trafficBatch(traffic)); // (carshells.js)
     ['fern_1', 'fern_2', 'fern_1_002', 'fern_2_002'].forEach((k, i) => { if (ferns[i].length) g.add(instanceScene(A[k], ferns[i])); });
     this.addMoss(g, moss);
     this.root.add(g);

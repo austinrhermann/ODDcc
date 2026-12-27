@@ -10,6 +10,7 @@ import { generateLevel, SEC, frameAt } from './track.js';
 import { World } from './world.js';
 import { Player, EXHAUST_HOLES, BOOST_JET } from './player.js';
 import { vehicleMaterial, useCars } from './vehicles.js';
+import { bakeShells } from './carshells.js';
 import { Drones } from './drones.js';
 import { BoostFlame, Fires } from './fires.js';
 import { CameraRig, CAM_DEFAULTS, CAM_VERSION } from './camera.js';
@@ -103,6 +104,7 @@ resize();
   show('loading');
   assets = await loadAssets((p) => { $('load-fill').style.width = `${Math.round(p * 100)}%`; });
   useCars(assets.cars);
+  bakeShells(renderer);
   world = new World(scene, assets, settings);
   // a clean copy of the courier for the other RACE riders, taken before the player's own bike is dressed
   addLight(assets.gltf.courier_bike.scene); // before it's cloned, so every rider has it

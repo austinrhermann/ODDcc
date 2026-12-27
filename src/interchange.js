@@ -12,7 +12,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { frameAt, districtAt, RAIL_W, LANE_W, BARRIER_H, GROUND_Y, SHOULDER, BARRIER_W } from './track.js';
 import { toonMaterial, enableCutout } from './materials.js';
 import { megaCanvas } from './megafont.js';
-import { trafficBatch, pickVehicle } from './vehicles.js';
+import { pickVehicle } from './vehicles.js';
+import { trafficBatch } from './carshells.js';
 import { ruin } from './ruin.js';
 import { mulberry32 } from './rng.js';
 
@@ -747,7 +748,7 @@ export function pieces(world, ic, g) {
         }
       }
     }
-    const m = trafficBatch(list); // low-poly stand-ins: none of it is ever passed close
+    const m = trafficBatch(list); // simple shells wearing the real cars' pictures (carshells.js)
     if (m) g.add(m);
   };
 
