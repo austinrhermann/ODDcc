@@ -182,6 +182,7 @@ export function layoutInterchange(L, ic) {
   if (ic.decks) return ic.decks;
   const F = {};
   const routeY = (u) => frameAt(L, ic.s + u, F).pos.y;
+  const LINE = 95, lineAt = (u) => { let h = 0; for (let k = -LINE; k <= LINE; k += 19) h += L.hd[Math.max(0, Math.min(L.n - 1, Math.round(ic.s + u + k)))]; return h / 11; }; // the route's heading, averaged over LINE m either way
   const XR = mulberry32((ic.seed ^ 0x2545f491) >>> 0);
   const xLanes = { x1: X_LANES[(XR() * X_LANES.length) | 0], x2: X_LANES[(XR() * X_LANES.length) | 0] };
   const decks = [];
@@ -205,7 +206,9 @@ export function layoutInterchange(L, ic) {
     // (cut off at the interchange's ends)
     const pts = catmull(ref).filter(([u]) => Math.abs(u) <= ic.reach).map(([u, v, h], i, all) => {
       frameAt(L, ic.s + u, F);
-      const x = F.pos.x + F.right.x * v, z = F.pos.z + F.right.z * v;
+      // far out to the side it follows the route's general line, not each curve of its weave, or it would fold over itself
+      const w = THREE.MathUtils.smoothstep(Math.abs(v), 24, 80), hd = F.heading + w * (lineAt(u) - F.heading);
+      const x = F.pos.x - Math.cos(hd) * v, z = F.pos.z + Math.sin(hd) * v;
       const fixed = ground || (i === 0 && cp[0][2] === G) || (i === all.length - 1 && cp[cp.length - 1][2] === G);
       return { x, z, u, y: ground ? GROUND_Y + GROUND_LIFT : Math.max(GROUND_Y + GROUND_LIFT, F.pos.y + h), fixed };
     });
