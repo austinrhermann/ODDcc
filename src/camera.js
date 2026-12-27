@@ -23,8 +23,9 @@ const OUTRO = { elev: 44, dist: 92, fov: 36 }; // lifting back out of first pers
 
 // A fall: the camera closes in on the rider and follows them down, .back m behind and .up m over them, creeping in to .near of that
 const FALL_CAM = { up: 2.6, back: 6, near: 0.8, t: 0.3, zoom: 0.8 }; // m, m, share, s to swing there; at the blast it holds still outside the fire and zooms in to .zoom of its angle
-// ...and with the rider still down after .at s, it draws slowly back to .back m behind and .up m over them, over .t s
-const FALL_WIDE = { at: 4, back: 17, up: 9.5, t: 2.5 };
+// ...and with the rider still down after .at s, it draws slowly back to .dist m from them, over .t s, on the clearest line
+const FALL_WIDE = { at: 4, dist: 97, t: 4 };
+const WIDE_VIEWS = [[180, 32], [215, 38], [145, 38], [245, 45], [115, 45], [180, 58], [225, 62], [135, 62], [265, 24], [95, 24], [235, 26], [125, 26], [285, 32], [75, 32], [200, 20], [160, 20], [320, 30], [40, 30]]; // deg round from straight ahead (left is less than 180), deg up: best liked first
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 /**
@@ -71,6 +72,17 @@ export class CameraRig {
     this.update(0.016, L, P, true);
   }
 
+  /** Try one of the ways to draw back from a fallen rider (one a frame): the least hidden is kept (a direction, world). */
+  tryView(L, rider) {
+    const W = this.wide, view = WIDE_VIEWS[W.i];
+    if (!view) return;
+    const a = this.yaw + THREE.MathUtils.degToRad(view[0]), e = THREE.MathUtils.degToRad(view[1]);
+    const dir = new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e));
+    const hidden = (L.hides?.(rider, dir, FALL_WIDE.dist) ?? 0) + W.i * 0.1;
+    if (hidden < W.least) { W.least = hidden; W.dir = dir; }
+    W.i++;
+  }
+
   update(dt, L, P, instant = false) {
     const falling = !!P.falling && !this.outro;
     this.fall = falling ? Math.min(1, (this.fall || 0) + dt / FALL_CAM.t) : 0; // (back on the road it cuts)
@@ -109,15 +121,19 @@ export class CameraRig {
         if (!b || at.y > b.top + 0.8) break;
       }
       if (fl.boom === undefined || !this.boomAt) this.boomAt = (this.boomAt || new THREE.Vector3()).copy(at);
-      const wide = fl.boom === undefined ? 0 : ease(THREE.MathUtils.clamp((fl.t - FALL_WIDE.at) / FALL_WIDE.t, 0, 1));
+      const wide = fl.boom === undefined ? 0 : ease(THREE.MathUtils.clamp((fl.t - FALL_WIDE.at) / FALL_WIDE.t, 0, 1)); // (0 to 1, slow at both ends)
       this.isoPos.lerp(this.boomAt, f);
-      if (wide > 0) {
-        for (let i = 0, k = 1; i < 6; i++, k *= 0.8) {
-          at.copy(rider).addScaledVector(fwd, -FALL_WIDE.back * k * Math.sqrt(this.distScale || 1)).y += FALL_WIDE.up;
-          const b = L.blockAt?.(at.x, at.z, 0.8);
-          if (!b || at.y > b.top + 0.8) break;
+      if (fl.t < FALL_WIDE.at - 1) this.wide = null;
+      else if (fl.boom !== undefined) {
+        // (once they've come to rest)
+        this.wide ||= { i: 0, least: Infinity, dir: null };
+        this.tryView(L, rider);
+        if (wide > 0) {
+          // round onto the clear line first, close in, then straight back along it, so it doesn't cut through a deck on the way
+          const k = (fl.t - FALL_WIDE.at) / FALL_WIDE.t, off = this.isoPos.clone().sub(rider), near = off.length();
+          off.normalize().lerp(this.wide.dir, THREE.MathUtils.smoothstep(k, 0, 0.3)).normalize();
+          this.isoPos.copy(rider).addScaledVector(off, THREE.MathUtils.lerp(near, FALL_WIDE.dist * Math.sqrt(this.distScale || 1), wide));
         }
-        this.isoPos.lerp(at, wide);
       }
       this.fallWide = wide;
       this.look.lerp(rider, f).y -= 0.6 * f; // (a little under them, so the bike and its blast are in the picture)
@@ -160,6 +176,7 @@ export class CameraRig {
     const fpvFov = a >= 1.5 ? this.fpv.fov
       : Math.min(100, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.fpv.fov) / 2) * 1.5 / a)));
     this.cam.fov = THREE.MathUtils.lerp(I.fov, fpvFov, e);
+    if (!(this.fall > 0)) this.fallWide = 0;
     this.fallZoom = this.fall > 0 && P.falling.boom !== undefined ? (this.fallZoom ?? 1) + (FALL_CAM.zoom + (1 - FALL_CAM.zoom) * (this.fallWide || 0) - (this.fallZoom ?? 1)) * Math.min(1, dt * 5) : 1;
     this.cam.fov *= this.fallZoom;
     this.cam.near = THREE.MathUtils.lerp(0.5, this.fpv.near, e);

@@ -157,8 +157,8 @@ const FLAIL_HZ = 1.9 * RIDER_PACE; // arm swings a second
 // Off the edge or down a hole: the bike drops all the way to whatever is below, the rider limp (ragdoll.js), then blows
 // up there (drones.bikeBlast throws its parts about) and flings the rider. From DEATH_T s after it began any fresh press puts them back on the road (a bot goes
 // at once); till then the wreck burns on beside them
-const DEATH_T = 2; // s (the owner's number)
-const BOOM_MIN = 0.6; // s of the explosion seen at least, after a longer drop
+const DEATH_T = 1.25; // s (the owner's number)
+const BOOM_MIN = 0.6; // s a bot lies there after its bike blows up
 const FALL_MAX = 4; // s it falls at most
 const FALL_OUT = 5; // m past the barrier it drifts at most, so it comes down clear of the buildings
 const FALL_DRAG = 0.06; // share of its speed down the road left after a second
@@ -971,6 +971,7 @@ export class Player {
   updateFall(dt, F, input) {
     const f = this.falling, L = this.L, s0 = this.s, x0 = this.x;
     f.t += dt;
+    if (this.remote ? f.boom > BOOM_MIN : f.t > DEATH_T && input?.tap) { this.respawn(); return; }
     if (f.boom === undefined) {
       this.v *= Math.pow(FALL_DRAG, dt);
       // (down a hole it stays inside it, or it would end up under the road)
@@ -1001,7 +1002,6 @@ export class Player {
         this.root.updateMatrixWorld(true);
         this.emit('explode', { pos: this.root.position.clone(), floor: fr.pos.y + floor }); // (the bike is still whole here: its parts are taken from where they are)
         f.boom = 0;
-        f.last = Math.max(BOOM_MIN, DEATH_T - f.t);
         this.vy = THROW_UP;
         this.v = THROW_ON;
         f.vx = f.side * THROW_OUT;
@@ -1016,7 +1016,6 @@ export class Player {
         this.vy *= -0.3;
         this.v *= 0.5; f.vx *= 0.5;
       }
-      if (f.boom > f.last && (this.remote || input?.tap)) { this.respawn(); return; }
     }
     this.pose(dt, fr);
     this.root.rotation.x = Math.min(1.2, f.t * 1.6);

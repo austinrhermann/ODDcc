@@ -261,6 +261,7 @@ export class World {
     this.clear();
     this.L = L;
     L.blockAt = (x, z) => this.blockAt(x, z); // (player.js falls ask it)
+    L.hides = (p, dir, dist) => this.hides(p, dir, dist); // (and camera.js)
     this.roadMat = L.level % 2 ? this.mats.road : this.mats.road2;
     this.crossRoad = this.mats.cross.roads[L.level % 2];
     this.hazardObjs = [];
@@ -1330,6 +1331,21 @@ export class World {
       fx.blast(xt.s, 0, 14);
       if (Math.abs(d) < 80) fx.shake(1);
     }
+  }
+
+  /** How many walls, decks and the like stand on the line from p along dir, up to dist m (plants and litter don't count). */
+  hides(p, dir, dist) {
+    const R = this.sight || (this.sight = new THREE.Raycaster());
+    // looked along from both ends: most faces only show from one side
+    const back = p.clone().addScaledVector(dir, dist), away = dir.clone().negate();
+    R.near = 1.5; R.far = dist - 1.5;
+    let n = 0;
+    this.root.traverseVisible((o) => {
+      if (!o.isMesh || o.isInstancedMesh || o.isBatchedMesh || o.isSkinnedMesh) return;
+      R.set(p, dir); n += R.intersectObject(o, false).length;
+      R.set(back, away); n += R.intersectObject(o, false).length;
+    });
+    return n;
   }
 
   /** The city block standing at (x, z), if any: what a rider falling off the freeway comes down on or against. */

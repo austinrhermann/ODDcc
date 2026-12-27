@@ -461,7 +461,10 @@ function loop(now) {
   lighting.setWeather(THREE.MathUtils.smoothstep(weather.w, 0, 0.85), weather.flash, weather.style);
   lighting.setTunnel(tunnelDark);
   // thin the fog for the closing shot so the whole off-ramp reads from up high
-  scene.fog.density = lighting.fogNow * (1 - 0.7 * rig.o);
+  scene.fog.density = lighting.fogNow * (1 - 0.7 * rig.o) * (1 - 0.8 * (rig.fallWide || 0));
+  // (drawn far back from a fall, the air clears, or there'd be nothing to see)
+  toonUniforms.uHazeNear.value = HAZE_NEAR + 60 * (rig.fallWide || 0);
+  toonUniforms.uHazeFar.value = HAZE_FAR + 70 * (rig.fallWide || 0);
   player.setLights(Math.max(lighting.darkNow, tunnelDark));
   world.update(player.s, player.root.position);
   if (state === 'play') world.updateCrossed(dt, player, crossFx);
@@ -529,6 +532,7 @@ function outroDrive() {
   return { steer, gas: player.v < OUTRO_SPEED, brake: player.v > OUTRO_SPEED + 4, boost: false, auto: true };
 }
 
+const HAZE_NEAR = toonUniforms.uHazeNear.value, HAZE_FAR = toonUniforms.uHazeFar.value; // m (materials.js)
 let scrapeT = 0;
 function step(dt) {
   // after the delivery the courier rides the off-ramp on their own for the closing shot
