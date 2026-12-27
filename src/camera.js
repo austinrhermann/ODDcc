@@ -22,7 +22,7 @@ const OUTRO_BLEND = 2.4; // seconds to lift into the closing shot
 const OUTRO = { elev: 44, dist: 92, fov: 36 }; // lifting back out of first person after a tunnel is quicker, so the open sky is behind you sooner
 
 // A fall: the camera closes in on the rider and follows them down, .back m behind and .up m over them, creeping in to .near of that
-const FALL_CAM = { up: 2.6, back: 6, near: 0.8, t: 0.3, zoom: 0.68 }; // m, m, share, s to swing there; at the blast it holds still outside the fire and zooms in to .zoom of its angle
+const FALL_CAM = { up: 2.6, back: 6, near: 0.8, t: 0.3, zoom: 0.8 }; // m, m, share, s to swing there; at the blast it holds still outside the fire and zooms in to .zoom of its angle
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 /**

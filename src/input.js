@@ -1,7 +1,7 @@
 /**
  * Keyboard, and the touch controls: the first version's floating joystick on the left (up for gas,
  * down to brake, left and right to steer), and the owner's red boost arrow on the right.
- * Exposes { steer: -1..1, gas, brake, boost }.
+ * Exposes { steer: -1..1, gas, brake, boost, tap (something was just pressed) }.
  */
 const DEAD = 0.07; // stick dead zone, as a fraction of its radius
 const FULL = 0.65; // the stick this far over is full steer
@@ -16,6 +16,10 @@ export class Input {
     this.state = { steer: 0, gas: false, brake: false, boost: false };
     this.held = { gas: false, brake: false, boost: false };
     this.onPause = null;
+    // a fresh press of anything (not one still held): what gets the rider up again after a fall
+    this.taps = 0;
+    addEventListener('keydown', (e) => { if (!e.repeat && !['Escape', 'p', 'P'].includes(e.key)) this.taps++; });
+    addEventListener('pointerdown', (e) => { if (!e.target.closest?.('button')) this.taps++; }, true);
     addEventListener('keydown', (e) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
       if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') this.onPause && this.onPause();
@@ -120,6 +124,8 @@ export class Input {
     this.state.gas = k.has('w') || k.has('arrowup') || s.y < GAS_Y;
     this.state.brake = k.has('s') || k.has('arrowdown') || k.has(' ') || s.y > BRAKE_Y;
     this.state.boost = this.held.boost || k.has('shift');
+    this.state.tap = this.taps > 0;
+    this.taps = 0;
     return this.state;
   }
 }

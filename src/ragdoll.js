@@ -21,6 +21,8 @@ function facing(left, up, out) {
   return out.setFromRotationMatrix(m1.makeBasis(x, y, z));
 }
 
+const FPS = 12; // the limbs' pose is taken this many times a second and held between, like all the rider's moves (RIDER_FPS); the fall itself runs smooth
+
 export class Ragdoll {
   /** r: Player.rig, already posed (world matrices up to date). vel: the bike's speed (m/s, world). side: the way they roll. */
   constructor(r, courier, vel, right) {
@@ -91,7 +93,7 @@ export class Ragdoll {
     }
   }
 
-  blast(vel) { this.kick(vel, BLAST_SPIN, BLAST_LOOSE, true); }
+  blast(vel) { this.kick(vel, BLAST_SPIN, BLAST_LOOSE, true); this.held = 1; }
 
   /** x, z: where the fall is; floor: the ground under it (m); g: m/s². */
   update(dt, x, z, floor, g) {
@@ -120,6 +122,8 @@ export class Ragdoll {
         o.x += (p.x - o.x) * GRIP; o.z += (p.z - o.z) * GRIP;
       }
     }
+    this.held = (this.held ?? 1) + dt;
+    if (this.held >= 1 / FPS) { this.held %= 1 / FPS; this.take(); }
     this.pose();
   }
 
@@ -130,22 +134,26 @@ export class Ragdoll {
     bone.updateWorldMatrix(false, false);
   }
 
-  /** The bones onto the joints: hips, then chest, then each limb swung from where the part above carried it. */
-  pose() {
-    const r = this.r, p = this.p;
+  /** Hold the turn of every part as the joints are now: hips, then chest, then each limb swung from where the part above carried it. */
+  take() {
     this.hips(this.dh).multiply(this.q0.hipsF);
     this.chest(this.dc).multiply(this.q0.chestF);
+    for (const l of this.limbs) {
+      const base = l.under === 'hips' ? this.dh : l.under === 'chest' ? this.dc : l.under.d;
+      const was = v1.copy(l.dir).applyQuaternion(base), now = v2.copy(l.b.p).sub(l.a.p).normalize();
+      l.d.setFromUnitVectors(was, now).multiply(base);
+    }
+  }
+
+  /** The held pose onto the bones, at where the hips have got to. */
+  pose() {
+    const r = this.r, p = this.p;
     const at = p.hip0.p.clone().add(p.hip1.p).multiplyScalar(0.5).add(this.pelvisOff.clone().applyQuaternion(this.dh));
     r.pelvis.parent.updateWorldMatrix(true, false);
     r.pelvis.position.copy(r.pelvis.parent.worldToLocal(at));
     this.turn(r.pelvis, q1.copy(this.dh).multiply(this.q0.pelvis));
     this.turn(r.ribcage, q1.copy(this.dc).multiply(this.q0.chest));
-    for (const l of this.limbs) {
-      const base = l.under === 'hips' ? this.dh : l.under === 'chest' ? this.dc : l.under.d;
-      const was = v1.copy(l.dir).applyQuaternion(base), now = v2.copy(l.b.p).sub(l.a.p).normalize();
-      l.d.setFromUnitVectors(was, now).multiply(base);
-      this.turn(l.bone, q1.copy(l.d).multiply(l.q));
-    }
+    for (const l of this.limbs) this.turn(l.bone, q1.copy(l.d).multiply(l.q));
     r.pelvis.updateWorldMatrix(false, true);
   }
 

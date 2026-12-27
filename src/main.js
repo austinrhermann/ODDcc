@@ -571,6 +571,7 @@ function step(dt) {
       case 'bump': rig.shake = Math.max(rig.shake, 0.35); drones.impactFx(player, -Math.sign(player.kick), 0.6); break;
       case 'roof': rig.shake = Math.max(rig.shake, 0.3); break; // off the top of a wreck
       case 'fall': rig.shake = 0.5; break;
+      case 'pop': rig.shake = Math.max(rig.shake, 0.45); break; // (the bike still burning under a rider who's down)
       case 'explode': rig.shake = 1; drones.bikeBlast(player, ev.floor); break;
       case 'latched': rig.shake = Math.max(rig.shake, 0.35); break;
       case 'tug': rig.shake = Math.max(rig.shake, 0.25); break;
@@ -583,7 +584,7 @@ function step(dt) {
         break;
       case 'bash': rig.shake = Math.max(rig.shake, ev.hard ? 0.6 : 0.3); drones.impactFx(player, ev.at ?? -Math.sign(player.kick), ev.hard ? 1 : 0.55); break;
       case 'rival-bump': rig.shake = Math.max(rig.shake, 0.4); drones.impactFx(player, ev.at, ev.hard ? 1 : 0.6); break;
-      case 'hit-by-drone': if (player.invuln <= 0) player.crash({ type: 'debris' }, 0); break;
+      case 'hit-by-drone': if (player.invuln <= 0 && !player.falling) player.crash({ type: 'debris' }, 0); break;
       default: break;
     }
   }

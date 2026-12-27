@@ -155,13 +155,14 @@ const TALL_AFTER = 0.4, TALL_IN = 5; // s, 1/s it eases in at
 const TALL_LIFT = 0.17, TALL_BACK = -0.09, TALL_LEAN = -0.34; // m the hips go on up and (negative: forward, over the pegs and clear of the boxes) back, rad the chest comes up
 const FLAIL_HZ = 1.9 * RIDER_PACE; // arm swings a second
 // Off the edge or down a hole: the bike drops all the way to whatever is below, the rider limp (ragdoll.js), then blows
-// up there (drones.bikeBlast throws its parts about) and flings the rider; back on the road DEATH_T s after it began
-const DEATH_T = 2; // s (the owner's number)
+// up there (drones.bikeBlast throws its parts about) and flings the rider. From DEATH_T s after it began any fresh press puts them back on the road (a bot goes
+// at once); till then the wreck burns and pops on under them
+const DEATH_T = 2.5; // s (the owner's number)
 const BOOM_MIN = 0.6; // s of the explosion seen at least, after a longer drop
 const FALL_MAX = 4; // s it falls at most
 const FALL_OUT = 5; // m past the barrier it drifts at most, so it comes down clear of the buildings
 const FALL_DRAG = 0.06; // share of its speed down the road left after a second
-const THROW_UP = 12, THROW_ON = 7, THROW_OUT = 2.5; // m/s the blast throws the rider up, on down the road and outward
+const THROW_UP = 16, THROW_ON = 7, THROW_OUT = 2.5; // m/s the blast throws the rider up, on down the road and outward
 const SHIFT_DIP = 0.108; // rad the front kicks up
 const TUCK = 0.08; // rad the rider folds down over the tank at top speed (more boosting; was 0.16)
 const UPRIGHT = 0.45; // rad the rider sits up from the REF frame's crouch (~65° off upright), to about 45° at speed
@@ -533,7 +534,7 @@ export class Player {
     const L = this.L;
     const F = frameAt(L, this.s, this.F);
     this.tickPackageFlash(dt);
-    if (this.falling) { this.updateFall(dt, F); return; }
+    if (this.falling) { this.updateFall(dt, F, input); return; }
     const s0 = this.s, x0 = this.x;
     // on a hop yAir can be below zero (climbing toward a higher deck) and still be in the air
     const air = this.yAir > 0 || !!this.hop;
@@ -967,7 +968,7 @@ export class Player {
     this.emit('fall');
   }
 
-  updateFall(dt, F) {
+  updateFall(dt, F, input) {
     const f = this.falling, L = this.L, s0 = this.s, x0 = this.x;
     f.t += dt;
     if (f.boom === undefined) {
@@ -1015,7 +1016,7 @@ export class Player {
         this.vy *= -0.3;
         this.v *= 0.5; f.vx *= 0.5;
       }
-      if (f.boom > f.last) { this.respawn(); return; }
+      if (f.boom > f.last && (this.remote || input?.tap)) { this.respawn(); return; }
     }
     this.pose(dt, fr);
     this.root.rotation.x = Math.min(1.2, f.t * 1.6);
