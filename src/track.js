@@ -3,7 +3,7 @@
 // frameAt(L, s) for the position, heading and width of the road at distance s.
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
-import { planVariant, IX_REACH } from './interchange.js';
+import { planVariant, IX_KINDS, IX_REACH } from './interchange.js';
 
 export const LANE_W = 3.6;
 export const SHOULDER = 0.7;
@@ -508,6 +508,11 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
 
   // ---- 4b) interchanges (interchange.js) sit on the long straights laid out for them, out of the flood ----
   const interchanges = segs.filter((sg) => sg.ix).map((sg) => planVariant(xrng, Math.round(sg.s0 + sg.len / 2)));
+  // which kind each one is (interchange.js, IX_KINDS), from the seed and tier so routes A, B and C differ, and so
+  // do the two on one route; ?ix=loops (or classic, braid, trench) forces one, for looking at it
+  const kind0 = Math.floor(mulberry32((seed * 2246822519 + 77) >>> 0)() * IX_KINDS.length) + tier;
+  const forced = new URLSearchParams(globalThis.location?.search || '').get('ix');
+  interchanges.forEach((ic, i) => { ic.kind = IX_KINDS.includes(forced) ? forced : IX_KINDS[(kind0 + i) % IX_KINDS.length]; });
   for (const ic of interchanges) for (const d of districts) if (d.s1 > ic.s - IX_REACH && d.s0 < ic.s + IX_REACH) d.wet = false;
   const nearIx = (a, b, pad = 40) => interchanges.some((ic) => b > ic.s - IX_REACH - pad && a < ic.s + IX_REACH + pad);
   // thin out the hazards through each interchange (IX_KEEP), with its own rng so the rest of the route is as before
@@ -515,9 +520,11 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     const irng = mulberry32((seed * 1597334677 + 41) >>> 0);
     const onIx = (s0, s1 = s0) => interchanges.some((ic) => s1 > ic.s - IX_REACH && s0 < ic.s + IX_REACH);
     const keep = (a, b) => !onIx(a, b) || irng() < IX_KEEP;
+    // a sunk freeway has a floor under it: no holes or broken edges there
+    const inCut = (a, b) => interchanges.some((ic) => ic.kind === 'trench' && b > ic.s - IX_REACH && a < ic.s + IX_REACH);
     for (let i = hazards.length - 1; i >= 0; i--) if (!keep(hazards[i].s - hazards[i].hl, hazards[i].s + hazards[i].hl)) hazards.splice(i, 1);
-    for (let i = gaps.length - 1; i >= 0; i--) if (!keep(gaps[i].s0, gaps[i].s1)) gaps.splice(i, 1);
-    for (let i = edges.length - 1; i >= 0; i--) if (!keep(edges[i].s0, edges[i].s1)) edges.splice(i, 1);
+    for (let i = gaps.length - 1; i >= 0; i--) if (!keep(gaps[i].s0, gaps[i].s1) || inCut(gaps[i].s0, gaps[i].s1)) gaps.splice(i, 1);
+    for (let i = edges.length - 1; i >= 0; i--) if (!keep(edges[i].s0, edges[i].s1) || inCut(edges[i].s0, edges[i].s1)) edges.splice(i, 1);
   }
 
   // ---- 5) crossing highways, perpendicular, over and under the route ----

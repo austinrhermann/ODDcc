@@ -56,7 +56,57 @@ const PLAN = [
   ['sw', 1, true, true, [[-42, 300, G], [-45, 200, -9], [-58, 120, -3], [-90, 82, 1], [-140, 70, 0], [-320, 66, 0]]],
   ['se', 1, true, true, [[32, 300, G], [34, 190, -8], [45, 130, -2], [80, 92, 2], [130, 78, 1], [230, 74, 0], [320, 72, 0]]],
 ];
-const ALONG = new Set(['i96n', 'i96nn', 'i96s']); // run with the route: no skew, no stretch
+const ALONG = new Set(['i96n', 'i96nn', 'i96s', 'tn', 'tnn', 'ts', 'tss']); // run with the route: no skew, no stretch
+
+// ---- the other kinds, after the owner's Google Earth captures of Detroit's interchanges ----
+// Same decks as PLAN's: [name, lanes, blue girders, piers, control points], and nothing about them is varied
+// but which side is which (ic.flip).
+export const IX_KINDS = ['classic', 'loops', 'braid', 'trench'];
+/** Points round an arc of radius r about (cu, cv), from a0 to a1 degrees, climbing h0 to h1. */
+const arc = (cu, cv, r, a0, a1, h0, h1, n = 7) => Array.from({ length: n }, (_, i) => { const k = i / (n - 1), a = (a0 + (a1 - a0) * k) * Math.PI / 180; return [cu + Math.cos(a) * r, cv + Math.sin(a) * r, h0 + (h1 - h0) * k]; });
+const H = 1.8; // m, half a lane (a number, since track.js isn't loaded yet when this runs): a fork's branches start this far either side of the trunk's middle
+const KINDS = {
+  // two hairpin ramps bulging out over the route either side of a wide overpass and its slip bridges
+  loops: [
+    ['svcW', 2, false, false, [[-320, -128, G], [0, -132, G], [320, -128, G]]], ['svcE', 2, false, false, [[-320, 128, G], [0, 132, G], [320, 128, G]]],
+    ['wide', 8, false, true, [[-14, -330, G], [-8, -170, 1], [-3, -70, 7.6], [0, 0, 8], [3, 70, 7.6], [8, 170, 1], [14, 330, G]]],
+    ['slipA', 1, false, true, [[-95, -300, G], [-70, -170, 0], [-46, -70, 7.4], [-42, 0, 8], [-46, 70, 7.4], [-66, 170, 0], [-90, 300, G]]],
+    ['slipB', 1, false, true, [[95, -300, G], [70, -170, 0], [46, -70, 7.4], [42, 0, 8], [46, 70, 7.4], [66, 170, 0], [90, 300, G]]],
+    ['hairA', 1, true, true, [[-80, -104, G], [20, -96, -8], [90, -62, 3], ...arc(150, 0, 52, 270, 450, 8.5, 8.5), [90, 62, 3], [20, 96, -8], [-80, 104, G]]],
+    ['hairB', 1, true, true, [[80, -76, G], [-20, -72, -8], [-85, -58, 3], ...arc(-145, 0, 52, 270, 90, 8.5, 8.5), [-85, 58, 3], [-20, 72, -8], [80, 76, G]]],
+  ],
+  // ramps that fork and braid over the route and each other
+  braid: [
+    ['m39w', 4, false, false, [[-12, -330, G], [-10, 0, G], [-12, 330, G]]], ['m39e', 4, false, false, [[12, -330, G], [14, 0, G], [12, 330, G]]],
+    ['A', 2, true, true, [[-320, -30, 0], [-240, -30, 1], [-180, -30, 4]]],
+    ['A1', 1, true, true, [[-180, -30 - H, 4], [-155, -30 - H - 0.8, 5], [-110, -46, 7], [-75, -80, 7], [-58, -130, 3], [-52, -220, -6], [-52, -320, G]]],
+    ['A2', 1, true, true, [[-180, -30 + H, 4], [-155, -30 + H + 0.8, 5.4], [-110, -22, 8], [-60, -4, 9], [-20, 22, 9.5], [6, 62, 8], [18, 120, 3], [22, 220, -6], [22, 330, G]]],
+    ['B', 2, true, true, [[320, 30, 0], [240, 30, 1], [180, 30, 4]]],
+    ['B1', 1, true, true, [[180, 30 + H, 4], [155, 30 + H + 0.8, 5], [110, 46, 7], [75, 80, 7], [58, 130, 3], [52, 220, -6], [52, 320, G]]],
+    ['B2', 1, true, true, [[180, 30 - H, 4], [155, 30 - H - 0.8, 6.5], [110, 22, 11], [60, 4, 14.5], [20, -22, 15], [-6, -62, 13], [-18, -120, 6], [-22, -220, -5], [-22, -330, G]]],
+    ['C', 1, true, true, [[-110, -330, G], [-104, -220, -4], [-84, -120, 12], [-40, -62, 20], [20, -26, 21], [90, 0, 20], [150, 30, 15], [215, 58, 6], [320, 66, 0]]],
+    ['D', 1, true, true, [[110, -330, G], [106, -220, -6], [122, -120, 0], [170, -62, 2], [240, -34, 1], [320, -30, 0]]],
+    ['E', 1, true, true, [[-110, 330, G], [-106, 220, -6], [-122, 120, 0], [-170, 62, 2], [-240, 34, 1], [-320, 30, 0]]],
+  ],
+  // the freeway sunk in a cut: carriageways wall to wall, streets and a footbridge over at street level
+  trench: [
+    ['tn', 3, false, false, [[-320, -23.5, 0], [0, -23.5, 0], [320, -23.5, 0]]], ['ts', 3, false, false, [[-320, 23.5, 0], [0, 23.5, 0], [320, 23.5, 0]]],
+    ['st1', 4, false, false, [[-190, -130, 7.4], [-186, 0, 7.4], [-182, 130, 7.4]]],
+    ['st2', 3, false, false, [[190, -130, 7.4], [186, 0, 7.4], [190, 130, 7.4]]],
+    ['foot', 1, true, false, [[-120, -120, 7.4], [-108, -60, 7.4], [-104, -20, 7.8], [-108, 20, 7.8], [-104, 60, 7.4], [-96, 120, 7.4]]],
+    ['hair', 1, true, true, [[150, -72, 7.4], [95, -60, 8], [50, -48, 9], ...arc(10, 0, 42, 270, 90, 10, 10), [50, 48, 9], [95, 60, 8], [150, 72, 7.4]]],
+    ['swoop', 1, true, true, [[20, -110, 7.4], [40, -66, 9], [68, -24, 15.5], [98, 6, 16.5], [128, 34, 14], [156, 78, 8], [164, 125, 7.4]]],
+  ],
+};
+// decks of one fork: the trunk and its two branches join, so they never lift clear of each other
+const FAM = { A1: 'A', A2: 'A', A: 'A', B1: 'B', B2: 'B', B: 'B' };
+const CUT = 33, CUT_H = 7.4; // m from the route to the cut's walls, and up to street level
+const CUT_FLOOR = -2.25; // m, the cut's floor under the carriageways
+const CUT_WIDE = 100; // m from the route the raised street level runs out to
+const CUT_RISE = 70; // m along the route over which the ground climbs to street level at each end
+const MAST_H = 34; // m over the route, the high-mast lights
+/** Street level beside a cut, u along the route from its middle, as a height over the route at y. */
+const cutTop = (u, y) => { const k = THREE.MathUtils.smoothstep(IX_REACH - 8 - Math.abs(u), 0, CUT_RISE); return (GROUND_Y - y) * (1 - k) + CUT_H * k; };
 
 const pickLanes = (R) => {
   const tot = Object.values(RUN_LANES).reduce((a, b) => a + b, 0);
@@ -126,18 +176,18 @@ export function layoutInterchange(L, ic) {
   const XR = mulberry32((ic.seed ^ 0x2545f491) >>> 0);
   const xLanes = { x1: X_LANES[(XR() * X_LANES.length) | 0], x2: X_LANES[(XR() * X_LANES.length) | 0] };
   const decks = [];
-  for (const [name, lanes0, girders, piers, cp0] of [...PLAN, ...runFlyovers(ic)]) {
+  for (const [name, lanes0, girders, piers, cp0] of KINDS[ic.kind] || [...PLAN, ...runFlyovers(ic)]) {
     if (['ne', 'nw', 'sw', 'se'].includes(name) && !ic.corners.includes(name)) continue;
-    if ((name === 'svcW' || name === 'svcE') && !ic.svc) continue;
+    if ((name === 'svcW' || name === 'svcE') && !ic.svc && !KINDS[ic.kind]) continue;
     if (name === 'i96nn' && !ic.nn) continue;
     if (name === 'i96s' && !ic.south) continue;
-    const lanes = name.startsWith('m39') ? ic.m39 : name === 'x1' || name === 'x2' ? xLanes[name] : lanes0;
+    const lanes = KINDS[ic.kind] ? lanes0 : name.startsWith('m39') ? ic.m39 : name === 'x1' || name === 'x2' ? xLanes[name] : lanes0;
     const along = ALONG.has(name);
     const cp = cp0.map(([x, z, h]) => {
       let hh = h;
       if (name === 'x1' && h === 9) hh = ic.hx[0];
       if (name === 'x2' && h === 16) hh = ic.hx[1];
-      const xx = along ? x : x * (name.length === 2 ? ic.stretch : 1) + ic.skew * z;
+      const xx = along || KINDS[ic.kind] ? x : x * (name.length === 2 ? ic.stretch : 1) + ic.skew * z;
       return [xx, z * ic.flip, hh];
     });
     const ground = cp.every((p) => p[2] === G);
@@ -149,7 +199,7 @@ export function layoutInterchange(L, ic) {
       const fixed = ground || (i === 0 && cp[0][2] === G) || (i === all.length - 1 && cp[cp.length - 1][2] === G);
       return { x, z, u, y: ground ? GROUND_Y + GROUND_LIFT : Math.max(GROUND_Y + GROUND_LIFT, F.pos.y + h), fixed };
     });
-    decks.push({ name, lanes, girders, piers, ground, along, pts, half: (lanes * LANE_W) / 2 + 1.3 });
+    decks.push({ fam: FAM[name], name, lanes, girders, piers, ground, along, pts, half: (lanes * LANE_W) / 2 + 1.3 });
   }
   // the route itself, for the clash check (fixed)
   const route = { name: 'route', fixed: true, pts: [], half: 0 };
@@ -161,7 +211,7 @@ export function layoutInterchange(L, ic) {
   // lift (or drop) each deck clear of the ones laid before it, then smooth, a few rounds
   const placed = [route];
   for (const d of decks) {
-    if (!d.ground && !d.along) {
+    if (!d.ground && !d.along && ic.kind !== 'trench' && d.name !== 'A' && d.name !== 'B') {
       // never above the highest flyover's height plus a deck
       const top = Math.max(...d.pts.map((p) => p.y)) + IX_CLEAR;
       for (let round = 0; round < 5; round++) {
@@ -169,7 +219,7 @@ export function layoutInterchange(L, ic) {
         for (let pi = 0; pi < d.pts.length; pi++) {
           const p = d.pts[pi];
           if (p.fixed) continue;
-          for (const o of placed) for (const q of o.pts) {
+          for (const o of placed) if (!(d.fam && o.fam === d.fam)) for (const q of o.pts) {
             const reach = d.half + (q.half || o.half);
             if (Math.abs(q.x - p.x) > reach || Math.abs(q.z - p.z) > reach || Math.hypot(q.x - p.x, q.z - p.z) > reach) continue;
             const dh = p.y - q.y, clear = o.name === 'route' ? ROUTE_CLEAR : IX_CLEAR;
@@ -201,6 +251,10 @@ export function layoutInterchange(L, ic) {
       list.push(p.x, p.z, d.half, p.y, di);
     }
   });
+  if (ic.kind === 'trench') for (let u = -IX_REACH; u <= IX_REACH; u += 9) for (let v = -CUT - 12; v <= CUT + 12; v += 9) {
+    frameAt(L, ic.s + u, F); const x = F.pos.x + F.right.x * v, z = F.pos.z + F.right.z * v, k = Math.floor(x / CELL) + ',' + Math.floor(z / CELL);
+    (grid.get(k) || (grid.set(k, []), grid.get(k))).push(x, z, 8, 1e9, -1);
+  }
   ic.grid = { cells: grid, CELL };
   ic.decks = decks;
   return decks;
@@ -294,6 +348,13 @@ export function pieces(world, ic, g) {
         const fx = b.x - a.x, fz = b.z - a.z, fl = Math.hypot(fx, fz) || 1;
         if (i) len += Math.hypot(p.x - d.pts[i - 1].x, p.y - d.pts[i - 1].y, p.z - d.pts[i - 1].z);
         rows.push({ pos: new THREE.Vector3(p.x, p.y, p.z), right: new THREE.Vector3(-fz / fl, 0, fx / fl), half: (d.lanes * LANE_W) / 2, lanes: d.lanes, s: len + 700, H: BARRIER_H });
+        const sib = d.fam && d.name.length === 2 && decks.find((o) => o.fam === d.fam && o !== d && o.name.length === 2);
+        if (sib && i < 14) {
+          const r = rows[i], need = LANE_W + 2 * (SHOULDER + BARRIER_W) + 0.4;
+          let best = 1e9, sg = 1;
+          for (const q of sib.pts) { const ex = q.x - p.x, ez = q.z - p.z, dd = Math.hypot(ex, ez); if (dd < best) { best = dd; sg = Math.sign(ex * r.right.x + ez * r.right.z); } }
+          if (best < need) { if (sg < 0) r.barL = false; else r.barR = false; if (d.name[1] === '2') r.pos.y += 0.03; } else if (!d.gore) { d.gore = { x: (p.x + r.right.x * sg * best / 2), y: p.y, z: (p.z + r.right.z * sg * best / 2), yaw: Math.atan2(fx, fz) }; }
+        }
       });
       const mg = world.deckMeshes(rows, { road: world.crossRoad, barrier: X.barrier, side: d.girders ? M.blue : X.side, under: X.under });
       for (const m of mg.children) {
@@ -352,6 +413,66 @@ export function pieces(world, ic, g) {
   };
 
   // gantries over the route, street lights along it, a clearance sign on a fascia
+  // the other kinds' extras: high-mast lights, crash barrels at a fork, a cut's walls and street level
+  const kit = () => {
+    const B = new world.Boxes(), p = new THREE.Vector3(), F = {};
+    const at = (u, v, y) => { frameAt(L, ic.s + u, F); return p.copy(F.pos).addScaledVector(F.right, v).setY(F.pos.y + y); };
+    const mast = (u, v, base) => {
+      at(u, v, 0); const x = p.x, z = p.z, top = F.pos.y + MAST_H, y0 = base ?? GROUND_Y;
+      if (onInterchange(ic, x, z, 2.5, 1e8, -9) || underRoute(L, ic.s, x, z, 2)) return;
+      B.add('conc', p.set(x, y0 + 0.6, z), 1.8, 1.2, 1.8);
+      for (let k = 0; k < 3; k++) B.add('back', p.set(x, y0 + (top - y0) * (k + 0.5) / 3, z), 0.62 - k * 0.13, (top - y0) / 3, 0.62 - k * 0.13);
+      B.add('dark', p.set(x, top - 0.6, z), 2.4, 0.18, 2.4);
+      for (let a = 0; a < 6; a++) B.add('lamp', p.set(x + Math.cos(a * 1.047) * 1.7, top - 0.9, z + Math.sin(a * 1.047) * 1.7), 0.8, 0.45, 0.8, -a * 1.047);
+    };
+    const step = ic.kind === 'trench' ? CUT + 6 : 58;
+    for (let u = -260; u <= 270; u += 88) for (const sd of [-1, 1]) for (const o of [0, 10, 20, 30]) { const n = B.pos.length; at(u + (sd > 0 ? 40 : 0), 0, 0); mast(u + (sd > 0 ? 40 : 0), sd * (step + o), ic.kind === 'trench' ? F.pos.y + cutTop(u + (sd > 0 ? 40 : 0), F.pos.y) : undefined); if (B.pos.length > n) break; }
+    // sand barrels in front of a fork's nose
+    for (const d of decks) if (d.gore) {
+      const { x, y, z, yaw } = d.gore, fx = Math.sin(yaw), fz = Math.cos(yaw);
+      if (d.name[1] === '2') continue;
+      for (const [f, r, h] of [[-1.5, -0.55, 1.1], [-1.5, 0.55, 1.1], [-2.8, -0.5, 1], [-2.8, 0.5, 1], [-4, 0, 0.9], [-5.1, 0, 0.85]]) for (const t of [0, 0.785]) B.add('crash', p.set(x + fx * f + fz * r, y + h / 2, z + fz * f - fx * r), 0.72, h, 0.72, yaw + t);
+      B.add('back', p.set(x + fx * 0.3, y + 1.6, z + fz * 0.3), 1.0, 1.35, 0.06, yaw + Math.PI, 0, 0, 'chevron');
+    }
+    if (ic.kind === 'trench') cutWalls(B);
+    const m = B.mesh(world.mats.roadside);
+    if (m) g.add(m);
+  };
+
+  // the sunk freeway: walls either side, a floor between them, and the ground raised to street level behind
+  const cutWalls = (B) => {
+    const F = {}, up = new THREE.Vector3(0, 1, 0), S = 10;
+    const row = (u, sd) => {
+      frameAt(L, ic.s + u, F);
+      const o = F.pos.clone(), rt = F.right.clone().multiplyScalar(sd), t = cutTop(u, o.y);
+      return { t, yaw: F.heading, rt, P: (v, y) => o.clone().addScaledVector(rt, v).setY(o.y + y) };
+    };
+    for (const sd of [-1, 1]) {
+      let a = row(-IX_REACH + 8, sd);
+      for (let u = -IX_REACH + 8 + S; u <= IX_REACH - 8; u += S) {
+        const b = row(u, sd), into = a.rt.clone().negate(), out = a.rt;
+        const flat = (m, v0, v1, dy) => B.quad(m, a.P(v0, a.t + dy), a.P(v1, a.t + dy), b.P(v1, b.t + dy), b.P(v0, b.t + dy), up);
+        const wall = (m, v, y0, y1, n) => B.quad(m, a.P(v, y0(a)), b.P(v, y0(b)), b.P(v, y1(b)), a.P(v, y1(a)), n);
+        B.quad('conc', a.P(0, CUT_FLOOR), a.P(CUT, CUT_FLOOR), b.P(CUT, CUT_FLOOR), b.P(0, CUT_FLOOR), up);
+        if (a.t > CUT_FLOOR || b.t > CUT_FLOOR) {
+          wall('conc', CUT, () => CUT_FLOOR, (q) => Math.max(CUT_FLOOR, q.t + 0.5), into);
+          B.quad('conc', a.P(CUT, a.t + 0.5), a.P(CUT + 0.6, a.t + 0.5), b.P(CUT + 0.6, b.t + 0.5), b.P(CUT, b.t + 0.5), up);
+          wall('conc', CUT + 0.6, (q) => q.t, (q) => q.t + 0.5, out);
+          if (a.t > 2) {
+            B.add('conc', a.P(CUT - 0.1, (a.t + CUT_FLOOR) / 2 + 0.2), 0.5, a.t - CUT_FLOOR + 0.4, 0.7, a.yaw); // a pilaster every S m
+            for (const y of [0.9, 1.4]) B.beam('back', a.P(CUT + 0.3, a.t + y), b.P(CUT + 0.3, b.t + y), 0.09); // the handrail
+            B.add('back', a.P(CUT + 0.3, a.t + 0.95), 0.1, 0.95, 0.1, a.yaw);
+          }
+        } else wall('conc', CUT, (q) => q.t, () => CUT_FLOOR, out); // the ends, where the floor still stands over the ground
+        flat('conc', CUT + 0.6, CUT + 5, 0); // pavement
+        flat('dark', CUT + 5, CUT + 14, -0.05); // the service drive
+        for (let v = CUT + 14; v < CUT_WIDE; v += 18) flat('street', v, Math.min(CUT_WIDE, v + 18), 0); // rough ground
+        wall('street', CUT_WIDE, () => GROUND_Y - 30, (q) => q.t, out);
+        a = b;
+      }
+    }
+  };
+
   const props = () => {
     const F = {};
     const steel = [], lampHeads = [];
@@ -448,6 +569,7 @@ export function pieces(world, ic, g) {
     const T = mulberry32((ic.seed * 13 + 5) >>> 0), list = [];
     const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion();
     for (const d of decks) {
+      if (d.name === 'foot') continue; // the footbridge
       for (let lane = 0; lane < d.lanes; lane++) {
         const off = -d.lanes * LANE_W / 2 + LANE_W * (lane + 0.5), back = lane < d.lanes / 2 ? 0 : Math.PI;
         let next = T.range(3, 20);
@@ -476,6 +598,7 @@ export function pieces(world, ic, g) {
     // the flyovers and ramps, three to a piece so no frame builds too many
     ...(() => { const up = decks.filter((d) => !d.ground && !d.along), out = []; for (let i = 0; i < up.length; i += 3) out.push(deckGroup(up.slice(i, i + 3))); return out; })(),
     piers,
+    ...(KINDS[ic.kind] ? [kit] : []),
     props,
     traffic,
   ];

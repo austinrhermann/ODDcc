@@ -138,6 +138,7 @@ export class World {
     for (const m of [M.road, M.road2, ...M.cross.roads, M.water, M.roofTop, ...M.blds]) if (m) m.side = THREE.DoubleSide;
     this.mossGeos = this.makeMossGeos();
     this.protos = this.makeProtos();
+    this.Boxes = Boxes; // for interchange.js, which can't import roadside.js itself (a load-order loop through track.js)
     this.tmp = {};
     this.tmp2 = {};
     this.litter = new Litter(scene);

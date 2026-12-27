@@ -35,6 +35,8 @@ const CELLS = {
   sign0: [0, 1920, 1024, 128], sign1: [1024, 1920, 1024, 128],
   guide: [0, 128, 768, 576], tab: [768, 128, 384, 128], dist: [768, 256, 768, 384], lodge: [1536, 128, 384, 576],
   speed: [0, 704, 288, 384], merge: [288, 704, 288, 288], exit: [576, 704, 384, 480], chevron: [960, 704, 192, 256],
+  // the freight bridge and the interchanges' extras
+  blue: [288, 992, 288, 128], rack: [1152, 992, 384, 224], rackEnd: [1536, 1088, 192, 128], roof: [1728, 1088, 192, 128], crash: [1920, 1088, 128, 128], street: [288, 1120, 288, 96],
   clear: [1152, 704, 384, 96], streetA: [1152, 800, 384, 96], streetB: [1152, 896, 384, 96],
   guide2: [1536, 704, 512, 384],
   bb0: [0, 1216, 1024, 352], bb1: [1024, 1216, 1024, 352], bb2: [0, 1568, 1024, 352], bb3: [1024, 1568, 1024, 352],
@@ -114,6 +116,21 @@ function paintAtlas() {
     for (let y = 4; y < h; y += 13) { x.fillStyle = '#3b3029'; x.fillRect(8, y, w - 16, 6); }
   });
   cell('rail', (w, h) => { x.fillStyle = '#4a3a30'; x.fillRect(0, 0, w, h); x.fillStyle = '#9a9690'; x.fillRect(0, 0, w, h * 0.25); noise(w, h, 80, ['#7a4a2a']); });
+  cell('blue', (w, h) => { x.fillStyle = '#86aec4'; x.fillRect(0, 0, w, h); noise(w, h, 150, ['#a5c6d4', '#6b94ae', '#b9cdd0'], [0.12, 0.4], [4, 30]); for (let i = 0; i < 16; i++) { x.fillStyle = `rgba(120,66,34,${rand(0.25, 0.6)})`; x.fillRect(rand(0, w), h - rand(4, 40), rand(2, 10), 40); } x.fillStyle = 'rgba(40,60,75,0.35)'; x.fillRect(0, h - 6, w, 6); });
+  // an autorack: galvanised screens between orange posts, a white roof rib, rust and tags along the sill
+  cell('rack', (w, h) => {
+    x.fillStyle = '#7e8480'; x.fillRect(0, 0, w, h);
+    for (let yy = 8; yy < h; yy += 7) { x.fillStyle = 'rgba(48,54,54,0.5)'; x.fillRect(0, yy, w, 2); }
+    for (let xx = 0; xx < w; xx += 6) { x.fillStyle = 'rgba(60,66,66,0.3)'; x.fillRect(xx, 0, 2, h); }
+    for (let xx = 40; xx < w - 40; xx += 52) for (const yy of [30, 80, 130]) { x.fillStyle = `rgba(178,186,182,${rand(0.15, 0.5)})`; x.fillRect(xx, yy, 44, 34); }
+    x.fillStyle = '#c08436'; for (let k = 0; k <= 8; k++) x.fillRect(k * (w - 9) / 8, 0, 9, h); x.fillRect(0, 0, 34, h); x.fillRect(w - 34, 0, 34, h); x.fillRect(0, h - 18, w, 18); x.fillRect(0, 0, w, 7);
+    noise(w, h, 130, ['#6b3d22', '#8a4e2c', '#d8a45c', '#5c5246'], [0.15, 0.45], [2, 14]);
+    tag(w * 0.3, h * 0.78, 34, '#d9d6cc'); tag(w * 0.7, h * 0.76, 28, '#2b4a7a');
+  });
+  cell('rackEnd', (w, h) => { x.fillStyle = '#b87c32'; x.fillRect(0, 0, w, h); x.fillStyle = 'rgba(60,36,18,0.5)'; for (let xx = 10; xx < w; xx += 22) x.fillRect(xx, 0, 4, h); noise(w, h, 90, ['#6b3d22', '#d8a45c'], [0.2, 0.5], [2, 14]); });
+  cell('roof', (w, h) => { x.fillStyle = '#a8aba4'; x.fillRect(0, 0, w, h); for (let xx = 0; xx < w; xx += 8) { x.fillStyle = 'rgba(60,60,58,0.35)'; x.fillRect(xx, 0, 3, h); } noise(w, h, 60, ['#7a5a3a', '#c9cbc5']); });
+  cell('crash', (w, h) => { x.fillStyle = '#d9a521'; x.fillRect(0, 0, w, h); x.fillStyle = '#1b1b1a'; for (let k = -2; k < 5; k++) { x.beginPath(); x.moveTo(k * 40, 0); x.lineTo(k * 40 + 18, 0); x.lineTo(k * 40 + 60, h); x.lineTo(k * 40 + 42, h); x.fill(); } noise(w, h, 60, ['#6b3d22', '#e8d9a0']); });
+  cell('street', (w, h) => { x.fillStyle = '#5c6a3c'; x.fillRect(0, 0, w, h); noise(w, h, 700, ['#7c7a44', '#46562e', '#8a8250', '#6d5c3c'], [0.25, 0.6], [2, 9]); });
   cell('lamp', (w, h) => { x.fillStyle = '#d8d2bc'; x.fillRect(0, 0, w, h); });
   cell('gold', (w, h) => { x.fillStyle = '#b88a3e'; x.fillRect(0, 0, w, h); noise(w, h, 160, ['#d8aa58', '#7a5a2a', '#5e6a4a'], [0.15, 0.45], [2, 16]); });
   cell('tin', (w, h) => { x.fillStyle = '#7d8478'; x.fillRect(0, 0, w, h); for (let i = 0; i < w; i += 8) { x.fillStyle = 'rgba(30,30,30,0.25)'; x.fillRect(i, 0, 2, h); } noise(w, h, 200, ['#8a4e2c', '#a0a59a', '#5c5246'], [0.2, 0.6], [2, 14]); });
@@ -305,6 +322,13 @@ export class Boxes {
       const r = Math.floor(i / 6) === 4 ? rf : rm;
       this.uv.push(r[0] + U.getX(i) * r[2], r[1] + U.getY(i) * r[3]);
     }
+  }
+  /** A flat panel a, b, c, d (going round it), facing n: for long ground and walls that bend with the road. */
+  quad(mat, a, b, c, d, n) {
+    const r = uvRect(mat), P = [a, b, c, d], U = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    const e = (this.v || (this.v = new THREE.Vector3())).subVectors(b, a), f = (this.d || (this.d = new THREE.Vector3())).subVectors(c, a);
+    const ord = e.cross(f).dot(n) >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+    for (const i of ord) { this.pos.push(P[i].x, P[i].y, P[i].z); this.nor.push(n.x, n.y, n.z); this.uv.push(r[0] + U[i][0] * r[2], r[1] + U[i][1] * r[3]); }
   }
   /** A beam from a to b, of cross-section w × h, its h axis kept as upright as the beam allows. */
   beam(mat, a, b, w, h = w) {
@@ -640,12 +664,37 @@ export function crossingPieces(c, cf, F, mat, clear = () => true) {
     const t0 = -c.lenL, t1 = c.lenR, half = RAIL_W / 2;
     // deck slab on rusted plate girders, ballast in short beds (so the ties stay the right size), two tracks
     B.add('conc', P((t0 + t1) / 2, 0, -1.0, p), RAIL_W, 1.0, t1 - t0, yaw);
-    for (const a of [-half, half]) B.add('rust', P((t0 + t1) / 2, a, -0.9, p), 0.3, 2.0, t1 - t0, yaw);
+    // through plate girders where it spans the route, painted pale blue, a stiffener every 1.5 m (the owner's Allen Park photo)
+    const sp = mainHalf + 1.6, gTop = 1.5, gBot = -1.75, gH = gTop - gBot;
+    for (const a of [-half - 0.2, half + 0.2]) {
+      const sd = Math.sign(a);
+      for (let t = -sp; t < sp - 0.1; t += sp / 3) B.add('blue', P(t + sp / 6, a, (gTop + gBot) / 2, p), 0.12, gH, sp / 3, yaw);
+      for (const yy of [gTop, gBot]) B.add('blue', P(0, a, yy, p), 0.75, 0.12, sp * 2, yaw);
+      for (let t = -sp; t <= sp + 0.01; t += sp * 2 / Math.round(sp * 2 / 1.5)) B.add('blue', P(t, a + sd * 0.16, (gTop + gBot) / 2, p), 0.26, gH, 0.1, yaw);
+      for (const t of [-sp + 0.3, 0, sp - 0.3]) B.add('blue', P(t, a + sd * 0.2, (gTop + gBot) / 2, p), 0.4, gH, 0.45, yaw);
+      for (const t of [-sp + 0.5, sp - 0.5]) B.add('blue', P(t, a, gBot - 0.35, p), 0.8, 0.6, 0.7, yaw);
+      for (const [q0, q1] of [[t0, -sp], [sp, t1]]) B.add('conc', P((q0 + q1) / 2, a, -1.0, p), 0.35, 1.5, q1 - q0, yaw);
+    }
+    // the freight stalled across it: autoracks, one of them shoved off its bogies and leaning
+    const CAR = 26, GAP = 1.5; let k = 0;
+    for (let t = t0 + rand(-4, 6); t < t1 - 10; t += CAR + GAP, k++) {
+      const off = Math.abs(t + CAR / 2 - sp - 20) < 14, roll = off ? 0.13 : 0, dy = off ? -0.25 : 0, a = 2.2 + (off ? 0.5 : 0), yw = yaw + (off ? 0.05 : 0), m = t + CAR / 2;
+      B.add('rackEnd', P(m, a, 1.0 + dy, p), 2.7, 0.5, CAR, yw, 0, roll);
+      // the +z face carries the painted side, so each side is its own thin panel turned out
+      for (const sd of [-1, 1]) for (const h of [-1, 1]) B.add('rackEnd', P(m + h * CAR / 4, a + sd * 1.5 - (roll ? 0.45 : 0), 3.75 + dy, p), CAR / 2, 5.0, 0.08, yw + (sd > 0 ? 1 : -1) * -Math.PI / 2, roll * (sd > 0 ? 1 : -1), 0, 'rack');
+      for (const h of [-1, 1]) B.add('rackEnd', P(m + h * (CAR / 2 - 0.05), a - (roll ? 0.45 : 0), 3.75 + dy, p), 3.0, 5.0, 0.1, yw, 0, roll);
+      for (let j = 0; j < 4; j++) B.add('roof', P(m - CAR / 2 + (j + 0.5) * CAR / 4, a - (roll ? 0.8 : 0), 6.4 + dy, p), 3.1, 0.32, CAR / 4, yw, 0, roll);
+      for (const h of [-1, 1]) for (const w of [-0.9, 0.9]) for (const g of [-0.72, 0.72]) B.add('dark', P(m + h * (CAR / 2 - 3.2) + w, 2.2 + g, 0.5, p), 0.14, 0.9, 0.9, yaw);
+      for (const h of [-1, 1]) B.add('dark', P(m + h * (CAR / 2 - 3.2), 2.2, 0.55, p), 2.0, 0.4, 2.8, yaw);
+    }
+    // clearance signs on the girder the courier rides up to
+    for (const t of [-sp * 0.55, sp * 0.45]) B.add('back', P(t, -half - 0.52, -0.95, p), 2.6, 0.62, 0.06, signYaw, 0, rand(-0.03, 0.03), 'clear');
     for (let t = t0; t < t1; t += 6) B.add('ballast', P(t + 3, 0, -0.3, p), RAIL_W - 1.4, 0.4, 6, yaw);
     for (const a of [-2.2, 2.2]) for (const g of [-0.72, 0.72]) B.add('rail', P((t0 + t1) / 2, a + g, -0.02, p), 0.08, 0.16, t1 - t0, yaw);
-    B.beam('rustLt', P(t0, -half + 0.1, 0.9, p), P(t1, -half + 0.1, 0.9, q), 0.08);
-    B.beam('rustLt', P(t0, half - 0.1, 0.9, p), P(t1, half - 0.1, 0.9, q), 0.08);
-    for (let t = t0; t <= t1; t += 3) for (const a of [-half + 0.1, half - 0.1]) B.add('rustLt', P(t, a, 0.4, p), 0.08, 1.0, 0.08, yaw);
+    for (const [q0, q1] of [[t0, -sp], [sp, t1]]) for (const a of [-half - 0.2, half + 0.2]) {
+      for (const yy of [0.35, 0.95]) B.beam('back', P(q0, a, yy, p), P(q1, a, yy, q), 0.09);
+      for (let t = q0; t <= q1; t += 3) B.add('back', P(t, a, 0.35, p), 0.1, 1.3, 0.1, yaw);
+    }
     // abutment walls beside the route and piers on out, after the Southfield rail bridge
     for (const t of [-(mainHalf + 1.6), mainHalf + 1.6]) {
       B.add('conc', P(t, 0, 0, p).setY((GROUND_Y + C.y - 1.5) / 2), 1.6, C.y - 1.5 - GROUND_Y, RAIL_W + 1.2, yaw + Math.PI / 2);
