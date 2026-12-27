@@ -18,6 +18,7 @@ const TURN_LEVELS = [[0, 0], [0.12, 0.35], [0.45, 0.75], [0.95, Math.PI / 2], [1
 const TURN_COLORS = ['#35e04a', '#35e04a', '#d4e21c', '#ff9a1f', '#ff2418', '#ff2418'];
 const ARROW_W = 240, ARROW_H = 98; // px: its panel, from the top of the phone down to the progress bar
 const ARROW_LINE = 9.5; // px wide its stroke is
+const ARROW_TAIL = 0.5; // how long its tail is against how it was first drawn (the owner's half)
 const MAP_SCALE = 5; // px per m on the GPS map (was 0.9, 1.25, then 2.5): a four-lane road is ~80 px wide
 const MAP_AT = 0.8; // how far down the map the courier sits (0 top, 1 bottom), leaving the most room ahead
 const MAP_AHEAD = 60, MAP_BEHIND = 15;
@@ -183,10 +184,10 @@ export class Hud {
     const arc = (turn, r) => { const n = Math.max(2, Math.round(Math.abs(turn) * r / 3)); for (let i = 0; i < n; i++) { a += turn / n; x += Math.cos(a) * Math.abs(turn) * r / n; y += Math.sin(a) * Math.abs(turn) * r / n; pts.push([x, y]); } };
     const ang = TURN_LEVELS[f.level][1];
     const r = f.tight ? 7 : 18 + 6 * f.level;
-    go(14 + f.far * 9);
+    go((14 + f.far * 9) * ARROW_TAIL);
     if (f.s) { arc(ang, r); go(8); arc(-ang, r); go(14); }
     else if (ang) { arc(ang, r); go(f.tight ? 20 : Math.max(14, 24 - f.level * 3)); }
-    else go(22);
+    else go(22 * ARROW_TAIL);
     // fit it into the panel: square scale, centred, as big as fits with its stroke and glow
     const head = 15;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
