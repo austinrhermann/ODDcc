@@ -290,15 +290,16 @@ function paintAtlas() {
 }
 
 /** The one material every roadside piece shares, made at boot so the warm-up compiles it. */
-export function roadsideMaterial() {
+export function roadsideMaterial(like = null, decay = 0) {
+  // (still: without the PS1 texture warp, which dragged the next swatch's paint along the rail lines' long slabs)
   // (alphaTest: the rooftop letters' cells are see-through round the letters; every other cell is opaque)
-  return enableCutout(toonMaterial({ map: paintAtlas(), alphaTest: 0.5 }));
+  return enableCutout(toonMaterial({ map: like ? like.map : paintAtlas(), alphaTest: 0.5 }, { decay, still: !!like }));
 }
 
 // ---------------- boxes into one geometry ----------------
 const TEMPLATE = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
 const uvRect = (k) => {
-  const [x, y, w, h] = CELLS[k], e = 1.5 / AW;
+  const [x, y, w, h] = CELLS[k], e = (w === 128 && h === 128 ? 14 : 1.5) / AW; // (plain swatches well in from their edges: shrunk for the PS1 look, a neighbour's paint would show)
   return [x / AW + e, 1 - (y + h) / AW + e, w / AW - 2 * e, h / AW - 2 * e];
 };
 
@@ -596,25 +597,78 @@ function billboard(B, F, o, R, rand, p, q) {
 
 // ---------------- crossings: footbridges, the rail bridge, girders under the overpasses ----------------
 // ---- trainyards (track.js YARDS): one line of a yard, two tracks, plainer than a lone rail bridge since several stand together ----
-const YARD_FULL = 0.85; // chance a track has a train on it
+const YARD_FULL = 0.92; // chance a track has a train on it
+const YARD_BREAK = 0.5; // chance a length of an overhead line has come down, out to either side
 const CAR_L = 26, CAR_GAP = 1.5; // m
 const CAR_KINDS = ['rack', 'rack', 'rack', 'rack', 'box', 'box', 'cans']; // autoracks mostly (the owner's photo), boxcars and containers on flats among them
+const RUSTED = ['rust', 'rust', 'rackEnd', 'red', 'beige', 'tin', 'dark'];
+/** One freight car, standing at o on the rails, turned yaw, pitch and roll: rusted, panels and doors gone, some burnt or stripped to the frame. */
+function carAt(B, kind, o, yaw, pitch, roll, rand, R) {
+  const E = new THREE.Euler(pitch, yaw, roll, 'YXZ'), Q = new THREE.Quaternion().setFromEuler(E), v = new THREE.Vector3();
+  // x across the car, y up, z along it, in its own frame
+  const at = (x, y, z) => v.set(x, y, z).applyQuaternion(Q).add(o);
+  const box = (mat, x, y, z, sx, sy, sz, front) => B.add(mat, at(x, y, z), sx, sy, sz, yaw, pitch, roll, front);
+  const bare = R() < 0.14; // only the frame is left
+  if (kind === 'rack') {
+    box('rust', 0, 1.0, 0, 2.7, 0.5, CAR_L);
+    const n = 4, l = CAR_L / n;
+    if (bare) { for (const z of [-12, -6, 0, 6, 12]) for (const x of [-1.4, 1.4]) if (R() > 0.15) box('rust', x, 3.6, z, 0.16, 4.8, 0.16); return; }
+    // the sides in panels, some torn off; behind them the rusted inside
+    box(R() < 0.25 ? 'dark' : 'rust', 0, 3.5, 0, 2.3, 4.6, CAR_L - 0.6);
+    for (const sd of [-1, 1]) for (let i = 0; i < n; i++) if (R() > 0.2) {
+      const loose = R() < 0.12 ? rand(0.12, 0.35) : 0;
+      B.add('rackEnd', at(sd * (1.48 + loose * 1.2), 3.75 - loose, -CAR_L / 2 + l * (i + 0.5)), l - 0.1, 5.0, 0.07, yaw + (sd > 0 ? 1 : -1) * Math.PI / 2, loose ? loose * 0.6 : 0, 0, 'rack');
+    }
+    for (const h of [-1, 1]) if (R() > 0.25) box('rackEnd', 0, 3.6, h * (CAR_L / 2 - 0.05), 2.9, 5.0, 0.1);
+    for (let i = 0; i < n; i++) if (R() > 0.22) box('roof', 0, 6.35 - (R() < 0.12 ? 0.5 : 0), -CAR_L / 2 + l * (i + 0.5), 3.1, 0.26, l - 0.06);
+  } else if (kind === 'box') {
+    const col = RUSTED[Math.floor(R() * RUSTED.length)];
+    if (bare) { box('rust', 0, 1.0, 0, 2.7, 0.5, 16.4); for (const z of [-8, -4, 0, 4, 8]) for (const x of [-1.35, 1.35]) box('rust', x, 2.9, z, 0.15, 3.8, 0.15); return; }
+    for (const h of [-1, 1]) box(R() < 0.15 ? 'dark' : col, 0, 2.9, h * 4.1, 2.9, 4.1, 8.1);
+    for (const sd of [-1, 1]) if (R() > 0.35) box(R() < 0.5 ? 'rust' : 'dark', sd * 1.46, 2.7, R() < 0.5 ? 0 : 2.2, 0.12, 3.5, 3.2); // the doors, slid open or gone
+    for (const h of [-1, 1]) if (R() > 0.2) box('roof', 0, 5.05, h * 4.1, 3.0, 0.2, 8.1);
+  } else {
+    box('rust', 0, 1.05, 0, 2.6, 0.35, CAR_L);
+    for (const h of [-1, 1]) for (const lvl of R() < 0.55 ? [0, 1] : [0]) if (R() > 0.15) {
+      const slip = lvl && R() < 0.3 ? rand(-0.7, 0.7) : 0;
+      B.add(R() < 0.5 ? 'rust' : ['tarp', 'crane', 'gold', 'tin', 'red'][Math.floor(R() * 5)], at(slip, 2.55 + lvl * 2.65, h * 6.4), 2.5, 2.6, 12.2, yaw + slip * 0.1, pitch, roll);
+    }
+  }
+}
 function yardLine(c, cf, B, P, rand, R, yaw, signYaw, clear) {
   const p = new THREE.Vector3(), q = new THREE.Vector3(), { C, mainHalf } = cf, t0 = -c.lenL, t1 = c.lenR, half = RAIL_W / 2, len = t1 - t0;
   const { first, last } = c.yard; // of its group
+  // far gone: out to either side a length of an overhead line has often come down, trains and all
+  const brk = [-1, 1].map((s) => { if (!c.over || R() > YARD_BREAK) return null; const L = rand(15, 27), a = rand(mainHalf + 24, c.lenL - 42 - L), g = s < 0 ? [-a - L, -a] : [a, a + L]; P((g[0] + g[1]) / 2, 0, 0, p); return clear(p.x, p.z, 9) ? g : null; });
+  const lost = (t, pad = 0) => brk.some((g) => g && t > g[0] - pad && t < g[1] + pad);
+  /** What's left of [a, b] along the line. */
+  const left = (a, b) => { let out = [[a, b]]; for (const g of brk) if (g) out = out.flatMap(([u, v]) => (g[1] <= u || g[0] >= v ? [[u, v]] : [[u, g[0]], [g[1], v]].filter(([m, n]) => n - m > 0.5))); return out; };
+  const run = (mat, a, b, x, y, w, h) => { for (const [u, v] of left(a, b)) B.add(mat, P((u + v) / 2, x, y, p), w, h, v - u, yaw); };
+  const floor = c.yard.dual ? C.y - 17.2 : GROUND_Y; // onto the yard below, or the ground
+  for (const g of brk) if (g) {
+    // the fallen span, broken in two, one end still up; its rails hang on over the gap
+    const L = g[1] - g[0], H = C.y - 1.4 - floor, k = R() < 0.5 ? 1 : -1, m = L * 0.52, drop = Math.min(H - 0.6, m * 1.3), hyp = Math.hypot(m, drop);
+    const e0 = k > 0 ? g[0] : g[1];
+    B.add('conc', P(e0 + k * m / 2, 0, -1.2 - drop / 2, p), RAIL_W, 0.9, hyp, yaw, k * Math.atan2(drop, m));
+    B.add('conc', P(e0 + k * L * 0.72, rand(-1, 1), 0, p).setY(floor + 0.7), RAIL_W, 0.9, L * 0.5, yaw + rand(-0.2, 0.2), rand(-0.12, 0.12), rand(-0.15, 0.15));
+    for (const a of [-2.92, -1.48, 1.48, 2.92]) for (const [f, q1] of [[g[0], 1], [g[1], -1]]) if (R() < 0.7) B.beam('rail', P(f, a, -0.02, p), P(f + q1 * rand(3, 8), a + rand(-0.5, 0.5), -rand(0.6, 3.5), q), 0.1);
+    for (let i = 0; i < 8; i++) { const z = rand(0.7, 2.2); B.add('conc', P(rand(g[0], g[1]), rand(-7, 7), 0, p).setY(floor + z * 0.25), z * 1.3, z * 0.7, z, R() * 6, rand(-0.5, 0.5), rand(-0.5, 0.5)); }
+    // and a car that went with it, nose down in the gap
+    if (R() < 0.8) { const a = R() < 0.5 ? -2.2 : 2.2, lean = k * rand(0.7, 1.05); carAt(B, 'rack', P(e0 + k * L * 0.45, a, 0, p).clone().setY(Math.max(floor + 9, C.y - 8)), yaw, lean, rand(-0.2, 0.2), rand, R); }
+  }
   if (c.over) {
     // open over the route: bare ties on two stringers between the girders, so the trains show from below; a slab beyond
     const sp = mainHalf + 1.6;
-    for (const s of [-1, 1]) B.add('conc', P(s * (sp + c.lenL) / 2, 0, -1.0, p), RAIL_W, 1.0, c.lenL - sp, yaw);
-    for (let t = -sp + 0.6; t < sp; t += 1.7) B.add('rust', P(t, 0, -0.3, p), RAIL_W, 0.28, 0.42, yaw);
+    run('conc', -c.lenL, -sp, 0, -1.0, RAIL_W, 1.0); run('conc', sp, c.lenL, 0, -1.0, RAIL_W, 1.0);
+    for (let t = -sp + 0.6; t < sp; t += 1.7) if (R() > 0.13) B.add('rust', P(t, 0, -0.3, p), RAIL_W, 0.28, 0.42, yaw + (R() < 0.12 ? rand(-0.16, 0.16) : 0)); // ties, some gone, some slewed
     for (const a of [-2.2, 2.2]) B.add('rust', P(0, a, -0.95, p), 0.5, 1.0, sp * 2, yaw);
     for (const a of [-half - 0.2, half + 0.2]) {
       const sd = Math.sign(a), n = Math.round(sp * 2 / 3);
       B.add('blue', P(0, a, -0.12, p), 0.14, 3.25, sp * 2, yaw);
       for (const y of [1.5, -1.75]) B.add('blue', P(0, a, y, p), 0.75, 0.12, sp * 2, yaw);
       for (let i = 0; i <= n; i++) B.add('blue', P(-sp + (i / n) * sp * 2, a + sd * 0.16, -0.12, p), 0.26, 3.25, 0.12, yaw);
-      for (const s of [-1, 1]) B.add('conc', P(s * (sp + c.lenL) / 2, a, -1.0, p), 0.35, 1.5, c.lenL - sp, yaw);
-      if (sd < 0 ? first : last) for (const s of [-1, 1]) for (const y of [0.35, 0.95]) B.beam('back', P(s * sp, a, y, p), P(s * c.lenL, a, y, q), 0.09);
+      run('conc', -c.lenL, -sp, a, -1.0, 0.35, 1.5); run('conc', sp, c.lenL, a, -1.0, 0.35, 1.5);
+      if (sd < 0 ? first : last) for (const s of [-1, 1]) for (let t = sp; t < c.lenL - 8; t += 8) { if (lost(s * (t + 4), 5) || R() < 0.3) continue; const dip = R() < 0.25 ? rand(0.2, 0.8) : 0; for (const y of [0.35, 0.95]) B.beam('back', P(s * t, a, y, p), P(s * (t + 8), a, y - dip, q), 0.09); } // the handrail, in lengths, some gone or hanging
     }
     if (first) for (const t of [-sp * 0.55, sp * 0.45]) B.add('back', P(t, -half - 0.52, -0.95, p), 2.6, 0.62, 0.06, signYaw, 0, rand(-0.03, 0.03), 'clear');
     // piers out from the route, each stepped on until it stands clear of any side deck running beneath
@@ -627,31 +681,21 @@ function yardLine(c, cf, B, P, rand, R, yaw, signYaw, clear) {
   }
   // ballast: below the route the beds meet, so a group's lines make one wide yard (each a hair off the next's height, so they don't flicker)
   const bw = c.over ? RAIL_W - 1.4 : 12.4, by = c.over ? -0.3 : -0.3 + (c.yard.i % 2) * 0.03;
-  for (let t = t0; t < t1; t += 6) if (!c.over || Math.abs(t + 3) > mainHalf + 4) B.add('ballast', P(t + 3, 0, by, p), bw, 0.4, 6, yaw);
+  for (let t = t0; t < t1; t += 6) if ((!c.over || Math.abs(t + 3) > mainHalf + 4) && !lost(t + 3, 3.5) && (!c.over || R() > 0.1)) B.add('ballast', P(t + 3, 0, by, p), bw, 0.4, 6, yaw);
   // the embankment a yard below the route lies on, walled at its ends
   if (!c.over && C.y - GROUND_Y > 1) B.add('conc', P(0, 0, 0, p).setY((GROUND_Y + C.y - 0.5) / 2), 12.3, C.y - 0.5 - GROUND_Y, len, yaw);
   for (const a0 of [-2.2, 2.2]) {
-    for (const g of [-0.72, 0.72]) B.add('rail', P(0, a0 + g, -0.02, p), 0.08, 0.16, len, yaw);
+    for (const g of [-0.72, 0.72]) run('rail', t0, t1, a0 + g, -0.02, 0.08, 0.16);
     if (R() > YARD_FULL) continue;
     // a train, now and then uncoupled with a gap, a car knocked askew, or cut short
     const end = R() < 0.25 ? rand(t0 + 80, t1 - 30) : t1 - 8;
     for (let t = t0 + rand(-4, 12); t + CAR_L < end + 6; t += CAR_L + CAR_GAP + (R() < 0.12 ? rand(8, 24) : 0)) {
-      const off = R() < 0.07, roll = off ? (R() < 0.5 ? -1 : 1) * 0.09 : 0, a = a0 + (off ? Math.sign(a0) * 0.3 : 0), yw = yaw + (off ? rand(-0.03, 0.03) : 0), m = t + CAR_L / 2;
-      for (const h of [-1, 1]) B.add('dark', P(m + h * (CAR_L / 2 - 3.2), a0, 0.5, p), 2.0, 0.85, 3.0, yaw);
-      const kind = CAR_KINDS[Math.floor(R() * CAR_KINDS.length)];
-      if (kind === 'rack') {
-        B.add('rackEnd', P(m, a, 3.5, p), 2.9, 5.4, CAR_L, yw, 0, roll);
-        for (const sd of [-1, 1]) B.add('rackEnd', P(m, a + sd * 1.5, 3.75, p), CAR_L, 5.0, 0.06, yw - sd * Math.PI / 2, sd * roll, 0, 'rack');
-        B.add('roof', P(m, a, 6.35, p), 3.1, 0.3, CAR_L, yw, 0, roll);
-      } else if (kind === 'box') {
-        const col = ['red', 'rust', 'beige', 'tin'][Math.floor(R() * 4)];
-        for (const h of [-1, 1]) B.add(col, P(m + h * 4.1, a, 2.9, p), 2.9, 4.1, 8.1, yw, 0, roll);
-        for (const sd of [-1, 1]) B.add('dark', P(m, a + sd * 1.46, 2.7, p), 0.1, 3.5, 3.2, yw, 0, roll); // the door
-        B.add('roof', P(m, a, 5.05, p), 3.0, 0.2, 16.4, yw, 0, roll);
-      } else {
-        B.add('rust', P(m, a, 1.05, p), 2.6, 0.35, CAR_L, yw, 0, roll);
-        for (const h of [-1, 1]) for (const lvl of R() < 0.6 ? [0, 1] : [0]) B.add(['tarp', 'crane', 'gold', 'tin', 'red'][Math.floor(R() * 5)], P(m + h * 6.4, a, 2.55 + lvl * 2.65, p), 2.5, 2.6, 12.2, yw, 0, roll);
-      }
+      const m = t + CAR_L / 2;
+      if (lost(m, CAR_L / 2 + 1)) continue;
+      // some knocked askew, a few thrown right over on their sides
+      const r = R(), over = r < 0.09 && Math.abs(m) > mainHalf + 16, off = r < 0.3, sd = Math.sign(a0);
+      if (!over) for (const h of [-1, 1]) if (R() > 0.05) B.add('dark', P(m + h * (CAR_L / 2 - 3.2), a0, 0.5, p), 2.0, 0.85, 3.0, yaw);
+      carAt(B, CAR_KINDS[Math.floor(R() * CAR_KINDS.length)], P(m, a0 + (over ? sd * 0.6 : off ? sd * 0.3 : 0), over ? 1.5 : 0, new THREE.Vector3()), yaw + (off ? rand(-0.05, 0.05) : 0), over ? 0 : off ? rand(-0.02, 0.02) : 0, over ? sd * -1.5 : off ? rand(-0.13, 0.13) : 0, rand, R);
     }
   }
 }
@@ -677,7 +721,7 @@ export function crossingPieces(c, cf, F, mat, clear = () => true) {
     const half = FOOT_W / 2, gh = 1.35;
     const t0 = -c.lenL, t1 = c.lenR;
     // walkway on two plate girders
-    B.add('conc', P((t0 + t1) / 2, 0, -0.15, p), FOOT_W, 0.3, t1 - t0, yaw);
+    for (let t = t0; t < t1 - 0.1; t += (t1 - t0) / 26) if (R() > 0.16) B.add('conc', P(t + (t1 - t0) / 52, 0, -0.15, p), FOOT_W, 0.3, (t1 - t0) / 26 - 0.06, yaw, 0, R() < 0.12 ? rand(-0.12, 0.12) : 0); // its slabs, some fallen through
     for (const a of [-half, half]) B.add(paint, P((t0 + t1) / 2, a, -gh / 2 + 0.15, p), 0.28, gh, t1 - t0, yaw);
     // bents beside the route: concrete legs from the ground, steel X frames above the deck, each moved out
     // until it stands clear of the route and any side deck beside it (clear() is world.clearOfRoute)
@@ -707,15 +751,15 @@ export function crossingPieces(c, cf, F, mat, clear = () => true) {
     // the cage: hooped bars every 2.4 m, rails along, a few bent or gone
     const cageH = 1.7, top = 2.4;
     for (let t = t0 + 3.6; t <= t1 - 3.6; t += 2.4) {
-      if (R() < 0.08) continue;
-      const bend = R() < 0.1 ? rand(-0.6, 0.6) : 0;
+      if (R() < 0.24) continue;
+      const bend = R() < 0.3 ? rand(-0.6, 0.6) : 0;
       for (const sd of [-1, 1]) {
         B.beam('dark', P(t, sd * half, 0, p), P(t + bend * 0.3, sd * half, cageH, q), 0.1);
         B.beam('dark', P(t + bend * 0.3, sd * half, cageH, p), P(t + bend, sd * half * 0.55, top, q), 0.1);
       }
       B.beam('dark', P(t + bend, -half * 0.55, top, p), P(t + bend, half * 0.55, top, q), 0.1);
     }
-    for (const [a, y] of [[-half, 0.55], [half, 0.55], [-half, 1.1], [half, 1.1], [-half, cageH], [half, cageH], [0, top]]) B.beam('dark', P(t0 + 3.6, a, y, p), P(t1 - 3.6, a, y, q), 0.07);
+    for (const [a, y] of [[-half, 0.55], [half, 0.55], [-half, 1.1], [half, 1.1], [-half, cageH], [half, cageH], [0, top]]) for (let t = t0 + 3.6; t < t1 - 5; t += 7.2) if (R() > 0.22) B.beam('dark', P(t, a, y, p), P(Math.min(t1 - 3.6, t + 7.2), a, y - (R() < 0.15 ? rand(0.2, 0.7) : 0), q), 0.07);
     // the clearance sign and the street's name on the girder facing the courier
     const fa = -half - 0.24;
     const sp = (t, y, out) => P(t, fa, y, out);

@@ -162,7 +162,7 @@ const weatherFrag = (road) => /* glsl */ `
   {
     vec3 _wn = normalize(vWxN);
     float _up = _wn.y;
-    float _amt = uWeather;
+    float _amt = uWeather + uDecay; // (uDecay: per material, for what's further gone)
     // two scales of the painted patches multiplied, so the tiling never shows; grain only shades inside
     vec4 _m1 = texture2D(uWeatherTex, vWxP.xz * 0.035);
     vec4 _m2 = texture2D(uWeatherTex, vWxP.zx * 0.083 + 0.37);
@@ -419,7 +419,7 @@ const HAZE_GLSL = /* glsl */ `
 #endif
 `;
 
-export function toonify(mat, { road = false, foliage = false, water = false, weather = true, still = false } = {}) {
+export function toonify(mat, { road = false, foliage = false, water = false, weather = true, still = false, decay = 0 } = {}) {
   if (mat.userData.toon) return mat;
   mat.userData.toon = true;
   MATERIALS.add(mat);
@@ -428,7 +428,7 @@ export function toonify(mat, { road = false, foliage = false, water = false, wea
   const prev = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, renderer) => {
     if (prev) prev(shader, renderer);
-    Object.assign(shader.uniforms, toonUniforms, psxUniforms);
+    Object.assign(shader.uniforms, toonUniforms, psxUniforms, { uDecay: { value: decay } });
     const cut = !!mat.userData.cutout;
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -455,7 +455,7 @@ export function toonify(mat, { road = false, foliage = false, water = false, wea
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
         varying vec3 vWxP; varying vec3 vWxN;
-        uniform sampler2D uWeatherTex; uniform float uWeather; uniform vec3 uMossLit; uniform vec3 uMossDk; uniform vec3 uGrime;
+        uniform sampler2D uWeatherTex; uniform float uWeather; uniform float uDecay; uniform vec3 uMossLit; uniform vec3 uMossDk; uniform vec3 uGrime;
         uniform float uWet; uniform float uRain; uniform float uCloud; uniform vec2 uCloudOff; uniform vec3 uSkyCol;`)
         .replace('#include <color_fragment>', `#include <color_fragment>\n${weatherFrag(road)}`);
     }

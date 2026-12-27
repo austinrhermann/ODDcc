@@ -49,7 +49,8 @@ const IX_PAD = 5; // m of plain straight past each end
 // the weave through an interchange (and the straight beside a side deck): the tightest its curves get, in 1/m, on routes
 // A, B, C; a sunk freeway's walls and banks can't bend tighter than CUT_CURVE, a side deck's straight than DECK_CURVE
 const WEAVE = [1 / 150, 1 / 120, 1 / 92], CUT_CURVE = 1 / 160, DECK_CURVE = 1 / 170;
-const TUNNEL_BENDS = [[3, 4], [4, 5], [8, 10]], TUNNEL_BEND = [15, 24]; // bends in a tunnel, and degrees each swings off its line
+const TUNNEL_MAX = 792; // m (the owner's 2,600 feet)
+const TUNNEL_BENDS = [[3, 4], [4, 5], [6, 7]], TUNNEL_BEND = [15, 24]; // bends in a tunnel, and degrees each swings off its line
 const IX_HILL = 0.55; // the hills' height under an interchange, against the open road's
 const IX_EASE = 60; // m over which they ease down to that, or level out before a sunk freeway
 // the long straight through an interchange drew 2.3x the wrecks, holes and broken edges of the rest of the
@@ -202,18 +203,19 @@ function planPieces(r, want, tier) {
 const weave = (r, curve, len, n) => curve * r.range(0.8, 1) * len / (6.2832 * n) * (r() < 0.5 ? -1 : 1);
 
 // m a piece grows or shrinks by, short and long, against its medium size (roughly; the interchanges' are in IX_REACH)
-const GROWS = { tunnel: [-80, 330], yard: [-60, 210], deck: [-35, 130] };
+const GROWS = { tunnel: [-80, 240], yard: [-60, 210], deck: [-35, 130] };
 const grows = (p, size) => (size === 1 ? 0 : p.ix ? 2 * (IX_REACH[p.kind][size] - IX_REACH[p.kind][1]) : GROWS[p.kind][size ? 1 : 0]);
 
 /** Give each piece its size: a few long ones, each of a different kind, then short ones until the route is back to its length; the rest medium. */
 function dealSizes(r, all, long) {
-  for (const p of all) p.size = 1;
+  // (a sunk freeway starts out short: at the owner's 1,500 feet it's already longer than the rest, which make up for it)
   let over = 0;
+  for (const p of all) { p.size = p.kind === 'trench' && !r.chance(0.35) ? 0 : 1; if (p.kind === 'trench') over += (IX_REACH.trench[p.size] - 205) * 2; }
   // the sorts of piece first, so a route's one tunnel is as likely to be its long one as any of its many interchanges
   const sorts = shuffle(r, [...new Set(all.map((p) => p.kind))]);
   for (const kind of sorts.slice(0, r.int(...long))) {
     const p = r.pick(all.filter((q) => q.kind === kind));
-    p.size = 2; over += grows(p, 2);
+    over += grows(p, 2) - grows(p, p.size); p.size = 2;
   }
   for (const p of shuffle(r, all.filter((q) => q.size === 1))) {
     if (over < 40) break;
@@ -301,6 +303,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
       const bends = extras ? rng.int(...TUNNEL_BENDS[piece.size]) : rng.int(3, 5);
       const amp = [...Array(bends - 1)].map(() => THREE.MathUtils.degToRad(extras ? rng.range(...TUNNEL_BEND) : rng.range(13, 21)));
       const sign = rng.chance(0.5) ? 1 : -1;
+      const first = segs.length;
       push(SEC.TUNNEL, rng.range(30, 45), 0, sl);
       for (let b = 0; b < bends; b++) {
         const a = ((amp[b - 1] || 0) + (amp[b] || 0)) * (b % 2 ? -sign : sign);
@@ -308,6 +311,9 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
         if (b < bends - 1) push(SEC.TUNNEL, rng.range(14, 34), 0, sl);
       }
       push(SEC.TUNNEL, rng.range(25, 40), 0, sl);
+      // (drawn in, never past TUNNEL_MAX)
+      const tl0 = segs.slice(first), long = tl0.reduce((a, sg) => a + sg.len, 0);
+      if (extras && long > TUNNEL_MAX) for (const sg of tl0) sg.len = Math.floor(sg.len * TUNNEL_MAX / long);
       push(SEC.ROAD, 40, 0, sl);
     }
     if (piece.tower) push(SEC.ROAD, TOWER_LEN, 0, lanes, { tower: true });
@@ -689,7 +695,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
       crossings.push({
         // overhead every line is level with the rest, over the highest bit of road beneath them; below they lie level on an embankment
         s: cs, over, dy: over ? top + RAIL_DY - py[cs] : low - py[cs],
-        ang, lanes: 2, lenL: 170, lenR: 170, seed: yrng.int(1, 1e9), wet: false, kind: districts.find((d) => cs < d.s1).kind, style: 'rail', yard: { i, n: at.length, first: l.first, last: l.last },
+        ang, lanes: 2, lenL: 170, lenR: 170, seed: yrng.int(1, 1e9), wet: false, kind: districts.find((d) => cs < d.s1).kind, style: 'rail', yard: { i, n: at.length, dual, first: l.first, last: l.last },
       });
     });
     yards.push({ s0, s1, kind });

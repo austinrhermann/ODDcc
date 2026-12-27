@@ -267,6 +267,35 @@ export function trafficBatch(list) {
   return m;
 }
 
+/** Moss mats ({ x, y, z, yaw, w, l }) and weeds ({ x, y, z, h }) over an abandoned deck (ruin.js overgrow), in one mesh. */
+export function verge(mats, tufts, seed = 1) {
+  const [pu, pv, pdu, pdv] = cellRect('pool'), [gu, gv, gdu, gdv] = cellRect('grass');
+  const P = [], N = [], U = [], e = 0.004;
+  const quad = (a, b, c, d, u, v, du, dv) => {
+    for (const [q, x, y] of [[a, 0, 0], [b, 1, 0], [c, 1, 1], [a, 0, 0], [c, 1, 1], [d, 0, 1]]) { P.push(...q); N.push(0, 1, 0); U.push(u + e + x * (du - 2 * e), v + e + y * (dv - 2 * e)); }
+  };
+  mats.forEach((m, i) => {
+    const c = Math.cos(m.yaw), s = Math.sin(m.yaw), y = m.y + 0.04 + (i % 3) * 0.012;
+    const k = (x, z) => [m.x + c * x + s * z, y, m.z - s * x + c * z];
+    quad(k(-m.w / 2, -m.l / 2), k(m.w / 2, -m.l / 2), k(m.w / 2, m.l / 2), k(-m.w / 2, m.l / 2), pu, pv, pdu, pdv);
+  });
+  let r = seed >>> 0;
+  for (const t of tufts) {
+    r = (r * 1664525 + 1013904223) >>> 0;
+    const a = r / 4294967296 * 3.14, w = t.h * (0.7 + (r % 97) / 160);
+    for (const q of [a, a + 1.57]) { const x = Math.cos(q) * w, z = Math.sin(q) * w; quad([t.x - x, t.y, t.z - z], [t.x + x, t.y, t.z + z], [t.x + x, t.y + t.h, t.z + z], [t.x - x, t.y + t.h, t.z - z], gu, gv, gdu, gdv); }
+  }
+  if (!P.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+  const m = new THREE.Mesh(geo, vehicleMaterial());
+  m.receiveShadow = true;
+  m.userData.ownGeo = true;
+  return m;
+}
+
 /**
  * The road grown up round the wrecks: a ragged mat of moss under each one and tufts of grass and
  * weeds along its sides, all in one mesh. cars: [{ pos, yaw, L, W, y }] (yaw = the car's world yaw).

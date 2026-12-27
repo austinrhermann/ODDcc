@@ -13,12 +13,13 @@ import { frameAt, districtAt, RAIL_W, LANE_W, BARRIER_H, GROUND_Y, SHOULDER, BAR
 import { toonMaterial, enableCutout } from './materials.js';
 import { megaCanvas } from './megafont.js';
 import { trafficBatch, pickVehicle } from './vehicles.js';
+import { ruin } from './ruin.js';
 import { mulberry32 } from './rng.js';
 
 const GROUND_LEVEL = -14; // m: track.js's GROUND_Y, which isn't loaded yet when the constants below are made
 // how long an interchange is, short, medium and long: m along the route either side of its middle (track.js deals the
 // sizes out). A short one has only some of its kind's ramps; a long one has two sets of them, the second mirrored
-export const IX_REACH = { classic: [120, 180, 300], loops: [125, 180, 290], braid: [125, 165, 285], trench: [160, 205, 325] };
+export const IX_REACH = { classic: [120, 180, 333], loops: [125, 180, 333], braid: [125, 165, 333], trench: [230, 293, 400] };
 const SETS_APART = 0.46; // of its reach: how far out from a long one's middle each set of ramps is centred
 const CROSS_CLEAR = 4.8; // m, least height between a lone crossing and an interchange's decks it passes among
 const IX_CLEAR = 5.0; // m, least height between two decks that cross (6.5 at first; tightened so the stack feels compact)
@@ -41,7 +42,7 @@ const RUN_SKEW = 0.45; // most they lean off square (along per out)
 const RUN_LANES = { 1: 2, 2: 3, 3: 3, 4: 2, 6: 1.5, 8: 1.2, 10: 0.8, 12: 0.7, 16: 0.5 }; // how wide the repeated flyovers are, lanes: weights (some thin, some massive)
 const X_LANES = [1, 2, 3, 5, 8, 12, 16]; // the X flyovers, picked from the interchange's own seed
 const RUN_PAIR = 0.35; // chance one comes as a stacked pair, a second deck a tier up beside it
-const TRAFFIC_FILL = 0.4, TRAFFIC_MAX = 60; // share of the interchange's lanes filled with stalled cars, and the most in all
+const TRAFFIC_FILL = 0.68, TRAFFIC_MAX = 130; // share of the interchange's lanes filled with stalled cars, and the most in all
 
 // The Southfield layout, metres from the middle: x along the route, z out to its right, h above the
 // route (G: on the ground). [name, lanes, blue girders, piers, side road?, control points]
@@ -357,7 +358,7 @@ export function layoutInterchange(L, ic) {
 
 /** Would a column of radius r at (x, z) come down through the route's own deck? */
 function underRoute(L, s, x, z, r) {
-  for (let i = Math.max(0, Math.floor(s - 390)); i <= Math.min(L.n - 1, s + 390); i += 2) {
+  for (let i = Math.max(0, Math.floor(s - 470)); i <= Math.min(L.n - 1, s + 470); i += 2) {
     if (Math.abs(x - L.px[i]) > 40 || Math.abs(z - L.pz[i]) > 40) { i += 6; continue; }
     const lim = (L.lanes[i] * LANE_W) / 2 + SHOULDER + BARRIER_W + r;
     const dx = x - L.px[i], dz = z - L.pz[i];
@@ -414,12 +415,12 @@ export function deckFits(L, par, shape) {
   return true;
 }
 /** Is a column of radius r at (x, z), up to height top, in the way of a lone crossing? */
-const underCross = (L, s, x, z, r, top) => (L.crossings || []).some((c) => !c.keep && !c.entry && Math.abs(c.s - s) < 520 && (c.strip || (c.strip = strip(L, c))).y - 2 < top && onStrip(c.strip, x, z, r));
+const underCross = (L, s, x, z, r, top) => (L.crossings || []).some((c) => !c.keep && !c.entry && Math.abs(c.s - s) < 600 && (c.strip || (c.strip = strip(L, c))).y - 2 < top && onStrip(c.strip, x, z, r));
 /** Is it in the way of a neighbouring interchange's decks? */
 const underNext = (L, ic, x, z, r, top) => L.interchanges.some((o) => o !== ic && Math.abs(o.s - ic.s) < o.reach + ic.reach + 60 && (layoutInterchange(L, o), onInterchange(o, x, z, r, top)));
 
 /** The interchange's own materials and sign faces, made at boot so the warm-up compiles them. */
-export function interchangeMaterials() {
+export function interchangeMaterials(decay = 0) {
   const sign = (lines, bg, fg, w, h, seed) => {
     const R = mulberry32(seed), rand = (a, b) => a + R() * (b - a);
     const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -440,8 +441,8 @@ export function interchangeMaterials() {
     return toonMaterial({ map: t });
   };
   return {
-    blue: enableCutout(toonMaterial({ color: 0x6f93b8, side: THREE.DoubleSide })), // the painted steel girders
-    conc: toonMaterial({ color: 0xb9b2a3 }),
+    blue: enableCutout(toonMaterial({ color: 0x6f93b8, side: THREE.DoubleSide }, { decay })), // the painted steel girders
+    conc: toonMaterial({ color: 0xb9b2a3 }, { decay }),
     steel: toonMaterial({ color: 0x7d7f80 }),
     rust: toonMaterial({ color: 0x6b5446 }),
     lamp: toonMaterial({ color: 0xc9c2b0 }),
@@ -468,7 +469,7 @@ export function pieces(world, ic, g) {
   const Y = new THREE.Vector3(0, 1, 0);
 
   const deckGroup = (list) => () => {
-    const byMat = new Map();
+    const wrecks = [];
     for (const d of list) {
       const rows = [];
       let len = 0;
@@ -485,21 +486,13 @@ export function pieces(world, ic, g) {
           if (best < need) { if (sg < 0) r.barL = false; else r.barR = false; if (d.name[1] === '2') r.pos.y += 0.03; } else if (!d.gore) { d.gore = { x: (p.x + r.right.x * sg * best / 2), y: p.y, z: (p.z + r.right.z * sg * best / 2), yaw: Math.atan2(fx, fz) }; }
         }
       });
-      const mg = world.deckMeshes(rows, { road: world.crossRoad, barrier: X.barrier, side: d.girders ? M.blue : X.side, under: X.under });
-      for (const m of mg.children) {
-        (byMat.get(m.material) || (byMat.set(m.material, []), byMat.get(m.material))).push(m.geometry);
-      }
+      // broken up (ruin.js); a length only falls in where it's clear of the route, the side decks and every deck below, and not over a cut
+      const di = decks.indexOf(d);
+      d.ruin = ruin(rows, ic.seed + di * 101, (x, z, r, y) => ic.kind !== 'trench' && !underRoute(L, ic.s, x, z, r + 6) && world.clearOfPar(x, z, r + 3, ic.s) && !onInterchange(ic, x, z, r, y - 1, di) && !underNext(L, ic, x, z, r, y) && !underCross(L, ic.s, x, z, r, y), { ground: d.ground });
+      d.ruin.mats = { road: world.crossRoad, barrier: X.barrier, side: d.girders ? M.blue : X.side, under: X.under };
+      wrecks.push(d.ruin);
     }
-    // one mesh per material for the lot
-    for (const [mat, geos] of byMat) {
-      const geo = mergeGeometries(geos, false);
-      geos.forEach((q) => q.dispose());
-      const m = new THREE.Mesh(geo, mat);
-      m.userData.ownGeo = true;
-      m.castShadow = mat !== world.crossRoad;
-      m.receiveShadow = true;
-      g.add(m);
-    }
+    world.ruinMeshes(g, wrecks, null, ic.seed + decks.indexOf(list[0]) * 13);
   };
 
   // piers: round columns under a hammerhead cap, clear of every road and deck below
@@ -733,7 +726,7 @@ export function pieces(world, ic, g) {
     const T = mulberry32((ic.seed * 13 + 5) >>> 0), list = [];
     const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion();
     for (const d of decks) {
-      if (d.name === 'foot') continue; // the footbridge
+      if (d.name.startsWith('foot')) continue; // the footbridge
       for (let lane = 0; lane < d.lanes; lane++) {
         const off = -d.lanes * LANE_W / 2 + LANE_W * (lane + 0.5), back = lane < d.lanes / 2 ? 0 : Math.PI;
         let next = T.range(3, 20);
@@ -743,12 +736,14 @@ export function pieces(world, ic, g) {
           if (acc < next) continue;
           acc = 0;
           next = T.range(7, 12);
-          if (T() > TRAFFIC_FILL) { next += T.range(10, 40); continue; }
+          if (T() > TRAFFIC_FILL) { next += T.range(8, 28); continue; }
           const fx = b.x - a.x, fz = b.z - a.z, fl = Math.hypot(fx, fz) || 1, rx = -fz / fl, rz = fx / fl;
           const yaw = Math.atan2(fx, fz) + back + T.range(-0.2, 0.2), pitch = -Math.atan2(b.y - a.y, fl) * (back ? -1 : 1);
           Q.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+          const sag = d.ruin ? d.ruin.at(d.ruin.cum[i], off) : 0;
+          if (sag === null) continue; // a hole there
           const v = pickVehicle(T() < 0.12 ? 'truck' : T() < 0.6 ? 'car_sedan' : 'car_suv', T);
-          list.push([v.type, v.paint, M4.clone().compose(new THREE.Vector3(b.x + rx * off, b.y, b.z + rz * off), Q, new THREE.Vector3(1, 1, 1))]);
+          list.push([v.type, v.paint, M4.clone().compose(new THREE.Vector3(b.x + rx * off, b.y + sag, b.z + rz * off), Q, new THREE.Vector3(1, 1, 1))]);
         }
       }
     }

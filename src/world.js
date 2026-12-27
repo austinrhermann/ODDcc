@@ -10,7 +10,8 @@ import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
 import { Litter, jitter } from './litter.js';
-import { vehicleMesh, vehicleBatch, trafficBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots } from './vehicles.js';
+import { vehicleMesh, vehicleBatch, trafficBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots, verge } from './vehicles.js';
+import { ruin, debris, overgrow } from './ruin.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { roadsideMaterial, planRoadside, buildRoadside, crossingPieces, Boxes } from './roadside.js';
 import { landmarkKind, buildLandmark, buildCrossed, XT_TRIGGER, XT_SHAKE, XT_FPS, XT_TIME, XT_PACE } from './landmarks.js';
@@ -52,7 +53,9 @@ const WATER_W = 115; // flood water reaches this far either side of the route
 const WATER_CELL = 4;
 const SHORE_MIN = 14, SHORE_PER_M = 2.2, SHORE_MAX = 48; // m the flood's surface runs on past its end, sloping under the ground (more for deep water)
 const SHORE_FOAM = 16;
-const TRAFFIC_FILL = 0.55, TRAFFIC_MAX = 45; // share of a crossing's lanes filled with stalled cars, and the most on one crossing // m of foam in from the shore // m between the flood water's vertices (the PSX waves move them)
+const DRESS_FAR = 170; // m ahead that the weeds, moss mats and rubble on the abandoned roads are drawn
+const DECAY = 0.42; // how much further gone the roads and trains the courier can't ride are than his own (0 = the same)
+const TRAFFIC_FILL = 0.8, TRAFFIC_MAX = 85; // share of a crossing's lanes filled with stalled cars, and the most on one crossing // m of foam in from the shore // m between the flood water's vertices (the PSX waves move them)
 const FOAM_PILLAR = 1.3, FOAM_WRECK = 2.2; // m: foam rings round what stands in the flood
 const MOSS_BANDS = 5; // strands in hanging_moss.png
 const PALM_H = 7.8; // REF palm height at scale 1
@@ -158,21 +161,23 @@ export class World {
     // buildings hold still under the PS1 look (see toonify's still)
     const facades = ['facade_a', 'facade_b', 'facade_c'].map((k) => enableCutout(toonMaterial({ map: rep(T[k], 1, 1) }, { still: true })));
     const plain = enableCutout(toonMaterial({ map: rep(T.facade_plain, 1, 1), color: 0xc9c0ad }, { still: true }));
-    const crossRoad = (t) => enableCutout(toonMaterial({ map: rep(t, 1, 1), ...dbl }, { road: true }));
+    const crossRoad = (t) => enableCutout(toonMaterial({ map: rep(t, 1, 1), ...dbl }, { road: true, decay: DECAY }));
+    const roadside = roadsideMaterial();
     return {
       road, road2,
       barrier: toonMaterial({ map: rep(T.barrier, 1, 1), ...dbl }),
       side: toonMaterial({ map: rep(T.concrete_side, 1, 1), ...dbl }),
       under: toonMaterial({ color: 0x55524c, ...dbl }),
       // crossing highways reuse the deck look but can be seen through around the courier
-      ix: interchangeMaterials(), // the interchanges' girders, piers, lights and signs (interchange.js)
-      roadside: roadsideMaterial(), // gantries, signs, billboards, footbridges, the rail bridge (roadside.js)
+      ix: interchangeMaterials(DECAY), // the interchanges' girders, piers, lights and signs (interchange.js)
+      roadside, // gantries, signs, billboards (roadside.js)
+      old: roadsideMaterial(roadside, DECAY), // footbridges, rail bridges and trains, rubble: the same atlas, further gone
       cross: {
         roads: [crossRoad(T.road), crossRoad(T.road2)],
-        barrier: enableCutout(toonMaterial({ map: rep(T.barrier, 1, 1), ...dbl })),
-        side: enableCutout(toonMaterial({ map: rep(T.concrete_side, 1, 1), ...dbl })),
-        under: enableCutout(toonMaterial({ color: 0x55524c, ...dbl })),
-        pillar: enableCutout(toonMaterial({ map: rep(T.concrete_side, 1, 1), color: 0xcfc8b8 })),
+        barrier: enableCutout(toonMaterial({ map: rep(T.barrier, 1, 1), ...dbl }, { decay: DECAY })),
+        side: enableCutout(toonMaterial({ map: rep(T.concrete_side, 1, 1), ...dbl }, { decay: DECAY })),
+        under: enableCutout(toonMaterial({ color: 0x55524c, ...dbl }, { decay: DECAY })),
+        pillar: enableCutout(toonMaterial({ map: rep(T.concrete_side, 1, 1), color: 0xcfc8b8 }, { decay: DECAY })),
       },
       tunnel: toonMaterial({ map: rep(T.concrete_side, 1, 1), color: 0xb9b2a4, side: THREE.DoubleSide }),
       roof: toonMaterial({ map: rep(T.ground, 1, 1), side: THREE.DoubleSide }),
@@ -358,9 +363,13 @@ export class World {
       if (live && !this.crossObjs.has(c) && !built) { this.crossObjs.set(c, this.buildCrossing(c)); built = true; }
       else if (!live && this.crossObjs.has(c)) { this.disposeGroup(this.crossObjs.get(c)); this.crossObjs.delete(c); }
     }
+    // what grows and lies about on the abandoned roads is only drawn close up: further off the haze has it
+    const dress = (g, on) => { for (const m of g.children) if (m.userData.near) m.visible = on; };
+    for (const [c, g] of this.crossObjs) dress(g, c.s - s < DRESS_FAR);
+    for (const [ic, o] of this.ixObjs) dress(o.g, ic.s - ic.reach - s < DRESS_FAR - 40);
     // interchanges: a piece a frame from well ahead, gone once well behind
     for (const ic of L.interchanges || []) {
-      const live = ic.s - s < ic.reach + 300 && s - ic.s < ic.reach + 90;
+      const live = ic.s - s < ic.reach + 300 && s - ic.s < ic.reach + 45;
       let o = this.ixObjs.get(ic);
       if (live && !built && (!o || o.todo.length)) {
         if (!o) {
@@ -480,7 +489,7 @@ export class World {
    */
   deckMeshes(rows, M) {
     const top = new Buf(), bar = new Buf(), fas = new Buf(), und = new Buf();
-    const V = (R, x, dy) => [R.pos.x + R.right.x * x, R.pos.y + dy, R.pos.z + R.right.z * x];
+    const V = (R, x, dy) => [R.pos.x + R.right.x * x, R.pos.y + dy + (R.roll || 0) * x, R.pos.z + R.right.z * x];
     const UP = [0, 1, 0], DOWN = [0, -1, 0];
     const lay = rows.map((R) => {
       const w = R.half + SHOULDER;
@@ -561,6 +570,13 @@ export class World {
         fas.quad(V(A, fx(a), fy(A, a)), V(A, fx(a), -DECK_T), V(B, fx(b), fy(B, b)), V(B, fx(b), -DECK_T), nOut, null, null, WALL_UV);
       }
     }
+    // a broken end (ruin.js): the slab's raw thickness across it, and round the ends of a hole
+    rows.forEach((R, i) => {
+      const l = lay[i], next = rows[i + 1], face = (x0, x1, k) => fas.quad(V(R, x0, 0), V(R, x1, 0), V(R, x0, -DECK_T), V(R, x1, -DECK_T), [R.right.z * k, 0, -R.right.x * k], null, null, [[0, 0], [0.4, 0], [0, 0.3], [0.4, 0.3]]);
+      if (R.cap) face(l.xl - (l.barL ? BW : 0), l.xr + (l.barR ? BW : 0), R.cap);
+      if (next && !R.holeRow && next.holeRow) face(l.h0, l.h1, 1);
+      if (next && R.holeRow && !next.holeRow) face(lay[i + 1].h0, lay[i + 1].h1, -1);
+    });
     const g = new THREE.Group();
     M.road.side = THREE.DoubleSide;
     g.add(top.mesh(M.road, false), bar.mesh(M.barrier, true), fas.mesh(M.side, true), und.mesh(M.under, true));
@@ -998,19 +1014,24 @@ export class World {
     const { C, fwd, right, half, mainHalf } = cf;
     // a footbridge or the rail bridge is all roadside.js's; an ordinary overpass gets its rusted girders
     if (c.style) {
-      const m = crossingPieces(c, cf, frameAt(this.L, c.s, {}), this.mats.roadside, (x, z, r) => this.clearOfRoute(x, z, r, c.s, c));
-      if (m) g.add(m);
+      const m = crossingPieces(c, cf, frameAt(this.L, c.s, {}), this.mats.old, (x, z, r) => this.clearOfRoute(x, z, r, c.s, c));
+      if (m) { if (!c.over) m.castShadow = false; g.add(m); }
+      // weeds and moss along it, and moss hanging off its sides
+      const hw = c.style === 'foot' ? 1.6 : 4.2, rows = [-c.lenL, c.lenR].map((t) => ({ pos: C.clone().addScaledVector(fwd, t), right, half: hw, lanes: 1, s: 0 }));
+      this.growOver(g, [{ len: c.lenL + c.lenR, half: hw, ends: [], base: (d) => ({ pos: rows[0].pos.clone().addScaledVector(fwd, d), right }), at: (d) => (c.yard && c.over && Math.abs(d - c.lenL) > mainHalf + 10 ? -0.25 : c.style === 'foot' ? 0.02 : c.over && Math.abs(d - c.lenL) < mainHalf + 4 ? null : -0.08) }], c.seed, c.yard ? 0.45 : 0.8, -0.6);
       this.root.add(g);
       return g;
     }
-    const under = c.over && c.dy > 0 && crossingPieces(c, cf, frameAt(this.L, c.s, {}), this.mats.roadside);
+    const under = c.over && c.dy > 0 && crossingPieces(c, cf, frameAt(this.L, c.s, {}), this.mats.old);
     if (under) g.add(under);
     const rows = [];
     // a crossing runs dead straight, so a row every 12 m draws it as well as one every 4 did, for a third of the triangles
     const n = Math.max(2, Math.ceil((c.lenL + c.lenR) / CROSS_ROW));
     for (let k = 0; k <= n; k++) { const t = -c.lenL + ((c.lenL + c.lenR) * k) / n; rows.push({ pos: C.clone().addScaledVector(fwd, t), right, half, lanes: c.lanes, s: t + 500, H: BARRIER_H }); }
     const X = this.mats.cross;
-    g.add(this.deckMeshes(rows, { road: this.crossRoad, barrier: X.barrier, side: X.side, under: X.under }));
+    // broken up (ruin.js): what falls in is well out from the route, with nothing under it
+    const wreck = ruin(rows, c.seed, (x, z, r) => this.clearOfRoute(x, z, r, c.s, c));
+    this.ruinMeshes(g, [wreck], { road: this.crossRoad, barrier: X.barrier, side: X.side, under: X.under }, c.seed);
 
     // pillars down to the ground (or into the flood), clear of the route's deck
     const yaw = c.ang;
@@ -1051,9 +1072,12 @@ export class World {
     for (let lane = 0; lane < c.lanes; lane++) {
       const ax = -half + LANE_W * (lane + 0.5), dir = lane < c.lanes / 2 ? 1 : -1;
       for (let t = -c.lenL + tr.range(4, 20); t < c.lenR - 6 && traffic.length < TRAFFIC_MAX; t += tr.range(6.5, 11)) {
-        if (tr() > TRAFFIC_FILL) { t += tr.range(5, 30); continue; } // a gap in the queue
+        if (tr() > TRAFFIC_FILL) { t += tr.range(5, 22); continue; } // a gap in the queue
         if (Math.abs(t) < mainHalf + 3 && !c.over) continue; // (not under the route's own deck)
-        const p = C.clone().addScaledVector(fwd, t).addScaledVector(right, ax + tr.range(-0.5, 0.5));
+        const x = ax + tr.range(-0.5, 0.5), sag = wreck.at(t + c.lenL, x);
+        if (sag === null) continue; // a hole there
+        const p = C.clone().addScaledVector(fwd, t).addScaledVector(right, x);
+        p.y += sag;
         const v = pickVehicle(tr() < 0.12 ? 'truck' : tr() < 0.6 ? 'car_sedan' : 'car_suv', tr);
         traffic.push([v.type, v.paint, mat4(p, yaw + (dir > 0 ? 0 : Math.PI) + tr.range(-0.25, 0.25), 1)]);
       }
@@ -1061,7 +1085,10 @@ export class World {
     for (let i = rng.int(1, 3); i > 0; i--) {
       const t = (rng.chance(0.5) ? -1 : 1) * rng.range(mainHalf + 10, 70);
       if (t < -c.lenL + 6 || t > c.lenR - 6) continue;
-      const p = C.clone().addScaledVector(fwd, t).addScaledVector(right, rng.range(-half + 1.2, half - 1.2));
+      const x = rng.range(-half + 1.2, half - 1.2), sag = wreck.at(t + c.lenL, x);
+      if (sag === null) continue;
+      const p = C.clone().addScaledVector(fwd, t).addScaledVector(right, x);
+      p.y += sag;
       const v = pickVehicle(rng.chance(0.7) ? 'car_sedan' : 'car_suv', rng), yw = yaw + (rng.chance(0.5) ? 0 : Math.PI) + rng.range(-0.5, 0.5);
       cars.push([v.type, v.paint, mat4(p, yw, 1)]);
       grown.push(this.grownAt(v, p, yw));
@@ -1083,6 +1110,43 @@ export class World {
     this.addMoss(g, moss);
     this.root.add(g);
     return g;
+  }
+
+  /** The decks of ruin() results, one mesh a material, with their rebar and rubble, and what grows on them. */
+  ruinMeshes(g, list, mats, seed) {
+    const byMat = new Map(), B = new Boxes();
+    list.forEach((q, i) => {
+      for (const rows of q.runs) for (const m of this.deckMeshes(rows, q.mats || mats).children) (byMat.get(m.material) || (byMat.set(m.material, []), byMat.get(m.material))).push(m.geometry);
+      debris(B, q, seed + i * 31);
+    });
+    for (const [mat, geos] of byMat) {
+      const geo = mergeGeometries(geos, false);
+      geos.forEach((k) => k.dispose());
+      const m = new THREE.Mesh(geo, mat);
+      m.userData.ownGeo = true;
+      m.castShadow = mat === this.mats.cross.under; // one side of the slab is shadow enough
+      m.receiveShadow = true;
+      g.add(m);
+    }
+    const junk = B.mesh(this.mats.old);
+    if (junk) { junk.castShadow = false; junk.userData.near = true; g.add(junk); }
+    this.growOver(g, list, seed);
+  }
+
+  /** Moss mats, weeds and hanging moss over abandoned decks: two draws for the lot, without shadows. */
+  growOver(g, list, seed, thick = 1, H = null) {
+    const rng = mulberry32((seed * 7 + 1) >>> 0), mats = [], tufts = [], vines = [];
+    list.forEach((q, i) => {
+      const o = overgrow(q, seed + i * 17, thick);
+      mats.push(...o.mats); tufts.push(...o.tufts);
+      for (const w of o.vines) vines.push(this.mossMatrix(w.pos, w.right, w.side, q.half, H ?? (w.bar ? BARRIER_H : 0), rng));
+    });
+    const v = verge(mats, tufts, seed);
+    if (v) { v.userData.near = true; g.add(v); }
+    if (!vines.length) return;
+    const moss = [...Array(MOSS_BANDS)].map(() => []);
+    moss[rng.int(0, MOSS_BANDS - 1)] = vines; // one of the painted strands to a lot
+    this.addMoss(g, moss, false);
   }
 
   /** Has the route's barrier on this side fallen away at s, beside a lower side deck? */
@@ -1147,7 +1211,7 @@ export class World {
       if (dx * dx + dz * dz < reach * reach && onInterchange(ic, x, z, r)) return true;
     }
     for (const c of this.L.crossings) {
-      if (c === skip) continue;
+      if (c === skip || (skip?.yard && c.yard)) continue; // (a yard's lines are laid clear of each other's columns)
       const cf = c.frame || (c.frame = this.crossingFrame(c));
       const dx = x - cf.C.x, dz = z - cf.C.z;
       // judged by real distance, not by s: a crossing road runs up to 260 m out to each side, so one
@@ -1628,12 +1692,12 @@ export class World {
     return new THREE.Matrix4().compose(p, q, new THREE.Vector3(rng.range(1.6, 3.2), rng.range(3, 9), 1));
   }
 
-  addMoss(group, bands) {
+  addMoss(group, bands, shadow = true) {
     bands.forEach((list, b) => {
       if (!list.length) return;
       const im = new THREE.InstancedMesh(this.mossGeos[b], this.mats.moss, list.length);
       list.forEach((m, i) => im.setMatrixAt(i, m));
-      im.castShadow = true;
+      im.castShadow = shadow;
       im.computeBoundingSphere();
       group.add(im);
     });
