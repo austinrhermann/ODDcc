@@ -81,7 +81,6 @@ const ATTACK_GAP = 0.75; // the route's droneEvery is scaled by this: attacks co
 const MAX_FX = 320;
 const BIKE_BLAST = 0.4; // a bike's fireball against a drone's: small enough to see the rider thrown out of it
 const BIKE_FLASH = 0.62; // ...and how many flames it has, how long they last and how high they climb, against it
-const POP_EVERY = [1.1, 2], POP = 0.24, POP_UP = 7; // s between the burning bike's later pops, their fireball's size, m/s they toss the rider
 const SPARK_MAX = 1200; // sparks in the air at once (one draw call for all of them)
 const SPARK_SIZE = 0.035; // m across, a hit's spark (a scrape's is the same)
 const SPARK_FPV = 0.55; // seen first-person they burst 1.7 m from the eye: this share of SPARK_SIZE
@@ -548,7 +547,7 @@ export class Drones {
       }
       return true;
     });
-    this.updateBikeFires(dt, events);
+    this.updateBikeFires(dt);
     this.updateFx(dt);
   }
 
@@ -1184,7 +1183,7 @@ export class Drones {
     const R = this.rng, c = P.root.position.clone();
     c.y += 0.4;
     this.explode(c, floorY, BIKE_BLAST);
-    this.bikeFires.push({ P, pos: c.clone().setY(floorY), floorY, t: 0, emit: 0, pop: R.range(...POP_EVERY) + 0.6 });
+    this.bikeFires.push({ P, pos: c.clone().setY(floorY), floorY, t: 0, emit: 0 });
     for (const o of P.bikeParts()) {
       if (!o.visible && !P.bikeGone) continue; // (a box a thief took)
       if (o.parent === P.pkg && !P.hasPackage) continue;
@@ -1202,8 +1201,8 @@ export class Drones {
     }
   }
 
-  /** A blown-up bike burns, and now and then something else in it goes off, for as long as its rider is down. */
-  updateBikeFires(dt, events) {
+  /** A blown-up bike burns on (one explosion, the owner's call) for as long as its rider is down. */
+  updateBikeFires(dt) {
     const R = this.rng;
     this.bikeFires = this.bikeFires.filter((f) => {
       if (!f.P.falling) return false;
@@ -1213,13 +1212,6 @@ export class Drones {
         const p = f.pos.clone().add(new THREE.Vector3(R.range(-0.8, 0.8), 0.4, R.range(-0.8, 0.8)));
         this.sprite(p, { tex: 'flame', color: R.pick([FX.yellow, FX.orange, FX.orange]), size: [R.range(1.4, 2), 0.4], max: 0.5, vel: [0, 2.8, 0] });
         if (R.chance(0.12)) this.sprite(p, { tex: 'puff', color: FX.smoke, size: [0.8, 2.4], max: 1.4, vel: [R.range(-0.6, 0.6), 3.4, R.range(-0.6, 0.6)], drag: 0.3, opacity: 0.4, fadeIn: 0.15 });
-      }
-      if ((f.pop -= dt) <= 0) {
-        f.pop = R.range(...POP_EVERY);
-        const at = f.pos.clone().add(new THREE.Vector3(R.range(-1, 1), 0.4, R.range(-1, 1)));
-        this.explode(at, f.floorY, POP);
-        f.P.doll?.kick(new THREE.Vector3(R.range(-1, 1), POP_UP * R.range(0.7, 1.1), R.range(-1, 1)), R.range(3, 7) * (R.chance(0.5) ? 1 : -1), 2);
-        if (!f.P.remote) events.push({ type: 'pop', pos: at });
       }
       return true;
     });

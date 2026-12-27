@@ -156,8 +156,8 @@ const TALL_LIFT = 0.17, TALL_BACK = -0.09, TALL_LEAN = -0.34; // m the hips go o
 const FLAIL_HZ = 1.9 * RIDER_PACE; // arm swings a second
 // Off the edge or down a hole: the bike drops all the way to whatever is below, the rider limp (ragdoll.js), then blows
 // up there (drones.bikeBlast throws its parts about) and flings the rider. From DEATH_T s after it began any fresh press puts them back on the road (a bot goes
-// at once); till then the wreck burns and pops on under them
-const DEATH_T = 2.5; // s (the owner's number)
+// at once); till then the wreck burns on beside them
+const DEATH_T = 2; // s (the owner's number)
 const BOOM_MIN = 0.6; // s of the explosion seen at least, after a longer drop
 const FALL_MAX = 4; // s it falls at most
 const FALL_OUT = 5; // m past the barrier it drifts at most, so it comes down clear of the buildings

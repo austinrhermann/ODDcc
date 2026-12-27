@@ -771,7 +771,6 @@ export class Sfx {
         this.airLast = 0;
         break;
       case 'fall': this.play('fall', { gain: MIX.fall, send: 0.3 }); break;
-      case 'pop': { const a = this.at(ev.pos); this.play('boom', { gain: MIX.boom * a.gain * 0.55, pan: a.pan, rate: v() * 1.5, send: 0.3 }); break; }
       case 'explode': { const a = this.at(ev.pos); this.play('boom', { gain: MIX.boom * a.gain, pan: a.pan, rate: v() * 1.1, send: 0.35 }); this.play('bashHeavy', { gain: MIX.bash * HIT_LOUD, rate: 0.7 * v(), send: 0.3 }); break; }
       case 'respawn': this.play('respawn', { gain: MIX.fall * 0.8, send: 0.2 }); break;
       case 'shift': this.play('shift', { gain: MIX.shift, rate: v(), send: 0 }); break;
