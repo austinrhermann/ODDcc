@@ -571,6 +571,7 @@ function step(dt) {
       case 'bump': rig.shake = Math.max(rig.shake, 0.35); drones.impactFx(player, -Math.sign(player.kick), 0.6); break;
       case 'roof': rig.shake = Math.max(rig.shake, 0.3); break; // off the top of a wreck
       case 'fall': rig.shake = 0.5; break;
+      case 'explode': rig.shake = 1; drones.bikeBlast(player, ev.floor); break;
       case 'latched': rig.shake = Math.max(rig.shake, 0.35); break;
       case 'tug': rig.shake = Math.max(rig.shake, 0.25); break;
       case 'stolen': rig.shake = 0.5; break;

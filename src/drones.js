@@ -79,6 +79,7 @@ const BOT_THIEF_FIRST = [95, 190]; // s into a race before a bot's first thief
 const BOT_THIEF_EVERY = [167, 283]; // s between thieves after a bot's
 const ATTACK_GAP = 0.75; // the route's droneEvery is scaled by this: attacks come more often
 const MAX_FX = 320;
+const BIKE_BLAST = 0.5; // a bike's fireball against a drone's: small enough to see the rider thrown out of it
 const SPARK_MAX = 1200; // sparks in the air at once (one draw call for all of them)
 const SPARK_SIZE = 0.035; // m across, a hit's spark (a scrape's is the same)
 const SPARK_FPV = 0.55; // seen first-person they burst 1.7 m from the eye: this share of SPARK_SIZE
@@ -1140,20 +1141,21 @@ export class Drones {
   }
 
   // ---------------- explosion + particles ----------------
-  explode(pos, floorY) {
+  /** k: how big the fireball is (the wreckage flies as far). */
+  explode(pos, floorY, k = 1) {
     const R = this.rng;
     const at = (dx, dy, dz) => new THREE.Vector3(pos.x + dx, pos.y + dy, pos.z + dz);
-    this.sprite(at(0, 1.6, 0), { tex: 'puff', color: FX.flash, size: [3, 15], max: 0.38 });
+    this.sprite(at(0, 1.6, 0), { tex: 'puff', color: FX.flash, size: [3 * k, 15 * k], max: 0.38 });
     for (let i = 0; i < 18; i++) {
       this.sprite(at(R.range(-1.8, 1.8), R.range(0.6, 3.2), R.range(-1.8, 1.8)), {
-        tex: 'flame', color: R.pick([FX.yellow, FX.orange, FX.orange, FX.acid]), size: [2.4, R.range(7, 12)], max: R.range(0.9, 1.6),
+        tex: 'flame', color: R.pick([FX.yellow, FX.orange, FX.orange, FX.acid]), size: [2.4 * k, R.range(7, 12) * k], max: R.range(0.9, 1.6),
         vel: [R.range(-5, 5), R.range(3, 9), R.range(-5, 5)], drag: 2.2,
       });
     }
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 16 * k; i++) {
       this.sprite(at(R.range(-2.2, 2.2), R.range(1, 3.2), R.range(-2.2, 2.2)), {
-        tex: 'puff', color: R.chance(0.65) ? FX.smoke : FX.smoke2, size: [3, R.range(9, 14)], max: R.range(2.4, 3.8),
-        vel: [R.range(-3, 3), R.range(2, 6), R.range(-3, 3)], drag: 0.7, opacity: 0.9, fadeIn: 0.12,
+        tex: 'puff', color: R.chance(0.65) ? FX.smoke : FX.smoke2, size: [3 * k, R.range(9, 14) * k], max: R.range(2.4, 3.8),
+        vel: [R.range(-3, 3), R.range(2, 6), R.range(-3, 3)], drag: 0.7, opacity: 0.9 * Math.sqrt(k), fadeIn: 0.12,
       });
     }
     // shockwave across the deck
@@ -1169,6 +1171,28 @@ export class Drones {
       m.castShadow = true;
       const a = R.range(0, Math.PI * 2), sp = R.range(5, 14);
       this.addFx({ obj: m, vel: new THREE.Vector3(Math.cos(a) * sp, R.range(5, 14), Math.sin(a) * sp), gravity: 26, floor: floorY + 0.08, spin: R.range(4, 12), max: R.range(5, 7), shrink: true });
+    }
+  }
+
+  /** A rider's bike blown up at the bottom of a fall: the crashing drone's explosion, with the bike's own parts flung about. */
+  bikeBlast(P, floorY) {
+    const R = this.rng, c = P.root.position.clone();
+    c.y += 0.4;
+    this.explode(c, floorY, BIKE_BLAST);
+    for (const o of P.bikeParts()) {
+      if (!o.visible && !P.bikeGone) continue; // (a box a thief took)
+      if (o.parent === P.pkg && !P.hasPackage) continue;
+      const g = o.geometry;
+      if (!g.boundingBox) g.computeBoundingBox();
+      // each part turns about its own middle
+      const mid = g.boundingBox.getCenter(new THREE.Vector3()), part = new THREE.Group(), m = o.clone(false);
+      m.visible = true;
+      o.matrixWorld.decompose(part.position, part.quaternion, part.scale);
+      part.position.copy(mid).applyMatrix4(o.matrixWorld);
+      m.position.copy(mid).negate(); m.quaternion.identity(); m.scale.setScalar(1);
+      part.add(m);
+      const a = R.range(0, Math.PI * 2), sp = R.range(3, 11);
+      this.addFx({ obj: part, vel: new THREE.Vector3(Math.cos(a) * sp, R.range(8, 19), Math.sin(a) * sp), gravity: 26, floor: floorY + 0.25, spin: R.range(5, 14), max: R.range(3.5, 5), shrink: true });
     }
   }
 

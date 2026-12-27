@@ -207,13 +207,19 @@ export class Race {
     b.vy = 0;
     b.boosting = !!n.bo;
     b.rev = n.rv || 0;
-    b.pkg.visible = n.pk !== 0; // their package, unless a thief took it
+    b.hasPackage = n.pk !== 0;
+    b.pkg.visible = b.hasPackage && !b.bikeGone; // their package, unless a thief took it
     b.falling = n.fl ? (b.falling || { t: 0 }) : null;
     b.invuln = 0;
     g.xd = n.xd;
     const F = frameAt(this.L, b.s, b.F);
     b.pose(dt, F);
     if (n.fl) b.root.rotation.x = n.rx;
+    if (n.fl === 2) {
+      // their bike has blown up below: its parts fly here too, and the rider tumbles on alone
+      if (!b.bikeGone) { b.root.updateMatrixWorld(true); if (Math.abs(b.s - (this.localS ?? b.s)) < 220) this.drones.bikeBlast(b, b.root.position.y); b.wreckBike(true); }
+      b.tumble(n.rx);
+    } else if (b.bikeGone) b.wreckBike(false);
     b.trackExhaust();
     b.root.visible = Math.abs(b.s - (this.localS ?? b.s)) < 220;
     if (b.boosting && b.root.visible && dt > 0) this.drones.exhaust(b.exhaustPos, F.fwd, b.v, dt, `ex${b.root.id}`);
@@ -238,7 +244,8 @@ export class Race {
   report(P, xd) {
     return {
       t: 'st', s: r2(P.s), x: r2(P.x), y: r2(P.yAir + (P.deckY || 0)), v: r2(P.v), xd: r2(xd), sv: r2(P.steerVis),
-      wh: r2(P.wheelie), cr: r2(P.crashT), fl: P.falling ? 1 : 0, rx: r2(P.root.rotation.x), bo: P.boosting ? 1 : 0,
+      wh: r2(P.wheelie), cr: r2(P.crashT), fl: P.falling ? (P.falling.boom !== undefined ? 2 : 1) : 0, // (2: blown up, the rider thrown)
+      rx: r2(P.root.rotation.x), bo: P.boosting ? 1 : 0,
       pk: P.hasPackage ? 1 : 0, kk: r2(P.kick || 0), // the sideways shove, so the others see the rider thrown by it
       rv: P.rev ? 1 : 0, // revving on the line, so the others hear it
     };
@@ -255,6 +262,7 @@ export class Race {
     b.update(dt, inp, this.drones.debrisHazards);
     // its knocks throw sparks too, where they can be seen
     if (b.root.visible) for (const ev of b.events) if (ev.type === 'crash' || ev.type === 'bump') this.drones.impactFx(b, -Math.sign(b.kick), ev.type === 'crash' ? 1 : 0.6);
+      else if (ev.type === 'explode') this.drones.bikeBlast(b, ev.floor);
     b.events.length = 0;
     b.root.visible = Math.abs(b.s - (this.localS ?? b.s)) < 220;
     if (b.boosting && b.root.visible && dt > 0) this.drones.exhaust(b.exhaustPos, b.F.fwd, b.v, dt, `ex${b.root.id}`);

@@ -14,6 +14,8 @@ const BOIL = 8; // times a second the chalk lines are redrawn, wobbling like han
 const CHALK = '#f2efe6';
 // the turn arrow: [least total turn (rad) for this level, the angle its arrow bends through]
 const TURN_LEVELS = [[0, 0], [0.12, 0.35], [0.45, 0.75], [0.95, Math.PI / 2], [1.85, 2.2], [2.6, Math.PI * 0.94]];
+// ...and its colour by how hard the bend is: green straight on, yellow for a slight one, orange, bright red for a hard one (a tight one counts a level harder)
+const TURN_COLORS = ['#35e04a', '#d4e21c', '#d4e21c', '#ff9a1f', '#ff2418', '#ff2418'];
 const MAP_SCALE = 5; // px per m on the GPS map (was 0.9, 1.25, then 2.5): a four-lane road is ~80 px wide
 const MAP_AT = 0.8; // how far down the map the courier sits (0 top, 1 bottom), leaving the most room ahead
 const MAP_AHEAD = 60, MAP_BEHIND = 15;
@@ -165,7 +167,7 @@ export class Hud {
     return true;
   }
 
-  /** One arrow frame, drawn once into its own little canvas: the REF ui_arrow's yellow brush stroke. */
+  /** One arrow frame, drawn once into its own little canvas: the REF ui_arrow's brush stroke, coloured by the bend (TURN_COLORS). */
   paintArrow(c, f, key) {
     c = c || document.createElement('canvas');
     c.width = 120; c.height = 96;
@@ -196,9 +198,10 @@ export class Hud {
     const ph = (seed % 1000) / 159;
     const wob = (px, py, o) => Math.sin((px + py) * 0.11 + ph + o) * 0.9; // a slow waver, not jitter
     const P = (px, py) => [ox + px * k * (f.dir > 0 ? -1 : 1) + wob(px, py, 0), oy + py * k + wob(px, py, 2)];
-    g.strokeStyle = YELLOW;
+    const col = TURN_COLORS[Math.min(TURN_COLORS.length - 1, f.level + (f.tight && f.level > 1 ? 1 : 0))];
+    g.strokeStyle = col;
     g.lineCap = g.lineJoin = 'round';
-    g.shadowColor = YELLOW;
+    g.shadowColor = col;
     g.shadowBlur = 8; // phosphor glow
     g.lineWidth = 6.5;
     g.beginPath();

@@ -260,6 +260,7 @@ export class World {
   setLevel(L) {
     this.clear();
     this.L = L;
+    L.blockAt = (x, z) => this.blockAt(x, z); // (player.js falls ask it)
     this.roadMat = L.level % 2 ? this.mats.road : this.mats.road2;
     this.crossRoad = this.mats.cross.roads[L.level % 2];
     this.hazardObjs = [];
@@ -1331,6 +1332,15 @@ export class World {
     }
   }
 
+  /** The city block standing at (x, z), if any: what a rider falling off the freeway comes down on or against. */
+  blockAt(x, z, pad = 0.6) {
+    for (const c of this.chunks.values()) for (const b of c.group.userData.blocks || []) {
+      const dx = x - b.x, dz = z - b.z;
+      if (Math.abs(dx * b.sn + dz * b.cs) < b.w + pad && Math.abs(dz * b.sn - dx * b.cs) < b.d + pad) return b;
+    }
+    return null;
+  }
+
   // ---------------- city blocks ----------------
   buildCity(group, s0, s1, rng, foot) {
     const L = this.L;
@@ -1364,6 +1374,7 @@ export class World {
           const h = rr.range(...row.h);
           const yaw = F.heading + rr.range(-0.12, 0.12);
           const mat = buckets[rr.pick(row.mats)];
+          (group.userData.blocks ||= []).push({ x: p.x, z: p.z, sn: Math.sin(yaw), cs: Math.cos(yaw), w: w / 2, d: d / 2, top: GROUND_Y + h }); // (for a rider falling among them)
           const mark = L.extras !== false && landmarkKind(lr, !!row.tower);
           if (mark && this.clearOfRoute(p.x, p.z, r * 1.35, sc)) {
             const out = p.clone().sub(F.pos).setY(0).normalize();

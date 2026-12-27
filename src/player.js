@@ -146,9 +146,23 @@ const SHIFT_POSE_T = SHIFT_T / RIDER_PACE; // s the rider's throw-back on a gear
 const STAND_AFTER = 0.12;
 const STAND_STRAIGHT = 0.96; // share of the legs' full length from hip to peg standing up: almost straight
 const STAND_LEAN = -0.22; // (negative: the chest comes up, standing tall)
-const WINDMILL = 1.1;
+const WINDMILL = 2.2; // (1.1 till they stood up over the bars: that pose holds on to them)
 const WINDMILL_K = 0.3; // share of a full flail on a long flight
+// ...and once the flight has lasted TALL_AFTER s they stand right up over the bars (the owner's motocross photo):
+// legs all but straight, hips over the pegs, chest up, arms reaching down to the grips, eyes ahead
+const TALL_AFTER = 0.4, TALL_IN = 5; // s, 1/s it eases in at
+const TALL_LIFT = 0.17, TALL_BACK = -0.09, TALL_LEAN = -0.34; // m the hips go on up and (negative: forward, over the pegs and clear of the boxes) back, rad the chest comes up
 const FLAIL_HZ = 1.9 * RIDER_PACE; // arm swings a second
+const FLAIL_FALL = 2.4; // times faster on the way down
+// Off the edge or down a hole: the bike drops all the way to whatever is below, the rider flailing, then blows up
+// there (drones.bikeBlast throws its parts about) and flings the rider, BOOM_T s before they're back on the road
+const BOOM_T = 1.6;
+const FALL_MAX = 4; // s it falls at most
+const FALL_OUT = 5; // m past the barrier it drifts at most, so it comes down clear of the buildings
+const FALL_DRAG = 0.06; // share of its speed down the road left after a second
+const THROW_UP = 19, THROW_ON = 7, THROW_OUT = 2.5; // m/s the blast throws the rider up, on down the road and outward
+const THROW_SPIN = 6.5; // rad/s they tumble
+const RIDER_MID = 1.05; // m from the tyres to the rider's middle, which they tumble about
 const SHIFT_DIP = 0.108; // rad the front kicks up
 const TUCK = 0.08; // rad the rider folds down over the tank at top speed (more boosting; was 0.16)
 const UPRIGHT = 0.45; // rad the rider sits up from the REF frame's crouch (~65° off upright), to about 45° at speed
@@ -486,6 +500,7 @@ export class Player {
     this.hazardIdx = 0;
     this.scrape = 0;
     this.falling = null;
+    this.wreckBike(false);
     this.deck = null; // the shortcut deck being ridden, or null on the freeway
     this.deckY = 0; // its height above the freeway
     this.hop = null; // the jump across to it
@@ -945,6 +960,7 @@ export class Player {
 
   fall(src, side) {
     this.falling = { t: 0, src, side };
+    this.boosting = false;
     this.wheelie = this.wheelieV = 0;
     this.skid.rear = this.skid.front = 0;
     this.vy = 0;
@@ -952,20 +968,96 @@ export class Player {
   }
 
   updateFall(dt, F) {
-    const f = this.falling;
+    const f = this.falling, L = this.L, s0 = this.s, x0 = this.x;
     f.t += dt;
-    this.v *= Math.pow(0.35, dt);
+    if (f.boom === undefined) {
+      this.v *= Math.pow(FALL_DRAG, dt);
+      // (down a hole it stays inside it, or it would end up under the road)
+      if (f.src.s1 !== undefined && f.src.xc !== undefined) this.v = Math.min(this.v, Math.max(0, (f.src.s1 - 1.5 - this.s) * 5));
+    }
     this.s += this.v * dt;
     this.x += (f.vx ?? f.side * 2.5) * dt;
+    if (f.side) {
+      const out = F.half + SHOULDER + BARRIER_W + FALL_OUT, lim = Math.max(out, f.out ?? (f.out = Math.abs(this.x))); // (already further out: no further)
+      this.x = THREE.MathUtils.clamp(this.x, -lim, lim);
+    }
     this.vy -= G * dt;
     this.yAir += this.vy * dt;
-    const fr = frameAt(this.L, this.s, this.F);
-    // land on the ground (or the water) below instead of sinking through it
-    const floor = Math.max(GROUND_Y + 0.3, waterAt(this.L, this.s) ?? -1e9) - fr.pos.y;
-    if (this.yAir < floor) { this.yAir = floor; this.vy = 0; this.v *= Math.pow(0.02, dt); }
+    let fr = frameAt(L, this.s, this.F);
+    // up against a building: down its wall instead of through it (its roof is floorBelow's)
+    const block = L.blockAt?.(fr.pos.x + fr.right.x * this.x, fr.pos.z + fr.right.z * this.x);
+    if (block && fr.pos.y + this.yAir < block.top - 1) {
+      this.s = s0; this.x = x0 - (f.walled ? Math.sign(x0) * 12 * dt : 0); // (already inside it: back out toward the road)
+      this.v = f.vx = 0;
+      f.walled = true;
+      fr = frameAt(L, this.s, this.F);
+    } else f.walled = false;
+    const floor = this.floorBelow(fr) - fr.pos.y;
+    if (f.boom === undefined) {
+      if (this.yAir <= floor || f.t > FALL_MAX) {
+        this.yAir = Math.max(this.yAir, floor);
+        this.pose(0, fr);
+        this.root.updateMatrixWorld(true);
+        this.emit('explode', { pos: this.root.position.clone(), floor: fr.pos.y + floor }); // (the bike is still whole here: its parts are taken from where they are)
+        f.boom = 0;
+        f.rx = this.root.rotation.x;
+        this.vy = THROW_UP;
+        this.v = THROW_ON;
+        f.vx = f.side * THROW_OUT;
+        this.wreckBike(true);
+      }
+    } else {
+      f.boom += dt;
+      if (this.yAir < floor && this.vy < 0) {
+        // down again: a bounce, then they slide to a stop
+        this.yAir = floor;
+        this.vy *= -0.3;
+        this.v *= 0.5; f.vx *= 0.5; f.spin = (f.spin ?? 1) * 0.35;
+      }
+      f.rx += THROW_SPIN * (f.spin ?? 1) * dt;
+      if (f.boom > BOOM_T) { this.respawn(); return; }
+    }
     this.pose(dt, fr);
-    this.root.rotation.x = Math.min(1.2, f.t * 1.6);
-    if (f.t > 1.25) this.respawn();
+    if (f.boom === undefined) this.root.rotation.x = Math.min(1.2, f.t * 1.6);
+    else this.tumble(f.rx);
+  }
+
+  /** The height of what's under the bike in a fall: the ground, the water, a roof, or a road or rail line passing below. */
+  floorBelow(fr) {
+    const L = this.L, px = fr.pos.x + fr.right.x * this.x, pz = fr.pos.z + fr.right.z * this.x, y = fr.pos.y + this.yAir;
+    const block = L.blockAt?.(px, pz);
+    let floor = Math.max(GROUND_Y + 0.3, waterAt(L, this.s) ?? -1e9, block && block.top < y + 1.5 ? block.top : -1e9);
+    for (const c of L.crossings) {
+      if (c.over || Math.abs(c.s - this.s) > 60) continue;
+      const C = frameAt(L, c.s, this.Fc || (this.Fc = {})), sn = Math.sin(c.ang), cs = Math.cos(c.ang), off = c.off || 0;
+      const dx = px - C.pos.x - C.right.x * off, dz = pz - C.pos.z - C.right.z * off;
+      if (Math.abs(dz * sn - dx * cs) < c.lanes * LANE_W / 2 + SHOULDER && C.pos.y + c.dy < y + 1.5) floor = Math.max(floor, C.pos.y + c.dy);
+    }
+    return floor;
+  }
+
+  /** The rider alone, thrown by the blast: turned rx about their own middle. */
+  tumble(rx) {
+    this.root.rotation.x = rx;
+    _v.set(0, RIDER_MID, 0).applyQuaternion(_q.setFromEuler(this.root.rotation));
+    this.root.position.sub(_v).y += RIDER_MID;
+  }
+
+  /** The bike's own parts (and the boxes on it), in place: what the blast throws about. */
+  bikeParts() {
+    const out = [];
+    this.model.traverse((o) => { if (o.isMesh && !o.isSkinnedMesh) out.push(o); });
+    return out;
+  }
+
+  /** Blown up (the rider flies on without it), or whole again. */
+  wreckBike(gone) {
+    if (!!this.bikeGone === gone) return;
+    this.bikeGone = gone;
+    for (const o of this.bikeParts()) if (o.parent !== this.pkg) o.visible = !gone;
+    this.pkg.visible = !gone && this.hasPackage;
+    this.tailGlow.visible = !gone;
+    this.headGlow.visible = !gone;
   }
 
   respawn() {
@@ -973,6 +1065,7 @@ export class Player {
     if (this.rx) this.rx.flail = 0; // back on the bike, hands on the grips
     const src = this.falling.src;
     this.falling = null;
+    this.wreckBike(false);
     this.deck = this.hop = null;
     this.deckOff = undefined;
     this.deckY = 0;
@@ -1281,7 +1374,7 @@ export class Player {
    * the longer the flight), flailing off an edge, and the springs the knocks in react() set going.
    */
   sprung(dt, air) {
-    const R = this.rx || (this.rx = { pitch: 0, pitchV: 0, lat: 0, latV: 0, drop: 0, dropV: 0, stand: 0, flail: 0, airT: 0, clock: 0, wasAir: false, hit: 0, hitSide: 1, hitK: 0, kick: 0, brace: 0 });
+    const R = this.rx || (this.rx = { pitch: 0, pitchV: 0, lat: 0, latV: 0, drop: 0, dropV: 0, stand: 0, tall: 0, flail: 0, airT: 0, clock: 0, wasAir: false, hit: 0, hitSide: 1, hitK: 0, kick: 0, brace: 0 });
     if (!(dt > 0)) return;
     // shoved sideways (by anything: a wreck, another bike, the rival): the kick jumps
     const kick = this.kick || 0;
@@ -1309,10 +1402,12 @@ export class Player {
     R.wasFall = !!this.falling;
     const standTo = flying && R.airT > STAND_AFTER ? 1 : 0;
     R.stand += (standTo - R.stand) * Math.min(1, dt * (standTo ? 9 : 14) * RIDER_PACE);
+    const tallTo = flying && R.airT > TALL_AFTER ? 1 : 0;
+    R.tall += (tallTo - R.tall) * Math.min(1, dt * (tallTo ? TALL_IN : 14 * RIDER_PACE));
     const flailTo = this.falling ? 1 : flying && R.airT > WINDMILL ? WINDMILL_K : 0;
     // (a fall starts the arms going at once; letting go of the flail is slow)
     R.flail += (flailTo - R.flail) * Math.min(1, dt * (flailTo > R.flail ? (this.falling ? 30 : 8) : 5 * RIDER_PACE));
-    R.clock += dt;
+    R.clock += dt * (this.falling ? FLAIL_FALL : 1);
     // the springs (in small steps, so a slow frame can't blow them up)
     const k = REACT_HZ, c = 2 * REACT_DAMP * k;
     for (let t = dt; t > 0; t -= 1 / 120) {
@@ -1359,16 +1454,16 @@ export class Player {
       const shift = this.shiftPose > 0 ? Math.sin(Math.PI * this.shiftPose / SHIFT_POSE_T) : 0;
       const throwBack = shift * SHIFT_BACK + (this.boostLean || 0);
       const tuck = (TUCK * speedK - R.brace * BRAKE_BACK - throwBack
-        + R.stand * STAND_LEAN + R.pitch - R.flail * 0.35) * own;
+        + R.stand * STAND_LEAN + R.tall * TALL_LEAN + R.pitch - R.flail * 0.35) * own;
       const body = (roll * BODY_IN + R.lat) * own;
       // a shove: an envelope that rises and falls over HIT_T, on the side the rider trails
       const hitE = R.hit > 0 ? Math.sin(Math.PI * (1 - R.hit)) * R.hitK * own : 0;
       H = this.held = {
         own, L, aL: Math.abs(L), tuck, body,
         // ...up off the seat in the air, down hard on a landing
-        lift: (R.stand * (r.standLift || 0.15) + R.drop) * own,
+        lift: (R.stand * (r.standLift || 0.15) + R.tall * TALL_LIFT + R.flail * (this.falling ? 0.14 : 0) + R.drop) * own,
         slide: (shift * SHIFT_SLIDE + (this.boostLean || 0) / BOOST_BACK * BOOST_SLIDE) * own, whip: throwBack * THROW_WHIP * own,
-        back: R.stand * 0.05 * own, brace: R.brace,
+        back: (R.stand * 0.05 + R.tall * TALL_BACK) * own, brace: R.brace,
         level: -(roll + body) * HEAD_LEVEL, look: -(roll * LOOK_IN + this.bars * 0.6),
         fl: R.flail * own, w: R.clock * FLAIL_HZ * Math.PI * 2,
         hitE, hitSide: R.hitSide,
@@ -1494,7 +1589,7 @@ export class Player {
     if (sk.front > 0.15) this.skids.add(1, this.frontPos, sk.front); else this.skids.lift(1);
   }
 
-  setHeadHidden(h) { this.headHidden = h; this.headGlow.visible = !h; }
+  setHeadHidden(h) { this.headHidden = h; this.headGlow.visible = !h && !this.bikeGone; }
 
   /** dark: 0 in daylight, 1 at night or deep in a tunnel. Lights read stronger the darker it is. */
   setLights(dark) {

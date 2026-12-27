@@ -21,6 +21,8 @@ const BLEND_OUT = 0.45;
 const OUTRO_BLEND = 2.4; // seconds to lift into the closing shot
 const OUTRO = { elev: 44, dist: 92, fov: 36 }; // lifting back out of first person after a tunnel is quicker, so the open sky is behind you sooner
 
+// A fall: the camera stays up by the road and turns to watch the bike all the way down, from FALL_CAM.up m over the deck, .back m behind
+const FALL_CAM = { up: 9, back: 13, t: 0.35 }; // m, m, s to swing there
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 /**
@@ -68,7 +70,9 @@ export class CameraRig {
   }
 
   update(dt, L, P, instant = false) {
-    const target = this.mode === 'fpv' ? 1 : 0;
+    const falling = !!P.falling && !this.outro;
+    this.fall = falling ? Math.min(1, (this.fall || 0) + dt / FALL_CAM.t) : 0; // (back on the road it cuts)
+    const target = this.mode === 'fpv' && !falling ? 1 : 0; // (first person can't show the fall)
     const step = dt / (target > this.k ? BLEND_TIME : BLEND_OUT);
     this.k = instant ? target : this.k + THREE.MathUtils.clamp(target - this.k, -step, step);
     const e = ease(this.k);
@@ -89,6 +93,12 @@ export class CameraRig {
     this.look.copy(P.anchor || P.root.position).addScaledVector(fwd, I.ahead + Math.min(P.v, 50) * 0.08).addScaledVector(right, I.right);
     this.look.y -= 0.3;
     this.isoPos.copy(this.look).add(off);
+    if (this.fall > 0) {
+      const f = ease(this.fall), at = this.fallAt || (this.fallAt = new THREE.Vector3());
+      at.copy(P.anchor).addScaledVector(fwd, -FALL_CAM.back * (this.distScale || 1)).y += FALL_CAM.up * (this.distScale || 1);
+      this.isoPos.lerp(at, f);
+      this.look.lerp(P.root.position, f);
+    }
     this.m.lookAt(this.isoPos, this.look, this.up);
     this.isoQ.setFromRotationMatrix(this.m);
 
