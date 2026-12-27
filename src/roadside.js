@@ -595,6 +595,67 @@ function billboard(B, F, o, R, rand, p, q) {
 }
 
 // ---------------- crossings: footbridges, the rail bridge, girders under the overpasses ----------------
+// ---- trainyards (track.js YARDS): one line of a yard, two tracks, plainer than a lone rail bridge since a dozen stand together ----
+const YARD_FULL = 0.85; // chance a track has a train on it
+const CAR_L = 26, CAR_GAP = 1.5; // m
+const CAR_KINDS = ['rack', 'rack', 'rack', 'rack', 'box', 'box', 'cans']; // autoracks mostly (the owner's photo), boxcars and containers on flats among them
+function yardLine(c, cf, B, P, rand, R, yaw, signYaw, clear) {
+  const p = new THREE.Vector3(), q = new THREE.Vector3(), { C, mainHalf } = cf, t0 = -c.lenL, t1 = c.lenR, half = RAIL_W / 2, len = t1 - t0;
+  const first = c.yard.i === 0, last = c.yard.i === c.yard.n - 1;
+  if (c.over) {
+    // open over the route: bare ties on two stringers between the girders, so the trains show from below; a slab beyond
+    const sp = mainHalf + 1.6;
+    for (const s of [-1, 1]) B.add('conc', P(s * (sp + c.lenL) / 2, 0, -1.0, p), RAIL_W, 1.0, c.lenL - sp, yaw);
+    for (let t = -sp + 0.6; t < sp; t += 1.7) B.add('rust', P(t, 0, -0.3, p), RAIL_W, 0.28, 0.42, yaw);
+    for (const a of [-2.2, 2.2]) B.add('rust', P(0, a, -0.95, p), 0.5, 1.0, sp * 2, yaw);
+    for (const a of [-half - 0.2, half + 0.2]) {
+      const sd = Math.sign(a), n = Math.round(sp * 2 / 3);
+      B.add('blue', P(0, a, -0.12, p), 0.14, 3.25, sp * 2, yaw);
+      for (const y of [1.5, -1.75]) B.add('blue', P(0, a, y, p), 0.75, 0.12, sp * 2, yaw);
+      for (let i = 0; i <= n; i++) B.add('blue', P(-sp + (i / n) * sp * 2, a + sd * 0.16, -0.12, p), 0.26, 3.25, 0.12, yaw);
+      for (const s of [-1, 1]) B.add('conc', P(s * (sp + c.lenL) / 2, a, -1.0, p), 0.35, 1.5, c.lenL - sp, yaw);
+      if (sd < 0 ? first : last) for (const s of [-1, 1]) for (const y of [0.35, 0.95]) B.beam('back', P(s * sp, a, y, p), P(s * c.lenL, a, y, q), 0.09);
+    }
+    if (first) for (const t of [-sp * 0.55, sp * 0.45]) B.add('back', P(t, -half - 0.52, -0.95, p), 2.6, 0.62, 0.06, signYaw, 0, rand(-0.03, 0.03), 'clear');
+    // piers out from the route, each stepped on until it stands clear of any side deck running beneath
+    const stands = (t) => [-3, 3].every((a) => { P(t, a, 0, q); return clear(q.x, q.z, 1.6); });
+    for (const s of [-1, 1]) for (let t = mainHalf + 1.8; t < c.lenL - 6; t += 26) {
+      while (t < c.lenL - 6 && !stands(s * t)) t += 2;
+      for (const a of [-3, 3]) B.add('conc', P(s * t, a, 0, p).setY((GROUND_Y + C.y - 2.4) / 2), 1.5, C.y - 2.4 - GROUND_Y, 1.5, yaw);
+      B.add('conc', P(s * t, 0, -2.0, p), RAIL_W, 1.0, 1.8, yaw); // the cap
+    }
+  }
+  // ballast: below the route the beds meet, so the lines make one wide yard (each a hair off the next's height, so they don't flicker)
+  const bw = c.over ? RAIL_W - 1.4 : 12.4, by = c.over ? -0.3 : -0.3 + (c.yard.i % 2) * 0.03;
+  for (let t = t0; t < t1; t += 6) if (!c.over || Math.abs(t + 3) > mainHalf + 4) B.add('ballast', P(t + 3, 0, by, p), bw, 0.4, 6, yaw);
+  // the embankment a yard below the route lies on, walled at its ends
+  if (!c.over && C.y - GROUND_Y > 1) B.add('conc', P(0, 0, 0, p).setY((GROUND_Y + C.y - 0.5) / 2), 12.3, C.y - 0.5 - GROUND_Y, len, yaw);
+  for (const a0 of [-2.2, 2.2]) {
+    for (const g of [-0.72, 0.72]) B.add('rail', P(0, a0 + g, -0.02, p), 0.08, 0.16, len, yaw);
+    if (R() > YARD_FULL) continue;
+    // a train, now and then uncoupled with a gap, a car knocked askew, or cut short
+    const end = R() < 0.25 ? rand(t0 + 80, t1 - 30) : t1 - 8;
+    for (let t = t0 + rand(-4, 12); t + CAR_L < end + 6; t += CAR_L + CAR_GAP + (R() < 0.12 ? rand(8, 24) : 0)) {
+      const off = R() < 0.07, roll = off ? (R() < 0.5 ? -1 : 1) * 0.09 : 0, a = a0 + (off ? Math.sign(a0) * 0.3 : 0), yw = yaw + (off ? rand(-0.03, 0.03) : 0), m = t + CAR_L / 2;
+      for (const h of [-1, 1]) B.add('dark', P(m + h * (CAR_L / 2 - 3.2), a0, 0.5, p), 2.0, 0.85, 3.0, yaw);
+      const kind = CAR_KINDS[Math.floor(R() * CAR_KINDS.length)];
+      if (kind === 'rack') {
+        B.add('rackEnd', P(m, a, 3.5, p), 2.9, 5.4, CAR_L, yw, 0, roll);
+        for (const sd of [-1, 1]) B.add('rackEnd', P(m, a + sd * 1.5, 3.75, p), CAR_L, 5.0, 0.06, yw - sd * Math.PI / 2, sd * roll, 0, 'rack');
+        B.add('roof', P(m, a, 6.35, p), 3.1, 0.3, CAR_L, yw, 0, roll);
+      } else if (kind === 'box') {
+        const col = ['red', 'rust', 'beige', 'tin'][Math.floor(R() * 4)];
+        for (const h of [-1, 1]) B.add(col, P(m + h * 4.1, a, 2.9, p), 2.9, 4.1, 8.1, yw, 0, roll);
+        for (const sd of [-1, 1]) B.add('dark', P(m, a + sd * 1.46, 2.7, p), 0.1, 3.5, 3.2, yw, 0, roll); // the door
+        B.add('roof', P(m, a, 5.05, p), 3.0, 0.2, 16.4, yw, 0, roll);
+      } else {
+        B.add('rust', P(m, a, 1.05, p), 2.6, 0.35, CAR_L, yw, 0, roll);
+        for (const h of [-1, 1]) for (const lvl of R() < 0.6 ? [0, 1] : [0]) B.add(['tarp', 'crane', 'gold', 'tin', 'red'][Math.floor(R() * 5)], P(m + h * 6.4, a, 2.55 + lvl * 2.65, p), 2.5, 2.6, 12.2, yw, 0, roll);
+      }
+    }
+  }
+}
+
 /**
  * The mesh for a crossing of style 'foot' or 'rail', or the rusted girders and signs under an ordinary
  * overpass. cf is world.crossingFrame(c); F the route's frame at c.s; mat the roadside material.
@@ -660,6 +721,8 @@ export function crossingPieces(c, cf, F, mat, clear = () => true) {
     const sp = (t, y, out) => P(t, fa, y, out);
     B.add('back', sp(rand(-2, 0), -gh * 0.5 + 0.15, p), 2.4, 0.6, 0.06, signYaw, 0, 0, 'clear');
     if (R() < 0.8) B.add('back', sp(rand(3, 5) * (R() < 0.5 ? -1 : 1), -gh * 0.5 + 0.15, p), 2.4, 0.6, 0.06, signYaw, 0, rand(-0.04, 0.04), R() < 0.5 ? 'streetA' : 'streetB');
+  } else if (c.yard) {
+    yardLine(c, cf, B, P, rand, R, yaw, signYaw, clear);
   } else if (c.style === 'rail') {
     const t0 = -c.lenL, t1 = c.lenR, half = RAIL_W / 2;
     // deck slab on rusted plate girders, ballast in short beds (so the ties stay the right size), two tracks
