@@ -9,4 +9,5 @@ run 010_anim.blend export_bike.py
 run Drone_v03.12.blend export_drone.py
 run 050_anim.blend export_props.py
 run PlantLibrary.blend export_props.py
+node tools/lighten.mjs
 python3 tools/process_textures.py

@@ -10,7 +10,6 @@ import { toonMaterial, enableCutout, toonUniforms } from './materials.js';
 import { mulberry32 } from './rng.js';
 import { Fires } from './fires.js';
 import { Litter, jitter } from './litter.js';
-import { clusterLod } from './lod.js';
 import { vehicleMesh, vehicleBatch, trafficBatch, pickVehicle, overgrowth, vehicleGeometry, wetSpots } from './vehicles.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { roadsideMaterial, planRoadside, buildRoadside, crossingPieces, Boxes } from './roadside.js';
@@ -341,16 +340,15 @@ export class World {
     for (let k = first; k <= last; k++) {
       if (!this.chunks.has(k)) { this.chunks.set(k, this.buildChunk(k)); built = true; break; }
     }
-    // near vegetation at full detail, far vegetation light (or gone)
+    // near vegetation all of it, far vegetation without shadows or gone
     // (and beyond VEG_FAR none at all: the haze has it by then)
     for (const c of this.chunks.values()) {
       const lvl = c.s0 < s + LOD_NEAR && c.s1 > s - 80 ? 0 : c.s0 < s + VEG_FAR ? 1 : 2;
       if (lvl === c.lvl) continue;
       c.lvl = lvl;
       for (const m of c.far) {
-        // palms and moss trees always draw as their light versions (they hold up right next to the road;
-        // the full ones cost the most of anything); ferns only in the chunk you're riding through
-        if (m.userData.lo) { m.visible = false; m.userData.lo.visible = lvl < 2; m.userData.lo.castShadow = lvl === 0; }
+        // palms and moss trees out to the haze, their shadows only here; ferns only in the chunk you're riding through
+        if (m.userData.far === 'light') { m.visible = lvl < 2; m.castShadow = lvl === 0; }
         else m.visible = lvl === 0;
       }
     }
@@ -1609,9 +1607,9 @@ export class World {
     }
 
     const addInst = (src, mats, o) => { if (mats.length) group.add(instanceScene(src, mats, o)); };
-    // palm fronds keep 3 of their 8 segments far off, the moss trees' bent strands go flat
-    addInst(A.palm, palms, { far: 'lod', segs: 3 });
-    addInst(A.moss_tree, trees, { far: 'lod', segs: 1 });
+    // (the models are already light: tools/lighten.mjs)
+    addInst(A.palm, palms, { far: 'light' });
+    addInst(A.moss_tree, trees, { far: 'light' });
     const fernKeys = ['fern_1', 'fern_2', 'fern_1_002', 'fern_2_002'];
     fernKeys.forEach((k, i) => addInst(A[k], [...ferns[i], ...deckFerns[i]], { far: 'hide' }));
     if (cars.length) group.add(vehicleBatch(cars));
@@ -1771,13 +1769,11 @@ function bucketMesh(b, mat) {
 
 /**
  * A glTF scene ready for instancing: node transforms baked in and meshes that share a material merged,
- * so each material is one draw call. With `segs`, parts built from strips (moss strands, palm fronds)
- * also get a far version with at most that many segments per strip.
+ * so each material is one draw call.
  */
 const PREPARED = new WeakMap();
-function prepare(src, segs = 0) {
-  const cache = PREPARED.get(src) || PREPARED.set(src, {}).get(src);
-  let parts = cache[segs];
+function prepare(src) {
+  let parts = PREPARED.get(src);
   if (parts) return parts;
   src.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(src.matrixWorld).invert();
@@ -1795,94 +1791,25 @@ function prepare(src, segs = 0) {
     if (merged) parts.push({ geo: merged, mat });
     else for (const geo of geos) parts.push({ geo, mat });
   }
-  // far versions: cut-out cards (fronds, moss) lose segments, solid parts (trunks) are clustered
-  for (const part of parts) part.lo = !segs ? null : part.mat.alphaTest > 0 ? stripLod(part.geo, segs) : clusterLod(part.geo, 0.3);
-  cache[segs] = parts;
+  PREPARED.set(src, parts);
   return parts;
 }
 
 /**
- * The same mesh with every strip (a ribbon of quads, as moss strands and palm fronds are made) cut
- * down to at most `segs` quads, sharing the original vertices. Pieces that aren't strips are kept.
- * Returns null when that saves little.
+ * Turn a glTF scene into InstancedMeshes placed at the given matrices. `far`: 'light' marks parts
+ * drawn as far as VEG_FAR that only cast shadows near the bike, 'hide' parts to drop in the distance;
+ * World.update switches them.
  */
-function stripLod(geo, segs) {
-  const I = geo.index && geo.index.array, uv = geo.attributes.uv;
-  if (!I || !uv) return null;
-  const n = geo.attributes.position.count;
-  const par = new Int32Array(n).map((_, i) => i);
-  const find = (x) => { while (par[x] !== x) x = par[x] = par[par[x]]; return x; };
-  for (let i = 0; i < I.length; i += 3) { const r = find(I[i]); par[find(I[i + 1])] = r; par[find(I[i + 2])] = r; }
-  const pieces = new Map();
-  for (let i = 0; i < I.length; i += 3) {
-    const r = find(I[i]);
-    let p = pieces.get(r);
-    if (!p) pieces.set(r, (p = { v: new Set(), t: [] }));
-    p.t.push(i);
-    p.v.add(I[i]).add(I[i + 1]).add(I[i + 2]);
-  }
-  // a strip's vertices pair up along one texture axis: two per column, one on each edge
-  const columns = (verts) => {
-    for (const a of [0, 1]) {
-      const vs = [...verts].sort((p, q) => uv.getComponent(p, a) - uv.getComponent(q, a));
-      if (vs.length < 6 || vs.length % 2) continue;
-      const cols = [];
-      let ok = true, within = 0, gap = Infinity;
-      for (let k = 0; k < vs.length; k += 2) {
-        within = Math.max(within, uv.getComponent(vs[k + 1], a) - uv.getComponent(vs[k], a));
-        if (k) gap = Math.min(gap, uv.getComponent(vs[k], a) - uv.getComponent(vs[k - 1], a));
-        const [p, q] = [vs[k], vs[k + 1]].sort((x, y) => uv.getComponent(x, 1 - a) - uv.getComponent(y, 1 - a));
-        if (uv.getComponent(q, 1 - a) - uv.getComponent(p, 1 - a) < 1e-4) ok = false;
-        cols.push([p, q]);
-      }
-      if (ok && within < gap * 0.3) return cols;
-    }
-    return null;
-  };
-  const out = [];
-  for (const p of pieces.values()) {
-    const cols = columns(p.v);
-    if (!cols || p.t.length !== 2 * (cols.length - 1) || cols.length - 1 <= segs) {
-      for (const i of p.t) out.push(I[i], I[i + 1], I[i + 2]);
-      continue;
-    }
-    const last = cols.length - 1;
-    for (let k = 0; k < segs; k++) {
-      const [a0, b0] = cols[Math.round((k * last) / segs)], [a1, b1] = cols[Math.round(((k + 1) * last) / segs)];
-      out.push(a0, b0, a1, b0, b1, a1);
-    }
-  }
-  if (out.length > I.length * 0.85) return null;
-  const lo = new THREE.BufferGeometry();
-  for (const k in geo.attributes) lo.setAttribute(k, geo.attributes[k]);
-  lo.setIndex(out);
-  return lo;
-}
-
-/**
- * Turn a glTF scene into InstancedMeshes placed at the given matrices. `far`: 'lod' gives each part
- * with a far version a twin that shares its instances (mesh.userData.lo), 'hide' marks the parts to
- * drop in the distance; World.update switches them.
- */
-function instanceScene(src, matrices, { far = null, segs = 2 } = {}) {
+function instanceScene(src, matrices, { far = null } = {}) {
   const g = new THREE.Group();
-  for (const { geo, mat, lo } of prepare(src, far === 'lod' ? segs : 0)) {
+  for (const { geo, mat } of prepare(src)) {
     const im = new THREE.InstancedMesh(geo, mat, matrices.length);
     matrices.forEach((m, i) => im.setMatrixAt(i, m));
     im.castShadow = true;
     im.receiveShadow = true;
     im.computeBoundingSphere();
+    if (far) im.userData.far = far;
     g.add(im);
-    if (far === 'hide') im.userData.far = 'hide';
-    if (far === 'lod' && lo) {
-      const lm = new THREE.InstancedMesh(lo, mat, matrices.length);
-      lm.instanceMatrix = im.instanceMatrix;
-      lm.castShadow = lm.receiveShadow = true;
-      lm.computeBoundingSphere();
-      im.userData.far = 'lod';
-      im.userData.lo = lm;
-      g.add(lm);
-    }
   }
   return g;
 }

@@ -169,8 +169,7 @@ These are already in place; keep them working.
   touch screens), so they're limited by triangles and draw calls more than by pixels.
 - **Vegetation.** It's instanced per chunk.
   - Meshes that share a material are merged (`prepare` in world.js).
-  - Palms and moss trees always draw as their light versions (`stripLod` cuts the cut-out cards down to
-    fewer segments; `clusterLod` coarsens the trunks; both reuse the original vertices), casting shadows
+  - Palms and moss trees are light models already (`tools/lighten.mjs`), casting shadows
     only in the chunk you're in. Ferns only show in that chunk (`LOD_NEAR`), and a chunk's vegetation
     isn't drawn at all beyond `VEG_FAR` (200 m, well into the haze). Switching happens per chunk in `World.update`.
   - Background traffic (crossings, interchanges) is two boxes a car coloured from its own skin, no shadows
@@ -196,7 +195,7 @@ These are already in place; keep them working.
   otherwise draws it twice and looks its shader up again each time.
 - **Canvas smoothing.** The canvas is made without antialiasing when the PS1 look is on (nothing but one flat picture goes to it).
 - **Typical cost.** Level 6, seed 1234, solo route with `Math.random` seeded, phone settings: median ~330 draw calls
-  and ~190k triangles, worst ~450 and ~350k (shadow pass included).
+  and ~120k triangles, worst ~450 and ~220k (shadow pass included).
 - **Measuring.** Wrap `oddcc.lighting.renderer.render` with an `EXT_disjoint_timer_query_webgl2`
   query for GPU time, and read `renderer.info.render` for calls and triangles. Use a fixed `?seed`
   to compare before and after. The built-in browser pane caps at 30 fps, so look at GPU and CPU
@@ -221,6 +220,10 @@ These are already in place; keep them working.
 ## Assets
 
 - `public/assets` holds what the game loads (models, textures, screens), exported from REF.
+- The bike and rider, palms and moss trees are baked light (`tools/lighten.mjs`, run by `npm run assets` after
+  Blender; the owner's pick C, about a quarter of the triangles): the wheels' spokes keep half, and the parts in front
+  of the eye in the handlebar view (`FULL`) keep everything. It leaves a file that's already light alone, so
+  to retune it start from a fresh Blender export (or the full models in git, commit 98cc83d).
 - `npm run assets` rebuilds them (`tools/build_assets.sh`). It needs:
   - Blender, plus the local REF folder.
   - The Desktop `050_highway_v2.blend` that `REF/050_anim.blend` links to.
