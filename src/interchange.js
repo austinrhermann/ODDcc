@@ -43,7 +43,7 @@ const RUN_SKEW = 0.45; // most they lean off square (along per out)
 const RUN_LANES = { 1: 2, 2: 3, 3: 3, 4: 2, 6: 1.5, 8: 1.2, 10: 0.8, 12: 0.7, 16: 0.5 }; // how wide the repeated flyovers are, lanes: weights (some thin, some massive)
 const X_LANES = [1, 2, 3, 5, 8, 12, 16]; // the X flyovers, picked from the interchange's own seed
 const RUN_PAIR = 0.35; // chance one comes as a stacked pair, a second deck a tier up beside it
-const TRAFFIC_FILL = 0.68, TRAFFIC_MAX = 130; // share of the interchange's lanes filled with stalled cars, and the most in all
+const TRAFFIC_FILL = 0.82, TRAFFIC_MAX = 300, TRAFFIC_GAP = [6.4, 9.5]; // share of the interchange's lanes filled with stalled cars, the most in all, and m from one to the next
 
 // The Southfield layout, metres from the middle: x along the route, z out to its right, h above the
 // route (G: on the ground). [name, lanes, blue girders, piers, side road?, control points]
@@ -731,24 +731,27 @@ export function pieces(world, ic, g) {
       for (let lane = 0; lane < d.lanes; lane++) {
         const off = -d.lanes * LANE_W / 2 + LANE_W * (lane + 0.5), back = lane < d.lanes / 2 ? 0 : Math.PI;
         let next = T.range(3, 20);
-        for (let i = 1, acc = 0; i < d.pts.length && list.length < TRAFFIC_MAX; i++) {
-          const a = d.pts[i - 1], b = d.pts[i];
-          acc += Math.hypot(b.x - a.x, b.z - a.z);
-          if (acc < next) continue;
-          acc = 0;
-          next = T.range(7, 12);
+        // (the deck's points are further apart than the cars, so each stands between two of them)
+        for (let i = 1, run = 0; i < d.pts.length; i++) {
+          const a = d.pts[i - 1], b = d.pts[i], len = Math.hypot(b.x - a.x, b.z - a.z);
+          run += len;
+          while (next <= run) {
+          const k = 1 - (run - next) / (len || 1);
+          next += T.range(...TRAFFIC_GAP);
           if (T() > TRAFFIC_FILL) { next += T.range(8, 28); continue; }
           const fx = b.x - a.x, fz = b.z - a.z, fl = Math.hypot(fx, fz) || 1, rx = -fz / fl, rz = fx / fl;
           const yaw = Math.atan2(fx, fz) + back + T.range(-0.2, 0.2), pitch = -Math.atan2(b.y - a.y, fl) * (back ? -1 : 1);
           Q.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
-          const sag = d.ruin ? d.ruin.at(d.ruin.cum[i], off) : 0;
+          const sag = d.ruin ? d.ruin.at(d.ruin.cum[i - 1] + (d.ruin.cum[i] - d.ruin.cum[i - 1]) * k, off) : 0;
           if (sag === null) continue; // a hole there
           const v = pickVehicle(T() < 0.12 ? 'truck' : T() < 0.6 ? 'car_sedan' : 'car_suv', T);
-          list.push([v.type, v.paint, M4.clone().compose(new THREE.Vector3(b.x + rx * off, b.y + sag, b.z + rz * off), Q, new THREE.Vector3(1, 1, 1))]);
+          list.push([v.type, v.paint, M4.clone().compose(new THREE.Vector3(a.x + (b.x - a.x) * k + rx * off, a.y + (b.y - a.y) * k + sag, a.z + (b.z - a.z) * k + rz * off), Q, new THREE.Vector3(1, 1, 1))]);
+          }
         }
       }
     }
-    const m = trafficBatch(list); // simple shells wearing the real cars' pictures (carshells.js)
+    // over the most, thinned evenly, so no deck is left empty
+    const m = trafficBatch(list.length > TRAFFIC_MAX ? list.filter((_, i) => Math.floor((i + 1) * TRAFFIC_MAX / list.length) > Math.floor(i * TRAFFIC_MAX / list.length)) : list); // simple shells wearing the real cars' pictures (carshells.js)
     if (m) g.add(m);
   };
 

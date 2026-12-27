@@ -67,6 +67,14 @@ const PAIR_STAGGER = [6, 14]; // m a pair's second wreck sits ahead of or behind
 // every wreck leaves a clear line at least CLEAR_W wide past it and anything within PASS_M of it
 // (nose to tail); one that wouldn't is moved on up to SLIDE_TRIES times by SLIDE m, or left out
 const CLEAR_W = 3.0, PASS_M = 12, SLIDE = [9, 16], SLIDE_TRIES = 3;
+// The wrecks are dealt out evenly along the whole route: each gets the same share of it, a narrow or
+// winding stretch counting for less road, so they thin out where there's little room instead of bunching up
+const WRECK_ROOM = { 1: 0, 2: 0.4, 3: 0.8, 4: 1.1, 5: 1.2, 6: 1.3 }; // by lanes
+const WRECK_WIND = 0.7, WRECK_TUNNEL = 0.6; // of that, on a bend and in a tunnel
+const WRECK_JITTER = 0.2; // how far each strays from its even spot, in spacings
+// [m of clear road past it, m to the next wreck, m to a hole, broken edge or rubble ramp]: the first that fits, near its even spot
+const WRECK_FIT = [[4.4, 45, 30], [3.8, 32, 18], [3.2, 22, 8]];
+const WRECK_SHOULDER = 0.2; // share of them left on the hard shoulder
 export const TUNNEL_H = 6.2; // m: a tunnel's roof over the road (world.js builds it, player.js bumps into it)
 export const KICK_HW = 1.75; // m from an up-ramp's centre to the barrier it's pushed against
 export const BARRIER_W = 0.45;
@@ -888,6 +896,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
   // So the freeway gets ramps to higher decks and an open edge beside lower ones, and each deck an
   // open edge down to the freeway if it runs higher, or ramps back up if it runs lower. ----
   const krng = mulberry32((seed * 2654435761 + 97) >>> 0);
+  const keepOff = []; // where a kicker's run-up or a landing has to stay clear of wrecks (8d)
   for (const par of parallels) {
     const { side, s1 } = par;
     const links = (par.links = []);
@@ -918,7 +927,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
       first = false;
       links.push({ s: Math.round(s), len: 0, dir: high ? 'on' : 'off', kind: 'ramp' });
     }
-    const clearHz = (test) => { for (let i = hazards.length - 1; i >= 0; i--) if (!hazards[i].alt && test(hazards[i])) hazards.splice(i, 1); };
+    const clearHz = (test) => { keepOff.push(test); for (let i = hazards.length - 1; i >= 0; i--) if (!hazards[i].alt && test(hazards[i])) hazards.splice(i, 1); };
     const clearGaps = (a, b) => { const keep = gaps.filter((g) => g.s1 < a || g.s0 > b); gaps.length = 0; gaps.push(...keep); };
     for (const l of links) {
       if (l.dir === 'on' && l.kind === 'ramp') {
@@ -954,6 +963,54 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     const kept = [...hazards.filter((h) => h.alt), ...thin(cars, want('wreck')), ...thin(jumps, want('jump'))].sort((a, b) => a.s - b.s);
     hazards.length = 0; hazards.push(...kept);
     for (const [list, k] of [[gaps, 'hole'], [edges, 'edge']]) { const q = thin([...list], want(k)); list.length = 0; list.push(...q); }
+  }
+
+  // ---- 8d) the wrecks themselves, spread evenly along the route (own rng) ----
+  if (extras) spreadWrecks();
+  function spreadWrecks() {
+    const r = mulberry32((seed * 3266489917 + 131) >>> 0), rr = (a, b) => a + r() * (b - a);
+    const cars = hazards.filter((h) => h.type === 'car'), others = hazards.filter((h) => h.type !== 'car');
+    const a = rampUpS + 200, b = rampDownS - 70, N = want('wreck'), room = new Float32Array(b - a + 1);
+    for (let s = a; s < b; s++) {
+      const wind = type[s] === SEC.TUNNEL ? WRECK_TUNNEL : bendAt(s) > 0.18 ? WRECK_WIND : 1;
+      room[s - a + 1] = room[s - a] + (type[s] === SEC.NARROW || nearSection(s, 28) ? 0 : (WRECK_ROOM[stableLanes(s)] || 0) * wind);
+    }
+    const spot = (u) => { let lo = 0, hi = b - a; while (lo < hi) { const m = (lo + hi) >> 1; if (room[m] < u * room[b - a]) lo = m + 1; else hi = m; } return a + lo; };
+    const out = [];
+    const fits = (h, [clear, apart, off]) => {
+      const s = h.s, L = stableLanes(s);
+      if (s < a || s > b || !L || type[s] === SEC.NARROW || nearSection(s, 28) || keepOff.some((t) => t(h))) return false;
+      if (out.some((o) => Math.abs(o.s - s) < apart)) return false;
+      if (others.some((o) => Math.abs(o.s - s) < off + 6)) return false;
+      if ([...gaps, ...edges].some((g) => s > g.s0 - off && s < g.s1 + off)) return false;
+      const half = L * LANE_W / 2 + SHOULDER;
+      return Math.max(h.x - h.hw + half, half - h.x - h.hw) >= clear;
+    };
+    const place = (h, at, reach) => {
+      for (const fit of WRECK_FIT) for (let d = 0; d <= reach; d += 4) for (const e of d ? [1, -1] : [1]) {
+        const s = Math.round(at + d * e), L = stableLanes(s);
+        if (!L) continue;
+        const half = L * LANE_W / 2, truck = h.model === 'truck', aside = L <= 2 || r() < WRECK_SHOULDER;
+        const yaw = rr(-1, 1) * (truck || aside ? 0.2 : 0.6), hw = truck ? (1.25 + Math.abs(Math.sin(yaw)) * 1.5) * WRECK_SCALE : (0.95 + Math.abs(Math.sin(yaw)) * 1.3) * WRECK_SCALE;
+        const x = aside ? (r() < 0.5 ? -1 : 1) * (half + SHOULDER - hw - 0.15) : laneX(L, Math.floor(r() * L)) + rr(-0.4, 0.4);
+        const t = { ...h, s, x, hw, rot: yaw, row: false };
+        if (fits(t, fit)) { out.push(t); return true; }
+      }
+      return false;
+    };
+    const late = [];
+    for (let i = 0; i < N; i++) {
+      const h = cars.length ? cars[Math.floor(i / N * cars.length)] : { type: 'car', model: 'car_sedan', hl: 2.3 * WRECK_SCALE };
+      if (!place(h, spot((i + 0.5 + rr(-1, 1) * WRECK_JITTER) / N), 40)) late.push(h);
+    }
+    // one with no room near its own spot goes into the emptiest stretch that has some
+    for (const h of late) {
+      out.sort((p, q) => p.s - q.s);
+      const holes = [a, ...out.map((o) => o.s), b].map((s, i, all) => [all[i + 1] - s, (s + all[i + 1]) / 2]).filter((g) => g[0] > 40).sort((p, q) => q[0] - p[0]);
+      for (const [len, mid] of holes) if (place(h, mid, len / 2 - 20)) break;
+    }
+    hazards.length = 0;
+    hazards.push(...[...others, ...out].sort((p, q) => p.s - q.s));
   }
 
   // ---- 8c) crossed towers, a pair on each straight laid for them (own rng) ----

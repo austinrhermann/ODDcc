@@ -56,7 +56,7 @@ const SHORE_MIN = 14, SHORE_PER_M = 2.2, SHORE_MAX = 48; // m the flood's surfac
 const SHORE_FOAM = 16;
 const DRESS_FAR = 170; // m ahead that the weeds, moss mats and rubble on the abandoned roads are drawn
 const DECAY = 0.42; // how much further gone the roads and trains the courier can't ride are than his own (0 = the same)
-const TRAFFIC_FILL = 0.8, TRAFFIC_MAX = 85; // share of a crossing's lanes filled with stalled cars, and the most on one crossing // m of foam in from the shore // m between the flood water's vertices (the PSX waves move them)
+const TRAFFIC_FILL = 0.88, TRAFFIC_MAX = 170; // share of a crossing's lanes filled with stalled cars, and the most on one crossing // m of foam in from the shore // m between the flood water's vertices (the PSX waves move them)
 const FOAM_PILLAR = 1.3, FOAM_WRECK = 2.2; // m: foam rings round what stands in the flood
 const MOSS_BANDS = 5; // strands in hanging_moss.png
 const PALM_H = 7.8; // REF palm height at scale 1
@@ -1072,7 +1072,7 @@ export class World {
     const tr = mulberry32((c.seed * 7 + 3) >>> 0), traffic = [];
     for (let lane = 0; lane < c.lanes; lane++) {
       const ax = -half + LANE_W * (lane + 0.5), dir = lane < c.lanes / 2 ? 1 : -1;
-      for (let t = -c.lenL + tr.range(4, 20); t < c.lenR - 6 && traffic.length < TRAFFIC_MAX; t += tr.range(6.5, 11)) {
+      for (let t = -c.lenL + tr.range(4, 20); t < c.lenR - 6 && traffic.length < TRAFFIC_MAX; t += tr.range(6.2, 9)) {
         if (tr() > TRAFFIC_FILL) { t += tr.range(5, 22); continue; } // a gap in the queue
         if (Math.abs(t) < mainHalf + 3 && !c.over) continue; // (not under the route's own deck)
         const x = ax + tr.range(-0.5, 0.5), sag = wreck.at(t + c.lenL, x);

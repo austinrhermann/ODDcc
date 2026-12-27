@@ -758,6 +758,7 @@ export class Sfx {
     switch (ev.type) {
       case 'crash': case 'hit-by-drone': this.play('bashHeavy', { gain: MIX.bash * HIT_LOUD, rate: v(), send: 0.3 }); break;
       case 'bump': this.play('bashLight', { gain: MIX.bash * 0.75 * HIT_LOUD, rate: v() }); break;
+      case 'roof': this.play('bashLight', { gain: MIX.bash * 0.6 * HIT_LOUD, rate: v() * 0.75, k: 'roof' }); break; // tin buckling under the wheels
       case 'bash': this.play(ev.hard ? 'bashHeavy' : 'bashLight', { gain: MIX.bash * (ev.hard ? 0.9 : 0.7) * HIT_LOUD, rate: v() * 1.1 }); break;
       case 'rival-bump':
         this.play('bashLight', { gain: MIX.bash * 0.6, rate: v() * 0.8, pan: (ev.at || 0) * 0.5, k: 'rivalHit' });

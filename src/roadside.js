@@ -603,24 +603,29 @@ const CAR_L = 26, CAR_GAP = 1.5; // m
 const CAR_KINDS = ['rack', 'rack', 'rack', 'rack', 'box', 'box', 'cans']; // autoracks mostly (the owner's photo), boxcars and containers on flats among them
 const RUSTED = ['rust', 'rust', 'rackEnd', 'red', 'beige', 'tin', 'dark'];
 /** One freight car, standing at o on the rails, turned yaw, pitch and roll: rusted, panels and doors gone, some burnt or stripped to the frame. */
-function carAt(B, kind, o, yaw, pitch, roll, rand, R) {
+function carAt(B, kind, o, yaw, pitch, roll, rand, R, part = 0) {
   const E = new THREE.Euler(pitch, yaw, roll, 'YXZ'), Q = new THREE.Quaternion().setFromEuler(E), v = new THREE.Vector3();
   // x across the car, y up, z along it, in its own frame
   const at = (x, y, z) => v.set(x, y, z).applyQuaternion(Q).add(o);
-  const box = (mat, x, y, z, sx, sy, sz, front) => B.add(mat, at(x, y, z), sx, sy, sz, yaw, pitch, roll, front);
-  const bare = R() < 0.14; // only the frame is left
+  // part: only the half in front of (1) or behind (-1) its middle, where it snapped
+  const box = (mat, x, y, z, sx, sy, sz, front) => {
+    let lo = z - sz / 2, hi = z + sz / 2;
+    if (part > 0) lo = Math.max(lo, 0.2); else if (part < 0) hi = Math.min(hi, -0.2);
+    if (hi - lo > 0.05) B.add(mat, at(x, y, (lo + hi) / 2), sx, sy, hi - lo, yaw, pitch, roll, front);
+  };
+  const bare = R() < 0.2; // only the frame is left
   if (kind === 'rack') {
     box('rust', 0, 1.0, 0, 2.7, 0.5, CAR_L);
     const n = 4, l = CAR_L / n;
     if (bare) { for (const z of [-12, -6, 0, 6, 12]) for (const x of [-1.4, 1.4]) if (R() > 0.15) box('rust', x, 3.6, z, 0.16, 4.8, 0.16); return; }
     // the sides in panels, some torn off; behind them the rusted inside
     box(R() < 0.25 ? 'dark' : 'rust', 0, 3.5, 0, 2.3, 4.6, CAR_L - 0.6);
-    for (const sd of [-1, 1]) for (let i = 0; i < n; i++) if (R() > 0.2) {
-      const loose = R() < 0.12 ? rand(0.12, 0.35) : 0;
+    for (const sd of [-1, 1]) for (let i = 0; i < n; i++) if (R() > (part ? 0.4 : 0.28) && part * (i - 1.5) >= 0) {
+      const loose = R() < 0.25 ? rand(0.12, 0.35) : 0;
       B.add('rackEnd', at(sd * (1.48 + loose * 1.2), 3.75 - loose, -CAR_L / 2 + l * (i + 0.5)), l - 0.1, 5.0, 0.07, yaw + (sd > 0 ? 1 : -1) * Math.PI / 2, loose ? loose * 0.6 : 0, 0, 'rack');
     }
     for (const h of [-1, 1]) if (R() > 0.25) box('rackEnd', 0, 3.6, h * (CAR_L / 2 - 0.05), 2.9, 5.0, 0.1);
-    for (let i = 0; i < n; i++) if (R() > 0.22) box('roof', 0, 6.35 - (R() < 0.12 ? 0.5 : 0), -CAR_L / 2 + l * (i + 0.5), 3.1, 0.26, l - 0.06);
+    for (let i = 0; i < n; i++) if (R() > 0.35) box('roof', 0, 6.35 - (R() < 0.3 ? rand(0.3, 1.1) : 0), -CAR_L / 2 + l * (i + 0.5), 3.1, 0.26, l - 0.06);
   } else if (kind === 'box') {
     const col = RUSTED[Math.floor(R() * RUSTED.length)];
     if (bare) { box('rust', 0, 1.0, 0, 2.7, 0.5, 16.4); for (const z of [-8, -4, 0, 4, 8]) for (const x of [-1.35, 1.35]) box('rust', x, 2.9, z, 0.15, 3.8, 0.15); return; }
@@ -629,10 +634,56 @@ function carAt(B, kind, o, yaw, pitch, roll, rand, R) {
     for (const h of [-1, 1]) if (R() > 0.2) box('roof', 0, 5.05, h * 4.1, 3.0, 0.2, 8.1);
   } else {
     box('rust', 0, 1.05, 0, 2.6, 0.35, CAR_L);
-    for (const h of [-1, 1]) for (const lvl of R() < 0.55 ? [0, 1] : [0]) if (R() > 0.15) {
-      const slip = lvl && R() < 0.3 ? rand(-0.7, 0.7) : 0;
+    for (const h of [-1, 1]) for (const lvl of R() < 0.55 ? [0, 1] : [0]) if (R() > 0.15 && part * h >= 0) {
+      const slip = lvl && R() < 0.6 ? rand(-1.1, 1.1) : 0;
       B.add(R() < 0.5 ? 'rust' : ['tarp', 'crane', 'gold', 'tin', 'red'][Math.floor(R() * 5)], at(slip, 2.55 + lvl * 2.65, h * 6.4), 2.5, 2.6, 12.2, yaw + slip * 0.1, pitch, roll);
     }
+  }
+}
+// what became of each car: shares of [snapped in two, jackknifed off the rails, thrown on its side, hanging off the bridge]; the rest lean
+const WRECKED = [0.34, 0.26, 0.17, 0.13];
+const NEAR_HANG = 0.34, NEAR_SNAP = 0.5; // over the route: shares slewed out over the bridge's edge, nose down, and snapped
+/**
+ * One car of a stalled train, wrecked. m, a0: where along and across the line; near: over (or under) the route,
+ * where it has to stay on its rails; over: the line's a bridge; floor: the ground beside it; clear: see crossingPieces.
+ */
+function trainWreck(B, P, m, a0, yaw, { near, over, floor, clear }, rand, R) {
+  const kind = CAR_KINDS[Math.floor(R() * CAR_KINDS.length)], sd = Math.sign(a0), p = new THREE.Vector3(), q = new THREE.Vector3();
+  P(m, 0, 0, p); P(m, 1, 0, q);
+  const side = Math.sign((q.x - p.x) * Math.cos(yaw) - (q.z - p.z) * Math.sin(yaw)) || 1; // which way 'across the line' is in the car's own frame
+  const bogie = (h, d = 0, turn = 0) => B.add('dark', P(m + h * (CAR_L / 2 - 3.2), a0 + d, 0.5, p), 2.0, 0.85, 3.0, yaw + turn);
+  let r = R();
+  if (near && over && (r -= NEAR_HANG) < 0) {
+    // slewed off the bridge, its nose hanging out over the road
+    const turn = (R() < 0.5 ? 1 : -1) * rand(0.35, 0.6), h = R() < 0.5 ? 1 : -1, tip = rand(0.1, 0.2);
+    carAt(B, kind, P(m, a0 + sd * rand(1.2, 2.4), rand(0.2, 0.6), new THREE.Vector3()), yaw + turn, h * tip, rand(-0.25, 0.25), rand, R);
+    for (const e of [-1, 1]) bogie(e, rand(-0.6, 0.6), rand(-0.7, 0.7));
+  } else if ((r -= near ? NEAR_SNAP : WRECKED[0]) < 0) {
+    // broken in the middle: buckled up like a tent, or shoved out sideways
+    const up = over || !near ? rand(1.8, 5) : rand(0.2, 0.7), out = near ? rand(-0.5, 0.5) : sd * rand(-0.5, 3.2);
+    for (const h of [-1, 1]) {
+      const roll = rand(-0.14, 0.14);
+      carAt(B, kind, P(m + h * 0.3, a0 + out, up, new THREE.Vector3()), yaw - h * side * Math.asin(out / 13), h * Math.asin(up / 13), roll, rand, R, h);
+      bogie(h, 0, rand(-0.2, 0.2));
+      for (let i = 0; i < 3; i++) B.beam('rust', P(m + h * 0.3, a0 + out + rand(-1.3, 1.3), up + rand(0.8, 5), p), P(m - h * rand(0.6, 2.2), a0 + out + rand(-1.8, 1.8), up + rand(0.2, 5.5), q), 0.1); // torn frame
+    }
+  } else if (!near && (r -= WRECKED[1]) < 0) {
+    // jackknifed across the tracks, one end out over the edge
+    const turn = (R() < 0.5 ? 1 : -1) * rand(0.35, 0.9);
+    carAt(B, kind, P(m, a0 + sd * rand(0, 2), rand(-0.2, 0.3), new THREE.Vector3()), yaw + turn, rand(-0.05, 0.05), rand(-0.22, 0.22), rand, R);
+    for (const h of [-1, 1]) if (R() < 0.7) bogie(h, rand(-0.8, 0.8), rand(-0.9, 0.9));
+  } else if (!near && (r -= WRECKED[2]) < 0) {
+    carAt(B, kind, P(m, a0 + sd * 0.6, 1.5, new THREE.Vector3()), yaw + rand(-0.12, 0.12), 0, side * sd * -1.5, rand, R);
+    for (const h of [-1, 1]) if (R() < 0.6) bogie(h, rand(-1, 1), rand(-1, 1));
+  } else if (!near && over && (r -= WRECKED[3]) < 0 && (P(m, sd * 11, 0, p), clear(p.x, p.z, 13))) {
+    // gone over the side: its tail still up on the bridge, its nose in the ground
+    P(m, sd * (RAIL_W / 2 + 0.4), 0.2, p); P(m, sd * (RAIL_W / 2 + 1.4), 0.2, q);
+    const dir = Math.atan2(q.x - p.x, q.z - p.z), tilt = Math.asin(Math.min(0.96, Math.max(0.3, (p.y - floor) / CAR_L)));
+    carAt(B, kind, new THREE.Vector3(p.x + Math.sin(dir) * 13 * Math.cos(tilt), p.y - 13 * Math.sin(tilt), p.z + Math.cos(dir) * 13 * Math.cos(tilt)), dir + rand(-0.15, 0.15), tilt, rand(-0.2, 0.2), rand, R);
+  } else {
+    // still standing, but shoved off its bogies and leaning
+    carAt(B, kind, P(m, a0 + rand(-0.4, 0.4), rand(-0.35, 0), new THREE.Vector3()), yaw + rand(-0.07, 0.07), rand(-0.03, 0.03), rand(0.1, near ? 0.22 : 0.34) * (R() < 0.5 ? 1 : -1), rand, R);
+    for (const h of [-1, 1]) bogie(h, 0, rand(-0.15, 0.15));
   }
 }
 function yardLine(c, cf, B, P, rand, R, yaw, signYaw, clear) {
@@ -692,10 +743,7 @@ function yardLine(c, cf, B, P, rand, R, yaw, signYaw, clear) {
     for (let t = t0 + rand(-4, 12); t + CAR_L < end + 6; t += CAR_L + CAR_GAP + (R() < 0.12 ? rand(8, 24) : 0)) {
       const m = t + CAR_L / 2;
       if (lost(m, CAR_L / 2 + 1)) continue;
-      // some knocked askew, a few thrown right over on their sides
-      const r = R(), over = r < 0.09 && Math.abs(m) > mainHalf + 16, off = r < 0.3, sd = Math.sign(a0);
-      if (!over) for (const h of [-1, 1]) if (R() > 0.05) B.add('dark', P(m + h * (CAR_L / 2 - 3.2), a0, 0.5, p), 2.0, 0.85, 3.0, yaw);
-      carAt(B, CAR_KINDS[Math.floor(R() * CAR_KINDS.length)], P(m, a0 + (over ? sd * 0.6 : off ? sd * 0.3 : 0), over ? 1.5 : 0, new THREE.Vector3()), yaw + (off ? rand(-0.05, 0.05) : 0), over ? 0 : off ? rand(-0.02, 0.02) : 0, over ? sd * -1.5 : off ? rand(-0.13, 0.13) : 0, rand, R);
+      trainWreck(B, P, m, a0, yaw, { near: Math.abs(m) < mainHalf + 16, over: c.over, floor, clear }, rand, R);
     }
   }
 }
@@ -782,18 +830,8 @@ export function crossingPieces(c, cf, F, mat, clear = () => true) {
       for (const t of [-sp + 0.5, sp - 0.5]) B.add('blue', P(t, a, gBot - 0.35, p), 0.8, 0.6, 0.7, yaw);
       for (const [q0, q1] of [[t0, -sp], [sp, t1]]) B.add('conc', P((q0 + q1) / 2, a, -1.0, p), 0.35, 1.5, q1 - q0, yaw);
     }
-    // the freight stalled across it: autoracks, one of them shoved off its bogies and leaning
-    const CAR = 26, GAP = 1.5; let k = 0;
-    for (let t = t0 + rand(-4, 6); t < t1 - 10; t += CAR + GAP, k++) {
-      const off = Math.abs(t + CAR / 2 - sp - 20) < 14, roll = off ? 0.13 : 0, dy = off ? -0.25 : 0, a = 2.2 + (off ? 0.5 : 0), yw = yaw + (off ? 0.05 : 0), m = t + CAR / 2;
-      B.add('rackEnd', P(m, a, 1.0 + dy, p), 2.7, 0.5, CAR, yw, 0, roll);
-      // the +z face carries the painted side, so each side is its own thin panel turned out
-      for (const sd of [-1, 1]) for (const h of [-1, 1]) B.add('rackEnd', P(m + h * CAR / 4, a + sd * 1.5 - (roll ? 0.45 : 0), 3.75 + dy, p), CAR / 2, 5.0, 0.08, yw + (sd > 0 ? 1 : -1) * -Math.PI / 2, roll * (sd > 0 ? 1 : -1), 0, 'rack');
-      for (const h of [-1, 1]) B.add('rackEnd', P(m + h * (CAR / 2 - 0.05), a - (roll ? 0.45 : 0), 3.75 + dy, p), 3.0, 5.0, 0.1, yw, 0, roll);
-      for (let j = 0; j < 4; j++) B.add('roof', P(m - CAR / 2 + (j + 0.5) * CAR / 4, a - (roll ? 0.8 : 0), 6.4 + dy, p), 3.1, 0.32, CAR / 4, yw, 0, roll);
-      for (const h of [-1, 1]) for (const w of [-0.9, 0.9]) for (const g of [-0.72, 0.72]) B.add('dark', P(m + h * (CAR / 2 - 3.2) + w, 2.2 + g, 0.5, p), 0.14, 0.9, 0.9, yaw);
-      for (const h of [-1, 1]) B.add('dark', P(m + h * (CAR / 2 - 3.2), 2.2, 0.55, p), 2.0, 0.4, 2.8, yaw);
-    }
+    // the freight wrecked across it
+    for (let t = t0 + rand(-4, 6); t < t1 - 10; t += CAR_L + CAR_GAP) trainWreck(B, P, t + CAR_L / 2, 2.2, yaw, { near: Math.abs(t + CAR_L / 2) < mainHalf + 16, over: true, floor: GROUND_Y, clear }, rand, R);
     // clearance signs on the girder the courier rides up to
     for (const t of [-sp * 0.55, sp * 0.45]) B.add('back', P(t, -half - 0.52, -0.95, p), 2.6, 0.62, 0.06, signYaw, 0, rand(-0.03, 0.03), 'clear');
     for (let t = t0; t < t1; t += 6) B.add('ballast', P(t + 3, 0, -0.3, p), RAIL_W - 1.4, 0.4, 6, yaw);

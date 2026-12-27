@@ -178,6 +178,10 @@ const CORNER_SLIDE = 0.35;
 const KICK_FULL = 0.75;
 const LEAP_POP = 1.0; // m/s of extra sideways push as the bike leaves an open edge
 const BLOCK_RAMP = { rise: 2.2, home: true }; // a fallen building's rubble heap: a ramp that throws you back over to the freeway
+// coming down on a wreck from the air, the bike bounces off its roof and rides on, no speed lost
+const ROOF_CATCH = 1.1; // m under the roof its wheels can be and still get up onto it (lower, it's a crash)
+const ROOF_HOP = 3, ROOF_BOUNCE = 0.35; // m/s it's thrown back up at least, and share of its fall it keeps
+const ROOF_MIN_V = 9; // m/s it leaves the roof with at least, so it can't end up parked on one
 const LAND_MARGIN = 0.2; // m past a deck's edge that still counts as landing on it
 // In the air the bike keeps the line it left on: the road bends away under it, and only a little
 // of the stick still turns it (AIR_STEER of TURN_ACC). Clear the barrier on the outside of a bend
@@ -506,6 +510,7 @@ export class Player {
     if (!R) return;
     // (a shove sideways is picked up from the kick itself in sprung(), whoever gave it)
     if (type === 'crash') R.pitchV += CRASH_PITCH;
+    else if (type === 'roof') { R.pitchV += SLAM_PITCH * 0.35; R.dropV -= SLAM_DROP * 0.6; }
     else if (type === 'bump' && !data?.hazard) { R.pitchV += ROOF_DUCK; R.dropV -= SLAM_DROP * 0.5; }
   }
 
@@ -1012,7 +1017,8 @@ export class Player {
       const ds = this.s - h.s;
       const dx = this.x - h.x;
       if (Math.abs(ds) > h.hl + 7) return false;
-      if (ghost && h.type !== 'ramp') return false;
+      if ((ghost || this.hop) && h.type !== 'ramp' && (h.type !== 'car' || this.yAir <= 0)) return false;
+      if (this.hop && h.type === 'ramp') return false;
       if (h.type === 'ramp') {
         // the slab runs from h.back to h.slabTop (metres along the road from the wreck's centre)
         const back = h.back ?? -5.8, top = h.slabTop ?? 0.4;
@@ -1046,16 +1052,17 @@ export class Player {
         if (Math.abs(ds) < h.hl + 0.8 && Math.abs(dx) < h.hw + 0.45 && this.yAir < (h.rise || 1.3) + 0.3) return this.crash(h, dx);
         return false;
       }
-      if (ghost) return false;
       const height = h.top || (h.model === 'truck' ? 2.9 : h.type === 'debris' ? 1.2 : 1.6);
       if (this.yAir >= height) return false;
+      if (h.type === 'car' && this.yAir > 0 && this.yAir > height - ROOF_CATCH && this.overCar(h)) return this.roofHop(height);
+      if (ghost || this.hop) return false;
       if (h.type === 'car' && h.rot !== undefined) return this.hitCar(h);
       if (Math.abs(ds) < h.hl + 0.9 && Math.abs(dx) < h.hw + 0.4) return this.crash(h, dx);
       return false;
     };
     // still flashing from a knock, it passes through wrecks, but a ramp still throws it (skipping
     // ramps too left it inside the wreck as the flashing ended, and it crashed)
-    if (this.hop) return;
+    if (this.deck && this.hop) return; // (on the way over to a side deck)
     const ghost = this.invuln > 0 || this.bumpCool > 0;
     // at top speed the bike covers several metres a frame: test the path in short steps so it can't
     // skip over a hazard; a hit leaves the bike where it happened
@@ -1069,6 +1076,26 @@ export class Player {
     }
     this.s = s1;
     this.x = x1;
+  }
+
+  /** Is any of the bike over the car's own outline? */
+  overCar(h) {
+    const c = Math.cos(h.rot || 0), sn = Math.sin(h.rot || 0), halfW = (h.model === 'truck' ? 1.3 : 1.0) * WRECK_SCALE + 0.38;
+    return [0.9, 0, -0.8].some((off) => {
+      const dx = this.x - h.x, ds = this.s + off - h.s;
+      return Math.abs(-dx * sn + ds * c) < h.hl + 0.38 && Math.abs(dx * c + ds * sn) < halfW;
+    });
+  }
+
+  /** Down onto a wreck's roof: thrown back up off it, over the hood and on, at the speed it had. */
+  roofHop(top) {
+    const roadVy = this.crest ? Math.max(0, this.v) * roadCurve(this.L, this.s).grade : 0; // (off a crest vy is the world's, else the road's)
+    const fall = Math.max(0, roadVy - this.vy);
+    this.yAir = top;
+    this.vy = Math.max(this.vy, roadVy + Math.max(ROOF_HOP, fall * ROOF_BOUNCE));
+    this.v = Math.max(this.v, ROOF_MIN_V);
+    this.emit('roof');
+    return false;
   }
 
   /**
