@@ -88,9 +88,9 @@ const KINDS = {
     ['D', 1, true, true, [[110, -330, G], [106, -220, -6], [122, -120, 0], [170, -62, 2], [240, -34, 1], [320, -30, 0]]],
     ['E', 1, true, true, [[-110, 330, G], [-106, 220, -6], [-122, 120, 0], [-170, 62, 2], [-240, 34, 1], [-320, 30, 0]]],
   ],
-  // the freeway sunk in a cut: carriageways wall to wall, streets and a footbridge over at street level
+  // the freeway sunk in a flooded cut: the route and one more carriageway standing in the water (ic.water, track.js), streets and a footbridge over at street level
   trench: [
-    ['tn', 3, false, false, [[-320, -23.5, 0], [0, -23.5, 0], [320, -23.5, 0]]], ['ts', 3, false, false, [[-320, 23.5, 0], [0, 23.5, 0], [320, 23.5, 0]]],
+    ['ts', 3, false, false, [[-320, 23.5, 0], [0, 23.5, 0], [320, 23.5, 0]]],
     ['st1', 4, false, false, [[-190, -130, 7.4], [-186, 0, 7.4], [-182, 130, 7.4]]],
     ['st2', 3, false, false, [[190, -130, 7.4], [186, 0, 7.4], [190, 130, 7.4]]],
     ['foot', 1, true, false, [[-120, -120, 7.4], [-108, -60, 7.4], [-104, -20, 7.8], [-108, 20, 7.8], [-104, 60, 7.4], [-96, 120, 7.4]]],
@@ -102,6 +102,7 @@ const KINDS = {
 const FAM = { A1: 'A', A2: 'A', A: 'A', B1: 'B', B2: 'B', B: 'B' };
 const CUT = 33, CUT_H = 7.4; // m from the route to the cut's walls, and up to street level
 const CUT_FLOOR = -2.25; // m, the cut's floor under the carriageways
+const CUT_WAVE = 5; // m between the points of the flood in a cut, so its waves can heave
 const CUT_WIDE = 100; // m from the route the raised street level runs out to
 const CUT_RISE = 70; // m along the route over which the ground climbs to street level at each end
 const MAST_H = 34; // m over the route, the high-mast lights
@@ -409,7 +410,7 @@ export function pieces(world, ic, g) {
     caps.forEach(([x, y, z, yaw, w], i) => km.setMatrixAt(i, Mx.compose(T.set(x, y, z), Q.setFromAxisAngle(Y, yaw), S.set(w, 1.1, 1.8))));
     km.count = caps.length;
     for (const m of [cm, km]) { m.castShadow = m.receiveShadow = true; g.add(m); }
-    if (districtAt(L, ic.s).wet) for (const [x, z] of cols) world.addFoam(g, x, z, COL_R + 0.6);
+    if (districtAt(L, ic.s).wet || ic.kind === 'trench') for (const [x, z] of cols) world.addFoam(g, x, z, COL_R + 0.6);
   };
 
   // gantries over the route, street lights along it, a clearance sign on a fascia
@@ -445,21 +446,33 @@ export function pieces(world, ic, g) {
     const row = (u, sd) => {
       frameAt(L, ic.s + u, F);
       const o = F.pos.clone(), rt = F.right.clone().multiplyScalar(sd), t = cutTop(u, o.y);
-      return { t, yaw: F.heading, rt, P: (v, y) => o.clone().addScaledVector(rt, v).setY(o.y + y) };
+      return { t, wl: ic.water - o.y, half: F.half + SHOULDER + BARRIER_W - 0.1, yaw: F.heading, rt, P: (v, y) => o.clone().addScaledVector(rt, v).setY(o.y + y) };
     };
+    let u0 = Infinity, u1 = -Infinity; // the flooded stretch: wherever the walls stand over the water
+    const wet = (q) => q.t > q.wl + 0.8;
+    const twin = decks.find((d) => d.name === 'ts'), TWIN = 23.5, twinSide = (sd) => sd === ic.flip; // the other carriageway (KINDS.trench)
     for (const sd of [-1, 1]) {
       let a = row(-IX_REACH + 8, sd);
       for (let u = -IX_REACH + 8 + S; u <= IX_REACH - 8; u += S) {
         const b = row(u, sd), into = a.rt.clone().negate(), out = a.rt;
         const flat = (m, v0, v1, dy) => B.quad(m, a.P(v0, a.t + dy), a.P(v1, a.t + dy), b.P(v1, b.t + dy), b.P(v0, b.t + dy), up);
-        const wall = (m, v, y0, y1, n) => B.quad(m, a.P(v, y0(a)), b.P(v, y0(b)), b.P(v, y1(b)), a.P(v, y1(a)), n);
-        B.quad('conc', a.P(0, CUT_FLOOR), a.P(CUT, CUT_FLOOR), b.P(CUT, CUT_FLOOR), b.P(0, CUT_FLOOR), up);
+        const wall = (m, v, y0, y1, n, vb = () => v) => B.quad(m, a.P(v, y0(a)), b.P(vb(b), y0(b)), b.P(vb(b), y1(b)), a.P(v, y1(a)), n);
+        const fl = (q) => Math.min(CUT_FLOOR, q.wl - 1), flood = wet(a) && wet(b);
+        if (flood) {
+          if (u - S < u0) u0 = u - S;
+          if (u > u1) u1 = u;
+          // both carriageways stand on solid walls down into the water
+          wall('conc', a.half, () => -1.5, (q) => q.wl - 1, out, (q) => q.half);
+          if (twinSide(sd)) for (const [v, n] of [[TWIN - twin.half + 0.25, into], [TWIN + twin.half - 0.25, out]]) wall('conc', v, () => -1.5, (q) => q.wl - 1, n);
+        } else B.quad('conc', a.P(0, CUT_FLOOR), a.P(CUT, CUT_FLOOR), b.P(CUT, CUT_FLOOR), b.P(0, CUT_FLOOR), up);
+        // a dam across at each end of the flood
+        if (wet(a) !== wet(b)) { const q = wet(a) ? a : b, n = new THREE.Vector3(Math.sin(q.yaw), 0, Math.cos(q.yaw)), h = Math.min(-0.3, Math.max(CUT_FLOOR, q.wl + 0.6)); for (const k of [-1, 1]) B.quad('conc', q.P(0, q.wl - 1), q.P(CUT, q.wl - 1), q.P(CUT, h), q.P(0, h), n.clone().multiplyScalar(k)); }
         if (a.t > CUT_FLOOR || b.t > CUT_FLOOR) {
-          wall('conc', CUT, () => CUT_FLOOR, (q) => Math.max(CUT_FLOOR, q.t + 0.5), into);
+          wall('conc', CUT, fl, (q) => Math.max(CUT_FLOOR, q.t + 0.5), into);
           B.quad('conc', a.P(CUT, a.t + 0.5), a.P(CUT + 0.6, a.t + 0.5), b.P(CUT + 0.6, b.t + 0.5), b.P(CUT, b.t + 0.5), up);
           wall('conc', CUT + 0.6, (q) => q.t, (q) => q.t + 0.5, out);
           if (a.t > 2) {
-            B.add('conc', a.P(CUT - 0.1, (a.t + CUT_FLOOR) / 2 + 0.2), 0.5, a.t - CUT_FLOOR + 0.4, 0.7, a.yaw); // a pilaster every S m
+            B.add('conc', a.P(CUT - 0.1, (a.t + fl(a)) / 2 + 0.2), 0.5, a.t - fl(a) + 0.4, 0.7, a.yaw); // a pilaster every S m
             for (const y of [0.9, 1.4]) B.beam('back', a.P(CUT + 0.3, a.t + y), b.P(CUT + 0.3, b.t + y), 0.09); // the handrail
             B.add('back', a.P(CUT + 0.3, a.t + 0.95), 0.1, 0.95, 0.1, a.yaw);
           }
@@ -471,6 +484,26 @@ export function pieces(world, ic, g) {
         a = b;
       }
     }
+    // the water: one level sheet from wall to wall, under both carriageways, foaming a little along the walls
+    if (u1 <= u0) return;
+    const cols = Math.round(2 * CUT / CUT_WAVE), rows = Math.round((u1 - u0) / CUT_WAVE), pos = [], nor = [], sh = [], idx = [];
+    for (let i = 0; i <= rows; i++) {
+      frameAt(L, ic.s + u0 + (u1 - u0) * i / rows, F);
+      for (let k = 0; k <= cols; k++) {
+        const v = CUT * (2 * k / cols - 1);
+        pos.push(F.pos.x + F.right.x * v, ic.water, F.pos.z + F.right.z * v); nor.push(0, 1, 0); sh.push(k === 0 || k === cols ? 0.6 : 0);
+        if (i && k) { const q = i * (cols + 1) + k, o = q - cols - 1; idx.push(o - 1, q - 1, o, o, q - 1, q); }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('aShore', new THREE.Float32BufferAttribute(sh, 1));
+    geo.setIndex(idx);
+    const m = new THREE.Mesh(geo, world.mats.water);
+    m.userData.ownGeo = true;
+    m.receiveShadow = true;
+    g.add(m);
   };
 
   const props = () => {

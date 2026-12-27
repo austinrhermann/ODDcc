@@ -595,13 +595,13 @@ function billboard(B, F, o, R, rand, p, q) {
 }
 
 // ---------------- crossings: footbridges, the rail bridge, girders under the overpasses ----------------
-// ---- trainyards (track.js YARDS): one line of a yard, two tracks, plainer than a lone rail bridge since a dozen stand together ----
+// ---- trainyards (track.js YARDS): one line of a yard, two tracks, plainer than a lone rail bridge since several stand together ----
 const YARD_FULL = 0.85; // chance a track has a train on it
 const CAR_L = 26, CAR_GAP = 1.5; // m
 const CAR_KINDS = ['rack', 'rack', 'rack', 'rack', 'box', 'box', 'cans']; // autoracks mostly (the owner's photo), boxcars and containers on flats among them
 function yardLine(c, cf, B, P, rand, R, yaw, signYaw, clear) {
   const p = new THREE.Vector3(), q = new THREE.Vector3(), { C, mainHalf } = cf, t0 = -c.lenL, t1 = c.lenR, half = RAIL_W / 2, len = t1 - t0;
-  const first = c.yard.i === 0, last = c.yard.i === c.yard.n - 1;
+  const { first, last } = c.yard; // of its group
   if (c.over) {
     // open over the route: bare ties on two stringers between the girders, so the trains show from below; a slab beyond
     const sp = mainHalf + 1.6;
@@ -625,7 +625,7 @@ function yardLine(c, cf, B, P, rand, R, yaw, signYaw, clear) {
       B.add('conc', P(s * t, 0, -2.0, p), RAIL_W, 1.0, 1.8, yaw); // the cap
     }
   }
-  // ballast: below the route the beds meet, so the lines make one wide yard (each a hair off the next's height, so they don't flicker)
+  // ballast: below the route the beds meet, so a group's lines make one wide yard (each a hair off the next's height, so they don't flicker)
   const bw = c.over ? RAIL_W - 1.4 : 12.4, by = c.over ? -0.3 : -0.3 + (c.yard.i % 2) * 0.03;
   for (let t = t0; t < t1; t += 6) if (!c.over || Math.abs(t + 3) > mainHalf + 4) B.add('ballast', P(t + 3, 0, by, p), bw, 0.4, 6, yaw);
   // the embankment a yard below the route lies on, walled at its ends
