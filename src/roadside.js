@@ -370,7 +370,7 @@ export function planRoadside(world) {
     L.sections.some((sc) => sc.type !== SEC.ROAD && s > sc.s0 - pad && s < sc.s1 + pad) ||
     L.crossings.some((c) => Math.abs(c.s - s) < pad) ||
     L.gaps.some((q) => s > q.s0 - pad * 0.5 && s < q.s1 + pad * 0.5) ||
-    (L.interchanges || []).some((ic) => Math.abs(s - ic.s) < 360) ||
+    (L.interchanges || []).some((ic) => Math.abs(s - ic.s) < ic.reach + 15) ||
     (L.xtowers || []).some((t) => Math.abs(s - t.s) < pad + 40);
   const barrierGone = (s, side) => world.openEdge(s, side) || L.edges.some((e) => e.side === side && s > e.s0 - 6 && s < e.s1 + 6) ||
     L.parallels.some((p) => p.side === side && s > p.s0 && s < p.s1);

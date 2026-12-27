@@ -184,7 +184,7 @@ function routeCards(list) {
       <div class="letter">${megaSvg('ABC'[i])}</div>
       <div class="map">${routeSvg(Lp)}</div>
       <div class="tough"><i style="width:${Math.round(((i + 1) / 3) * 100)}%"></i></div>
-      <div class="stat">${megaSvg(`${(Lp.exitS / 1000).toFixed(1)} KM`)}</div>
+      <div class="stat">${megaSvg(`${((Lp.exitS - Lp.rampUpS) / 1609.344).toFixed(1)} MI`)}</div>
       <div class="stat">${megaSvg(fmtTime(Lp.timeLimit))}</div>
     </button>`).join('');
 }
@@ -1025,12 +1025,13 @@ function buildSettingsUI() {
 
 /** Third-person camera sliders, live on the paused ride, with a readout to send back. */
 function buildCameraUI() {
-  const deg = (v) => `${Math.round(v)}°`, m = (v) => `${(+v).toFixed(1)} m`;
+  const FT = 3.28084, ft = (v) => +(v * FT).toFixed(1);
+  const deg = (v) => `${Math.round(v)}°`, m = (v) => `${(v * FT).toFixed(1)} ft`; // (kept in metres, shown in feet)
   const fields = { dist: m, height: deg, swing: deg, fov: deg, ahead: m, right: m, pull: (v) => (+v).toFixed(2) };
   const sync = () => {
     for (const [k, f] of Object.entries(fields)) { $(`c-${k}`).value = settings.cam[k]; setMega($(`v-c-${k}`), f(settings.cam[k])); }
     const c = settings.cam;
-    $('cam-readout').textContent = `camera: dist ${c.dist} · pull ${c.pull} · height ${c.height} · swing ${c.swing} · fov ${c.fov} · ahead ${c.ahead} · side ${c.right}` +
+    $('cam-readout').textContent = `camera (ft): dist ${ft(c.dist)} · pull ${c.pull} · height ${c.height} · swing ${c.swing} · fov ${c.fov} · ahead ${ft(c.ahead)} · side ${ft(c.right)}` +
       ` (screen x${(rig.distScale || 1).toFixed(2)})`;
   };
   const commit = () => { Object.assign(rig.iso, settings.cam); saveSettings(settings); sync(); };

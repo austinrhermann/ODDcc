@@ -15,7 +15,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { roadsideMaterial, planRoadside, buildRoadside, crossingPieces, Boxes } from './roadside.js';
 import { landmarkKind, buildLandmark, buildCrossed, XT_TRIGGER, XT_SHAKE, XT_FPS, XT_TIME, XT_PACE } from './landmarks.js';
 
-import { layoutInterchange, onInterchange, interchangeMaterials, pieces as interchangePieces, IX_REACH } from './interchange.js';
+import { layoutInterchange, onInterchange, interchangeMaterials, pieces as interchangePieces } from './interchange.js';
 const XT_DUST = 20; // dust puffs along each crossed tower when it lands, and rolling down the road
 const XT_CREAK = 0.45; // s between the steel snaps and bends while a crossed tower falls
 const XT_HAZE = 0.6; // the dust's opacity, a share of what it was: thin enough to see the road through
@@ -360,7 +360,7 @@ export class World {
     }
     // interchanges: a piece a frame from well ahead, gone once well behind
     for (const ic of L.interchanges || []) {
-      const live = ic.s - s < IX_REACH + 300 && s - ic.s < IX_REACH + 130;
+      const live = ic.s - s < ic.reach + 300 && s - ic.s < ic.reach + 90;
       let o = this.ixObjs.get(ic);
       if (live && !built && (!o || o.todo.length)) {
         if (!o) {
@@ -1143,7 +1143,7 @@ export class World {
 
   inCrossing(x, z, r, sHint, skip = null) {
     for (const ic of this.L.interchanges || []) {
-      const dx = x - ic.cx, dz = z - ic.cz, reach = IX_REACH + 120 + r;
+      const dx = x - ic.cx, dz = z - ic.cz, reach = 370 + r;
       if (dx * dx + dz * dz < reach * reach && onInterchange(ic, x, z, r)) return true;
     }
     for (const c of this.L.crossings) {
