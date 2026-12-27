@@ -21,8 +21,8 @@ const BLEND_OUT = 0.45;
 const OUTRO_BLEND = 2.4; // seconds to lift into the closing shot
 const OUTRO = { elev: 44, dist: 92, fov: 36 }; // lifting back out of first person after a tunnel is quicker, so the open sky is behind you sooner
 
-// A fall: the camera stays up by the road and turns to watch the bike all the way down, from FALL_CAM.up m over the deck, .back m behind
-const FALL_CAM = { up: 9, back: 13, t: 0.35 }; // m, m, s to swing there
+// A fall: the camera closes in on the rider and follows them down, .back m behind and .up m over them, creeping in to .near of that
+const FALL_CAM = { up: 2.6, back: 6, near: 0.8, t: 0.3, zoom: 0.68 }; // m, m, share, s to swing there; at the blast it holds still outside the fire and zooms in to .zoom of its angle
 const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 /**
@@ -94,10 +94,21 @@ export class CameraRig {
     this.look.y -= 0.3;
     this.isoPos.copy(this.look).add(off);
     if (this.fall > 0) {
-      const f = ease(this.fall), at = this.fallAt || (this.fallAt = new THREE.Vector3());
-      at.copy(P.anchor).addScaledVector(fwd, -FALL_CAM.back * (this.distScale || 1)).y += FALL_CAM.up * (this.distScale || 1);
-      this.isoPos.lerp(at, f);
-      this.look.lerp(P.root.position, f);
+      const f = ease(this.fall), at = this.fallAt || (this.fallAt = new THREE.Vector3()), rider = P.doll ? P.doll.at : P.root.position;
+      const fl = P.falling, zoom = Math.max(FALL_CAM.near, 1 - fl.t * 0.15) * Math.sqrt(this.distScale || 1);
+      // down a hole it comes down through the hole after them, not through the road behind it
+      let back = FALL_CAM.back * zoom;
+      if (fl.src?.xc !== undefined) back = Math.min(back, Math.max(2.5, P.s - fl.src.s0 - 0.8));
+      const up = FALL_CAM.up * zoom + (FALL_CAM.back * zoom - back) * 0.8;
+      // (and never from inside a building)
+      for (let i = 0; i < 5; i++, back *= 0.65) {
+        at.copy(rider).addScaledVector(fwd, -back).y += up;
+        const b = L.blockAt?.(at.x, at.z, 0.8);
+        if (!b || at.y > b.top + 0.8) break;
+      }
+      if (fl.boom === undefined || !this.boomAt) this.boomAt = (this.boomAt || new THREE.Vector3()).copy(at);
+      this.isoPos.lerp(this.boomAt, f);
+      this.look.lerp(rider, f).y -= 0.6 * f; // (a little under them, so the bike and its blast are in the picture)
     }
     this.m.lookAt(this.isoPos, this.look, this.up);
     this.isoQ.setFromRotationMatrix(this.m);
@@ -137,6 +148,8 @@ export class CameraRig {
     const fpvFov = a >= 1.5 ? this.fpv.fov
       : Math.min(100, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.fpv.fov) / 2) * 1.5 / a)));
     this.cam.fov = THREE.MathUtils.lerp(I.fov, fpvFov, e);
+    this.fallZoom = this.fall > 0 && P.falling.boom !== undefined ? (this.fallZoom ?? 1) + (FALL_CAM.zoom - (this.fallZoom ?? 1)) * Math.min(1, dt * 5) : 1;
+    this.cam.fov *= this.fallZoom;
     this.cam.near = THREE.MathUtils.lerp(0.5, this.fpv.near, e);
 
     // ---- closing shot: lift away to a high, wide view of the off-ramp loop, like REF 050's

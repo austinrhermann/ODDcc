@@ -214,11 +214,10 @@ export class Race {
     g.xd = n.xd;
     const F = frameAt(this.L, b.s, b.F);
     b.pose(dt, F);
-    if (n.fl) b.root.rotation.x = n.rx;
+    if (n.fl) { b.root.rotation.x = n.rx; b.limp(dt, F); } else b.endLimp(); // their rider goes limp here too
     if (n.fl === 2) {
-      // their bike has blown up below: its parts fly here too, and the rider tumbles on alone
-      if (!b.bikeGone) { b.root.updateMatrixWorld(true); if (Math.abs(b.s - (this.localS ?? b.s)) < 220) this.drones.bikeBlast(b, b.root.position.y); b.wreckBike(true); }
-      b.tumble(n.rx);
+      // their bike has blown up below: its parts fly here too, and the rider is thrown out
+      if (!b.bikeGone) { b.root.updateMatrixWorld(true); if (Math.abs(b.s - (this.localS ?? b.s)) < 220) this.drones.bikeBlast(b, b.root.position.y); b.wreckBike(true); b.limp(0, F, true); }
     } else if (b.bikeGone) b.wreckBike(false);
     b.trackExhaust();
     b.root.visible = Math.abs(b.s - (this.localS ?? b.s)) < 220;
