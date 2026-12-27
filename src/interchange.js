@@ -16,7 +16,8 @@ import { trafficBatch, pickVehicle } from './vehicles.js';
 import { mulberry32 } from './rng.js';
 
 // m along the route either side of its middle, by kind: just what its ramps over the route need, so routes stay short
-export const IX_REACH = { classic: 180, loops: 180, braid: 165, trench: 200 };
+const GROUND_LEVEL = -14; // m: track.js's GROUND_Y, which isn't loaded yet when the constants below are made
+export const IX_REACH = { classic: 180, loops: 180, braid: 165, trench: 205 };
 const U_SCALE = { braid: 0.8, loops: 0.88 }; // a kind drawn in along the route by this much
 const CROSS_CLEAR = 4.8; // m, least height between a lone crossing and an interchange's decks it passes among
 const IX_CLEAR = 5.0; // m, least height between two decks that cross (6.5 at first; tightened so the stack feels compact)
@@ -93,24 +94,28 @@ const KINDS = {
   ],
   // the freeway sunk in a flooded cut: the route and one more carriageway standing in the water (ic.water, track.js), streets and a footbridge over at street level
   trench: [
-    ['ts', 3, false, false, [[-320, 23.5, 0], [0, 23.5, 0], [320, 23.5, 0]]],
-    ['st1', 4, false, false, [[-152, -130, 7.4], [-150, 0, 7.4], [-148, 130, 7.4]]],
-    ['st2', 3, false, false, [[156, -130, 7.4], [154, 0, 7.4], [156, 130, 7.4]]],
-    ['foot', 1, true, false, [[-120, -120, 7.4], [-108, -60, 7.4], [-104, -20, 7.8], [-108, 20, 7.8], [-104, 60, 7.4], [-96, 120, 7.4]]],
-    ['hair', 1, true, true, [[150, -72, 7.4], [95, -60, 8], [50, -48, 9], ...arc(10, 0, 42, 270, 90, 10, 10), [50, 48, 9], [95, 60, 8], [150, 72, 7.4]]],
-    ['swoop', 1, true, true, [[20, -110, 7.4], [40, -66, 9], [68, -24, 15.5], [98, 6, 16.5], [128, 34, 14], [156, 78, 8], [164, 125, 7.4]]],
+    ['ts', 3, false, false, [[-200, 70, G], [-150, 46, G], [-108, 23.5, 0], [0, 23.5, 0], [108, 23.5, 0], [150, 46, G], [200, 70, G]]],
+    ['st1', 4, false, false, [[-88, -130, 7.4], [-86, 0, 7.4], [-84, 130, 7.4]]],
+    ['st2', 3, false, false, [[94, -130, 7.4], [92, 0, 7.4], [94, 130, 7.4]]],
+    ['foot', 1, true, false, [[-66, -120, 7.4], [-60, -60, 7.4], [-56, -20, 7.8], [-58, 20, 7.8], [-56, 60, 7.4], [-52, 120, 7.4]]],
+    ['hair', 1, true, true, [[78, -90, 7.4], [62, -66, 8], [38, -50, 9], ...arc(10, 0, 42, 270, 90, 10, 10), [38, 50, 9], [62, 66, 8], [78, 90, 7.4]]],
+    ['swoop', 1, true, true, [[16, -112, 7.4], [26, -66, 9.5], [40, -24, 15.5], [52, 6, 16.5], [62, 34, 14], [68, 78, 8.5], [70, 125, 7.4]]],
   ],
 };
 // decks of one fork: the trunk and its two branches join, so they never lift clear of each other
 const FAM = { A1: 'A', A2: 'A', A: 'A', B1: 'B', B2: 'B', B: 'B' };
 const CUT = 33, CUT_H = 7.4; // m from the route to the cut's walls, and up to street level
-const CUT_FLOOR = -2.25; // m, the cut's floor under the carriageways
+// the sunk freeway: the route drops CUT_DIP m from its usual height, nearly down to the ground, runs level CUT_FLAT m
+// either side of the middle and climbs back out; the banks (street level) rise out of the ground beside it as it comes down
+export const CUT_DIP = 11.4, CUT_FLAT = 104; // m
+export const CUT_WATER = GROUND_LEVEL + 1.35; // the flood in it, which its ends run down into the ground (CUT_SHORE m)
+const CUT_END = 152, CUT_SHORE = 26; // m from the middle to where the banks start
 const CUT_WAVE = 5; // m between the points of the flood in a cut, so its waves can heave
 const CUT_WIDE = 100; // m from the route the raised street level runs out to
-const CUT_RISE = 30; // m along the route over which the ground climbs to street level at each end
+const CUT_RISE = 44; // m along the route over which the banks climb to street level at each end
 const MAST_H = 34; // m over the route, the high-mast lights
 /** Street level beside a cut, u along the route from its middle, as a height over the route at y. */
-const cutTop = (u, y) => { const k = THREE.MathUtils.smoothstep(IX_REACH.trench - 8 - Math.abs(u), 0, CUT_RISE); return (GROUND_Y - y) * (1 - k) + CUT_H * k; };
+const cutTop = (u, y) => GROUND_Y + (CUT_H - CUT_DIP - GROUND_Y) * THREE.MathUtils.smoothstep(CUT_END - Math.abs(u), 0, CUT_RISE) - y;
 
 const pickLanes = (R) => {
   const tot = Object.values(RUN_LANES).reduce((a, b) => a + b, 0);
@@ -251,6 +256,16 @@ export function layoutInterchange(L, ic) {
     }
     placed.push(d);
   }
+  // none comes down on the route itself where a hill rises under it: it's lifted clear there, and eased up to that either side
+  for (const d of decks) {
+    if (d.ground || d.along) continue;
+    const need = d.pts.map((p) => {
+      let y = -Infinity;
+      for (const q of route.pts) if (p.y > q.y - 2.2 && p.y < q.y + ROUTE_CLEAR && Math.hypot(p.x - q.x, p.z - q.z) < d.half + q.half) y = Math.max(y, q.y + ROUTE_CLEAR);
+      return y;
+    });
+    need.forEach((y, i) => { if (y > -Infinity) d.pts.forEach((p, j) => { const h = y - Math.max(0, Math.abs(i - j) - 1) * STEP * 0.14; if (h > p.y && !p.fixed) p.y = h; }); });
+  }
   // where one still runs into a deck of the last interchange, it's broken off there (the longest clear stretch stays)
   if (prev && prev.s + prev.reach > ic.s - ic.reach - 40) for (const d of decks) {
     if (d.ground) continue;
@@ -268,7 +283,7 @@ export function layoutInterchange(L, ic) {
       list.push(p.x, p.z, d.half, p.y, di);
     }
   });
-  if (ic.kind === 'trench') for (let u = -ic.reach; u <= ic.reach; u += 9) for (let v = -CUT - 12; v <= CUT + 12; v += 9) {
+  if (ic.kind === 'trench') for (let u = -CUT_END + 14; u <= CUT_END - 14; u += 9) for (let v = -CUT - 12; v <= CUT + 12; v += 9) {
     frameAt(L, ic.s + u, F); const x = F.pos.x + F.right.x * v, z = F.pos.z + F.right.z * v, k = Math.floor(x / CELL) + ',' + Math.floor(z / CELL);
     (grid.get(k) || (grid.set(k, []), grid.get(k))).push(x, z, 8, 1e9, -1);
   }
@@ -316,8 +331,22 @@ export function crossingFits(L, c) {
   for (const ic of L.interchanges) {
     if (Math.abs(ic.s - c.s) > ic.reach + 190) continue;
     // a sunk freeway's streets and banks stand at street level: only something well over that gets by
-    if (ic.kind === 'trench' && Math.abs(ic.s - c.s) < ic.reach + 25 && c.dy < CUT_H + 2.2) return false;
+    if (ic.kind === 'trench' && Math.abs(ic.s - c.s) < CUT_END + 20 && q.y < CUT_H - CUT_DIP + 2.2) return false;
     for (const d of layoutInterchange(L, ic)) for (const p of d.pts) if (Math.abs(p.y - q.y) < CROSS_CLEAR && onStrip(q, p.x, p.z, d.half)) return false;
+  }
+  return true;
+}
+/** Can side deck par run through the interchanges round it, with room for a rider under every deck over it (track.js, whose deckShape is passed in)? */
+export function deckFits(L, par, shape) {
+  const F = {}, sh = {};
+  for (let s = par.s0; s <= par.s1; s += 5) {
+    frameAt(L, s, F); shape(L, par, s, sh);
+    const x = F.pos.x + F.right.x * sh.off, z = F.pos.z + F.right.z * sh.off, y = F.pos.y + sh.dy;
+    if (y < GROUND_Y + 2.5) continue; // still down on the ground
+    for (const ic of L.interchanges) {
+      if (Math.abs(ic.s - s) > ic.reach + 60) continue;
+      for (const d of layoutInterchange(L, ic)) for (const p of d.pts) if (p.y - y < 5.6 && p.y - y > -2.6 && Math.hypot(p.x - x, p.z - z) < d.half + sh.half + 1.2) return false;
+    }
   }
   return true;
 }
@@ -428,7 +457,7 @@ export function pieces(world, ic, g) {
         // a column every 10 m or so across it, so the wide ones stand on a row of them
         const nc = halfW > 5 ? Math.max(2, Math.round((halfW * 2) / 10)) : 1;
         const spots = (nc === 1 ? [0] : [...Array(nc)].map((_, k) => -halfW * 0.7 + (k / (nc - 1)) * halfW * 1.4)).map((c) => [p.x + rx * c, p.z + rz * c]);
-        const blocked = spots.some(([sx, sz]) => onInterchange(ic, sx, sz, COL_R + 0.5, top, di) || underRoute(L, ic.s, sx, sz, COL_R + 0.5) || underCross(L, ic.s, sx, sz, COL_R + 0.5, top) || underNext(L, ic, sx, sz, COL_R + 0.5, top));
+        const blocked = spots.some(([sx, sz]) => onInterchange(ic, sx, sz, COL_R + 0.5, top, di) || underRoute(L, ic.s, sx, sz, COL_R + 0.5) || underCross(L, ic.s, sx, sz, COL_R + 0.5, top) || underNext(L, ic, sx, sz, COL_R + 0.5, top) || !world.clearOfPar(sx, sz, COL_R + 0.5, ic.s));
         if (blocked) return;
         acc = 0;
         const yaw = Math.atan2(rx, rz);
@@ -476,58 +505,58 @@ export function pieces(world, ic, g) {
     if (m) g.add(m);
   };
 
-  // the sunk freeway: walls either side, a floor between them, and the ground raised to street level behind
+  // the sunk freeway: walls either side, the flood between them, and banks up to street level behind
   const cutWalls = (B) => {
-    const F = {}, up = new THREE.Vector3(0, 1, 0), S = 10;
+    const F = {}, up = new THREE.Vector3(0, 1, 0), S = 8;
     const row = (u, sd) => {
       frameAt(L, ic.s + u, F);
       const o = F.pos.clone(), rt = F.right.clone().multiplyScalar(sd), t = cutTop(u, o.y);
-      return { t, wl: ic.water - o.y, half: F.half + SHOULDER + BARRIER_W - 0.1, yaw: F.heading, rt, P: (v, y) => o.clone().addScaledVector(rt, v).setY(o.y + y) };
+      return { t, u, wl: ic.water - o.y, gl: GROUND_Y - o.y, half: F.half + SHOULDER + BARRIER_W - 0.1, yaw: F.heading, rt, P: (v, y) => o.clone().addScaledVector(rt, v).setY(o.y + y) };
     };
     let u0 = Infinity, u1 = -Infinity; // the flooded stretch: wherever the walls stand over the water
-    const wet = (q) => q.t > q.wl + 0.8;
+    const wet = (q) => q.t > q.wl + 0.5;
     const twin = decks.find((d) => d.name === 'ts'), TWIN = 23.5, twinSide = (sd) => sd === ic.flip; // the other carriageway (KINDS.trench)
     for (const sd of [-1, 1]) {
-      let a = row(-ic.reach + 8, sd);
-      for (let u = -ic.reach + 8 + S; u <= ic.reach - 8; u += S) {
+      let a = row(-ic.reach, sd);
+      for (let u = -ic.reach + S; u <= ic.reach; u += S) {
         const b = row(u, sd), into = a.rt.clone().negate(), out = a.rt;
         const flat = (m, v0, v1, dy) => B.quad(m, a.P(v0, a.t + dy), a.P(v1, a.t + dy), b.P(v1, b.t + dy), b.P(v0, b.t + dy), up);
         const wall = (m, v, y0, y1, n, vb = () => v) => B.quad(m, a.P(v, y0(a)), b.P(vb(b), y0(b)), b.P(vb(b), y1(b)), a.P(v, y1(a)), n);
-        const fl = (q) => Math.min(CUT_FLOOR, q.wl - 1), flood = wet(a) && wet(b);
-        if (flood) {
-          if (u - S < u0) u0 = u - S;
-          if (u > u1) u1 = u;
-          // both carriageways stand on solid walls down into the water
-          wall('conc', a.half, () => -1.5, (q) => q.wl - 1, out, (q) => q.half);
-          if (twinSide(sd)) for (const [v, n] of [[TWIN - twin.half + 0.25, into], [TWIN + twin.half - 0.25, out]]) wall('conc', v, () => -1.5, (q) => q.wl - 1, n);
-        } else B.quad('conc', a.P(0, CUT_FLOOR), a.P(CUT, CUT_FLOOR), b.P(CUT, CUT_FLOOR), b.P(0, CUT_FLOOR), up);
-        // a dam across at each end of the flood
-        if (wet(a) !== wet(b)) { const q = wet(a) ? a : b, n = new THREE.Vector3(Math.sin(q.yaw), 0, Math.cos(q.yaw)), h = Math.min(-0.3, Math.max(CUT_FLOOR, q.wl + 0.6)); for (const k of [-1, 1]) B.quad('conc', q.P(0, q.wl - 1), q.P(CUT, q.wl - 1), q.P(CUT, h), q.P(0, h), n.clone().multiplyScalar(k)); }
-        if (a.t > CUT_FLOOR || b.t > CUT_FLOOR) {
-          wall('conc', CUT, fl, (q) => Math.max(CUT_FLOOR, q.t + 0.5), into);
+        const base = (q) => q.gl - 0.5;
+        // low down both carriageways stand on solid walls, in the water and on the ground at either end of it
+        if (a.gl > -6.5 || b.gl > -6.5) wall('conc', a.half, base, () => -1.5, out, (q) => q.half);
+        if (twinSide(sd) && Math.max(Math.abs(a.u), Math.abs(b.u)) <= CUT_FLAT) for (const [v, n] of [[TWIN - twin.half + 0.25, into], [TWIN + twin.half - 0.25, out]]) wall('conc', v, base, () => -1.5, n);
+        if (wet(a) && wet(b)) { u0 = Math.min(u0, a.u); u1 = Math.max(u1, b.u); }
+        if (a.t > a.gl + 0.02 || b.t > b.gl + 0.02) {
+          wall('conc', CUT, base, (q) => q.t + 0.5, into);
           B.quad('conc', a.P(CUT, a.t + 0.5), a.P(CUT + 0.6, a.t + 0.5), b.P(CUT + 0.6, b.t + 0.5), b.P(CUT, b.t + 0.5), up);
           wall('conc', CUT + 0.6, (q) => q.t, (q) => q.t + 0.5, out);
-          if (a.t > 2) {
-            B.add('conc', a.P(CUT - 0.1, (a.t + fl(a)) / 2 + 0.2), 0.5, a.t - fl(a) + 0.4, 0.7, a.yaw); // a pilaster every S m
+          if (a.t - a.gl > 4) {
+            B.add('conc', a.P(CUT - 0.1, (a.t + base(a)) / 2 + 0.2), 0.5, a.t - base(a) + 0.4, 0.7, a.yaw); // a pilaster every S m
             for (const y of [0.9, 1.4]) B.beam('back', a.P(CUT + 0.3, a.t + y), b.P(CUT + 0.3, b.t + y), 0.09); // the handrail
             B.add('back', a.P(CUT + 0.3, a.t + 0.95), 0.1, 0.95, 0.1, a.yaw);
           }
-        } else wall('conc', CUT, (q) => q.t, () => CUT_FLOOR, out); // the ends, where the floor still stands over the ground
-        flat('conc', CUT + 0.6, CUT + 5, 0); // pavement
-        flat('dark', CUT + 5, CUT + 14, -0.05); // the service drive
-        for (let v = CUT + 14; v < CUT_WIDE; v += 18) flat('street', v, Math.min(CUT_WIDE, v + 18), 0); // rough ground
-        wall('street', CUT_WIDE, () => GROUND_Y - 30, (q) => q.t, out);
+          flat('conc', CUT + 0.6, CUT + 5, 0.04); // pavement
+          flat('dark', CUT + 5, CUT + 14, 0.02); // the service drive
+          for (let v = CUT + 14; v < CUT_WIDE; v += 18) flat('street', v, Math.min(CUT_WIDE, v + 18), 0.03); // rough ground
+          // and away from the road the bank slopes back down to the ground
+          B.quad('street', a.P(CUT_WIDE, a.t + 0.03), a.P(CUT_WIDE + 28, a.gl - 0.1), b.P(CUT_WIDE + 28, b.gl - 0.1), b.P(CUT_WIDE, b.t + 0.03), up);
+        }
         a = b;
       }
     }
-    // the water: one level sheet from wall to wall, under both carriageways, foaming a little along the walls
+    // the water: one level sheet from wall to wall, under both carriageways, foaming a little along the walls; at
+    // each end it slopes down under the ground, so it stops at a shore between the walls
     if (u1 <= u0) return;
+    u0 -= CUT_SHORE; u1 += CUT_SHORE;
     const cols = Math.round(2 * CUT / CUT_WAVE), rows = Math.round((u1 - u0) / CUT_WAVE), pos = [], nor = [], sh = [], idx = [];
     for (let i = 0; i <= rows; i++) {
-      frameAt(L, ic.s + u0 + (u1 - u0) * i / rows, F);
+      const u = u0 + (u1 - u0) * i / rows;
+      frameAt(L, ic.s + u, F);
       for (let k = 0; k <= cols; k++) {
         const v = CUT * (2 * k / cols - 1);
-        pos.push(F.pos.x + F.right.x * v, ic.water, F.pos.z + F.right.z * v); nor.push(0, 1, 0); sh.push(k === 0 || k === cols ? 0.6 : 0);
+        const e = THREE.MathUtils.clamp(1 - (Math.min(u - u0, u1 - u) + 4 * Math.sin(v * 0.16)) / CUT_SHORE, 0, 1);
+        pos.push(F.pos.x + F.right.x * v, ic.water - (ic.water - GROUND_Y + 0.6) * e * e, F.pos.z + F.right.z * v); nor.push(0, 1, 0); sh.push(e > 0 ? 1 - e * 0.4 : k === 0 || k === cols ? 0.6 : 0);
         if (i && k) { const q = i * (cols + 1) + k, o = q - cols - 1; idx.push(o - 1, q - 1, o, o, q - 1, q); }
       }
     }

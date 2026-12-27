@@ -3,7 +3,7 @@
 // frameAt(L, s) for the position, heading and width of the road at distance s.
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
-import { planVariant, crossingFits, IX_KINDS, IX_REACH } from './interchange.js';
+import { planVariant, crossingFits, deckFits, IX_KINDS, IX_REACH, CUT_DIP, CUT_FLAT, CUT_WATER } from './interchange.js';
 
 export const LANE_W = 3.6;
 export const SHOULDER = 0.7;
@@ -32,21 +32,20 @@ const SPAWN = {
   deck: [2, 3, 4], // side decks
   jump: [3, 5, 6], wreck: [35, 70, 85], hole: [2, 4, 6], edge: [3, 5, 6], // rubble ramps, wrecks, holes, broken edges
 };
-const EXTRA_TURNS = [7, 3, 0]; // tight turns laid between interchanges, on top of the one after every other piece (routes A, B, C)
-const IX_LAP = 100; // m two interchanges back to back run into each other (their outer ramps cross; not a sunk freeway's walls)
+const EXTRA_TURNS = [7, 5, 0]; // tight turns laid between interchanges, on top of the one after every other piece (routes A, B, C)
+const IX_LAP = 180, IX_LAP_CUT = 80; // m two interchanges back to back run into each other (their outer ramps cross); less where one is a sunk freeway
 const IX_BEND = [0.2, 0.45]; // rad: the whole interchange sweeps round this much, so it needs no turn after it
-const LINK_LEN = [30, 45]; // m of plain straight before a set piece that isn't an interchange
-const OPEN_LEN = 330; // m: the plain straight a side deck runs beside
+const LINK_LEN = [15, 25]; // m of plain straight before a set piece that isn't an interchange
+const DECK_IN_IX = [250, 310]; // m, a side deck run through an interchange
+const OPEN_LEN = 300; // m: the plain straight a side deck runs beside
 const TOWER_LEN = 100; // m: the plain straight a pair of falling skyscrapers stands on
 const YARD_LEAD = 25; // m of straight before a trainyard's first line and past its last
 const DECK_LEAD = [80, 48]; // m kept clear at a side deck's start and end, where it swings in and finds its way back
 const FLOOD_LEN = [170, 300]; // m
 const IX_PAD = 5; // m of plain straight past each end
 const IX_SWAY = [0.1, 0.17]; // rad: the route weaves this far off straight through an interchange (and back)
-const IX_SWELL = [4.5, 8]; // m: and rises and dips this much
-const CUT_SWELL = 0.35; // of that through a sunk freeway, so the road stays down near the flood in it
-const CUT_WATER = 1.1; // m from the lowest bit of road there down to the water (its waves stay under the deck)
-const IX_EASE = 110; // m over which the hills level out to run flat through an interchange
+const IX_HILL = 0.55; // the hills' height under an interchange, against the open road's
+const IX_EASE = 60; // m over which they ease down to that, or level out before a sunk freeway
 // the long straight through an interchange drew 2.3x the wrecks, holes and broken edges of the rest of the
 // route (wide open lanes get strewn traffic): only this share of them is kept there, so it rides clean
 const IX_KEEP = 0.35;
@@ -156,21 +155,23 @@ function planPieces(r, want, extraTurns) {
   const forced = new URLSearchParams(globalThis.location?.search || '').get('ix');
   const of = (kinds) => kinds.flatMap((kind) => Array.from({ length: want(kind) }, () => ({ kind })));
   const ixs = of(IX_KINDS).map(({ kind }) => { const k = IX_KINDS.includes(forced) ? forced : kind; return { kind: k, ix: true, reach: IX_REACH[k] }; });
-  // the trainyards share a side deck's straight while there are decks left (the long overhead ones first):
-  // it runs lower than the route past an overhead one, and higher past one below
-  const decks = of(['deck']), yards = of(['yardOver', 'yardUnder']).map(({ kind }) => {
-    const over = kind === 'yardOver', at = yardLines(r, over ? 'over' : 'under');
-    return { over, at, span: at[at.length - 1].slot * YARD_GAP[over ? 'over' : 'under'] };
-  });
-  for (const d of decks) if (yards.length) d.yard = yards.shift();
-  const all = [...ixs, ...of(['tunnel']), ...decks, ...yards.map((yard) => ({ kind: 'yard', yard }))];
+  // an overhead trainyard and one below cross on the same straight; one left over shares a side deck's straight, the
+  // deck running over it. The other side decks run low past the ramps of an interchange, on no road of their own (6)
+  const yard = (over, dual) => { const at = yardLines(r, over ? 'over' : 'under', dual); return { over, dual, at, span: at[at.length - 1].slot * YARD_GAP[over ? 'over' : 'under'] }; };
+  const overs = want('yardOver'), unders = want('yardUnder'), duals = Math.min(overs, unders), own = Math.min(want('deck'), Math.max(1, unders - duals));
+  const yards = Array.from({ length: duals }, () => [yard(true, true), yard(false, true)]);
+  for (let i = duals; i < overs; i++) yards.push([yard(true)]);
+  const decks = Array.from({ length: own }, (_, i) => ({ kind: 'deck', yards: i < unders - duals ? [yard(false)] : [] }));
+  for (let i = duals + own; i < unders; i++) yards.push([yard(false)]);
+  const all = [...ixs, ...of(['tunnel']), ...decks, ...yards.map((ys) => ({ kind: 'yard', yards: ys }))];
   let best = null, low = Infinity;
   for (let k = 0; k < 400; k++) {
     const a = shuffle(r, [...all]);
     let cost = (a[0].kind === 'deck' ? 0 : a[0].ix ? 20 : 8) + (a[a.length - 1].ix ? 12 : 0), run = 0;
     for (let i = 0; i < a.length; i++) {
       run = a[i].ix ? run + 1 : 0;
-      cost += Math.max(0, run - 1) ** 2;
+      cost += Math.max(0, run - 3) ** 2 * 3;
+      if (i && a[i].ix && a[i - 1].ix) cost -= a[i].kind === 'trench' || a[i - 1].kind === 'trench' ? 0.4 : 1; // back to back, they overlap
       if (i && a[i].kind === a[i - 1].kind) cost += 8; else if (i > 1 && a[i].kind === a[i - 2].kind) cost += 1.5;
     }
     if (cost < low) { low = cost; best = a; }
@@ -178,7 +179,7 @@ function planPieces(r, want, extraTurns) {
   // a tight turn after everything but the interchanges, which sweep round by themselves, and after a few of those
   for (const p of best) p.turn = !p.ix;
   for (const p of shuffle(r, best.filter((q) => q.ix)).slice(0, extraTurns)) p.turn = true;
-  best.forEach((p, i) => { const q = best[i - 1]; if (p.ix && q?.ix && !q.turn && p.kind !== 'trench' && q.kind !== 'trench') p.lap = IX_LAP; });
+  best.forEach((p, i) => { const q = best[i - 1]; if (p.ix && q?.ix && !q.turn) p.lap = p.kind === 'trench' || q.kind === 'trench' ? IX_LAP_CUT : IX_LAP; });
   // the falling skyscrapers stand on past some of the others, spread along the route
   const spots = best.filter((p) => !p.ix), n = want('tower');
   for (let i = 0; i < n; i++) spots[Math.floor((i + 0.5) / n * spots.length)].tower = true;
@@ -186,8 +187,13 @@ function planPieces(r, want, extraTurns) {
 }
 
 /** A trainyard's lines, scattered in groups (2 together, a space, then 4...), never two groups of a size in a row. */
-function yardLines(r, kind) {
+function yardLines(r, kind, dual) {
   const lines = r.int(...YARD_N), at = [];
+  // under an overhead yard they lie in pairs, one of its lines (and the columns it stands on) over the space between each two
+  if (dual && kind === 'under') {
+    for (let i = 0, slot = 0; i < Math.ceil(lines / 2); i++, slot += r.chance(0.35) ? 6 : 3) at.push({ slot, first: true, last: false }, { slot: slot + 1, first: false, last: true });
+    return at;
+  }
   for (let left = lines, slot = 0, was = 0; left > 0;) {
     let g = Math.min(left, r.int(...YARD_GROUP));
     if (g === was || g === lines) g = g > 1 ? g - 1 : Math.min(left, 2);
@@ -243,12 +249,12 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
       if (Math.abs(heading + ang) > 1.1) ang = -ang;
       heading += ang;
       push(SEC.ROAD, piece.reach * 2 + IX_PAD * 2 - (piece.lap || 0), ang, 3, {
-        ix: true, kind: piece.kind, reach: piece.reach, // and through it the route weaves and swells a little (the whole interchange follows it)
-        sway: xrng.range(...IX_SWAY) * (xrng() < 0.5 ? -1 : 1), swayN: xrng.int(1, 2), swell: xrng.range(...IX_SWELL), swellN: xrng.int(2, 3),
+        ix: true, kind: piece.kind, reach: piece.reach, // and through it the route weaves and swells a little (the whole interchange follows it, over the hills too)
+        sway: xrng.range(...IX_SWAY) * (xrng() < 0.5 ? -1 : 1), swayN: piece.lap ? 1 : xrng.int(1, 2),
       });
     } else push(SEC.ROAD, extras ? rng.range(...LINK_LEN) : rng.range(95, 190), 0, lanes);
-    if (piece.kind === 'deck') push(SEC.ROAD, Math.max(OPEN_LEN, piece.yard ? piece.yard.span + 36 + DECK_LEAD[0] + DECK_LEAD[1] : 0), 0, lanes, { open: true, yard: piece.yard, lead: DECK_LEAD[0] });
-    if (piece.kind === 'yard') push(SEC.ROAD, piece.yard.span + YARD_LEAD * 2 + 36, 0, lanes, { yard: piece.yard, lead: YARD_LEAD });
+    if (piece.kind === 'deck') push(SEC.ROAD, Math.max(OPEN_LEN, piece.yards[0] ? piece.yards[0].span + 36 + DECK_LEAD[0] + DECK_LEAD[1] : 0), 0, lanes, { open: true, yards: piece.yards, lead: DECK_LEAD[0] });
+    if (piece.kind === 'yard') push(SEC.ROAD, Math.max(...piece.yards.map((y) => y.span)) + YARD_LEAD * 2 + 48, 0, lanes, { yards: piece.yards, lead: YARD_LEAD });
     if (specialSlots.has(i)) {
       // every special is a roofed, snaking tunnel ridden in first person (no open-topped chutes)
       const sl = rng.int(2, 3);
@@ -280,7 +286,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     const tl = segs[segs.length - 1].lanes;
     push(SEC.ROAD, ang * radius, dir * ang, tl, { turn: i + 1, dir });
     // harder routes: a quick S-bend straight after, flicking back the other way and returning
-    if (rng.chance(T.sBend * (extras ? 0.5 : 1))) {
+    if (rng.chance(T.sBend * (extras ? 0.3 : 1))) {
       const a2 = THREE.MathUtils.degToRad(rng.range(25, 45)), r2 = rng.range(...T.radius) * 0.8;
       push(SEC.ROAD, rng.range(12, 25), 0, tl);
       push(SEC.ROAD, a2 * r2, -dir * a2, tl);
@@ -358,25 +364,18 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     const wsum = waves.reduce((t, w) => t + w.w, 0);
     const s0 = segs[2].s1 + 60, s1 = segs[segs.length - 3].s0 - 60;
     const hill = new Float32Array(n);
-    // level through each interchange's straight, easing back into the hills either side
+    // gentler under an interchange (IX_HILL), level through a sunk freeway, which has a dip of its own (below), easing back into the hills either side
     const ixFlat = new Float32Array(n).fill(1);
-    for (const sg of segs) if (sg.ix) for (let i = Math.max(0, sg.s0 - IX_EASE); i < Math.min(n, sg.s1 + IX_EASE); i++) {
-      ixFlat[i] = smooth(Math.max(sg.s0 + IX_PAD - i, i - (sg.s1 - IX_PAD), 0) / IX_EASE);
+    for (const sg of ixSegs) for (let i = Math.max(0, sg.s0 - IX_EASE), low = sg.kind === 'trench' ? 0 : IX_HILL; i < Math.min(n, sg.s1 + IX_EASE); i++) {
+      ixFlat[i] = Math.min(ixFlat[i], low + (1 - low) * smooth(Math.max(sg.s0 - i, i - sg.s1, 0) / IX_EASE));
     }
-    // in place of the hills there, a few long low swells
-    const ixSwell = new Float32Array(n);
-    segs.filter((sg) => sg.ix).forEach((sg, ix) => { for (let i = sg.s0; i < Math.min(n, sg.s1); i++) {
-      // (kept under an 8% grade so it never makes the route's hills scale down to fit the cap)
-      const amp = (ixKind(ix) === 'trench' ? CUT_SWELL : 1) * Math.min(sg.swell, (0.08 * sg.len) / (3.1416 * sg.swellN));
-      ixSwell[i] = amp * (1 - ixFlat[i]) * Math.sin(3.1416 * sg.swellN * (i - sg.s0) / sg.len);
-    } });
     const build = (f) => { // f: how much shorter the waves run
       for (let i = s0; i <= s1; i++) {
         let u = 0;
         for (const w of waves) u += w.w * Math.sin((i - s0) / w.len * f * 6.283 + w.ph);
         u /= wsum;
         const ease = smooth(Math.min(i - s0, s1 - i) / HILL_EASE);
-        hill[i] = (u < 0 ? -HILL_DEEP * Math.tanh(-a * u * HILL_DIP / HILL_DEEP) : a * u) * ease * ixFlat[i] + ixSwell[i];
+        hill[i] = (u < 0 ? -HILL_DEEP * Math.tanh(-a * u * HILL_DIP / HILL_DEEP) : a * u) * ease * ixFlat[i];
       }
       let g = 0;
       for (let i = s0; i < s1; i++) g = Math.max(g, Math.abs(hill[i + 1] - hill[i]));
@@ -388,6 +387,11 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     for (let f = 1, it = 0; HILL_GRADE_START[tier] && grade < cap * 0.98 && it < 4; it++) { f *= cap / grade; grade = build(f); }
     const k = grade > cap ? cap / grade : 1;
     for (let i = s0; i <= s1; i++) py[i] += hill[i] * k;
+    // a sunk freeway drops from the freeway's height down into its cut and climbs back out
+    for (const sg of ixSegs) if (sg.kind === 'trench') {
+      const c = sg.s1 - sg.reach - IX_PAD;
+      for (let i = c - sg.reach; i <= c + sg.reach; i++) py[i] -= CUT_DIP * (1 - smooth((Math.abs(i - c) - CUT_FLAT) / (sg.reach - CUT_FLAT)));
+    }
   }
 
   // the delivery point is where the off-ramp leaves the freeway; endS is the bottom of the closing ride
@@ -594,8 +598,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
   const interchanges = ixSegs.map((sg) => planVariant(xrng, sg.s1 - sg.reach - IX_PAD));
   interchanges.forEach((ic, i) => {
     ic.kind = ixKind(i); ic.reach = ixSegs[i].reach;
-    // a sunk freeway's cut is flooded, level, to just under the lowest bit of road in it
-    if (ic.kind === 'trench') { ic.water = Infinity; for (let s = ic.s - ic.reach; s <= ic.s + ic.reach; s += 4) ic.water = Math.min(ic.water, py[Math.round(s)] - CUT_WATER); }
+    if (ic.kind === 'trench') ic.water = CUT_WATER; // its cut is flooded
   });
   const nearIx = (a, b, pad = 40) => interchanges.some((ic) => b > ic.s - ic.reach - pad && a < ic.s + ic.reach + pad);
   const spare = []; // the wrecks left out there, in case the route comes up short (8b)
@@ -639,11 +642,11 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
   // trainyards, each on the straight laid for it
   const yards = [];
   const yrng = mulberry32((seed * 1103515245 + 12345 + tier) >>> 0);
-  for (const sg of segs) if (sg.yard) {
-    const { over, at, span } = sg.yard, kind = over ? 'over' : 'under', gap = YARD_GAP[kind], phase = over ? 18 : 6;
+  for (const sg of segs) for (const { over, at, span, dual } of sg.yards || []) {
+    const kind = over ? 'over' : 'under', gap = YARD_GAP[kind], phase = over ? 18 : dual ? 30 : 6, step = dual ? 36 : gap;
     // on the ground they lie at 6, 18 and 30 m past a bent of the route's (every 36 m), clear of its columns; overhead, halfway between two
-    const s0 = Math.ceil((sg.s0 + sg.lead - phase) / gap) * gap + phase, s1 = s0 + span;
-    const ang = hd[Math.round((s0 + s1) / 2)] + Math.PI / 2 + (over ? yrng.range(-0.1, 0.1) : 0);
+    const s0 = Math.ceil((sg.s0 + sg.lead - phase) / step) * step + phase, s1 = s0 + span;
+    const ang = hd[Math.round((sg.s0 + sg.s1) / 2)] + Math.PI / 2 + (over && !dual ? yrng.range(-0.1, 0.1) : 0);
     const ys = at.map((l) => py[s0 + l.slot * gap]), top = Math.max(...ys), low = Math.max(GROUND_Y + 0.35, Math.min(...ys) - YARD_DROP);
     at.forEach((l, i) => {
       const cs = s0 + l.slot * gap;
@@ -711,7 +714,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     // one by each straight laid for it: now and then round the inside of the bend after it, where there's room, or else along the straight
     for (const sg of segs) if (sg.open) {
       const t = turns.find((q) => q.s0 >= sg.s1);
-      if (t && !sg.yard && rng.chance(0.6)) cands.push({ turn: t, sg });
+      if (t && !sg.yards[0] && rng.chance(0.6)) cands.push({ turn: t, sg });
       cands.push({ kick: sg.s0 + 66, sg });
     }
   } else {
@@ -724,7 +727,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     if (extras && parallels.some((q) => q.sg === c.sg)) continue;
     const t = c.turn;
     const kick = t ? Math.round(t.s0 - rng.range(15, 35)) : c.kick;
-    const yard = c.sg?.yard; // a yard across the deck's straight says which way it runs: under an overhead one, over one below
+    const yard = c.sg?.yards[0]; // a yard across the deck's straight says which way it runs: under an overhead one, over one below
     const side = t ? -t.dir : yard && !yard.over || rng.chance(0.7) ? 1 : -1; // a bend's side deck runs on its inside
     // higher only on the right: on the camera side a raised deck would hide the road
     const high = yard ? !yard.over : side > 0 && rng.chance(0.6);
@@ -736,7 +739,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     const nextSec = Math.min(...sections.filter((sc) => sc.s1 > kick).map((sc) => sc.s0), rampDownS - 190);
     const until = t ? t.s1 + rng.range(10, 40) + exitLen : kick + rng.range(200, 380);
     const s1 = Math.round(Math.min(yard ? Infinity : until, yard ? Infinity : kick + 420, nextSec - 40, extras && !t ? c.sg.s1 - 5 : Infinity));
-    if (s0 < rampUpS + 230 || s1 - kick < exitLen + 55) continue;
+    if (s0 < rampUpS + (extras ? 205 : 230) || s1 - kick < exitLen + 55) continue;
     if (!stableLanes(kick) || !stableLanes(kick + 25)) continue;
     if (sections.some((sc) => sc.s1 > s0 - 40 && sc.s0 < s1 + 40)) continue;
     if (tooTight(s0, s1 + 30, side)) continue;
@@ -745,7 +748,7 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     // crossings may pass over or under a side deck at a modest height, never where it swings down
     // to the ground or where a building has fallen across it
     if (crossings.some((c) => (c.s > s0 - 25 && c.s < s0 + ALT_PEEL + 20) || (c.s > s1 - 40 && c.s < s1 + 30))) continue;
-    if (nearIx(s0, s1, 20) || segs.some((sg) => sg !== c.sg && (sg.yard || sg.tower) && s1 > sg.s0 && s0 < sg.s1)) continue;
+    if (nearIx(s0, s1, 20) || segs.some((sg) => sg !== c.sg && ((sg.yards || []).length || sg.tower) && s1 > sg.s0 && s0 < sg.s1)) continue;
     if (crossings.some((c) => c.s > s0 && c.s < s1)) dy = Math.sign(dy) * Math.min(Math.abs(dy), 4.2);
     const par = { s0, s1, side, dy, gap: rng.range(2.5, 5), lanes: 2, peel: ALT_PEEL, merge: exitLen, exit, alt: true, kick, seed: rng.int(1, 1e9) };
     // it may bend away from the route and back (swing), but only a little: the low side stays open
@@ -754,6 +757,24 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
     if (swB - swA > 90 && rng.chance(0.3)) Object.assign(par, { swing: rng.range(1.2, 2.4), swA, swB });
     if (extras) par.sg = c.sg;
     parallels.push(par);
+  }
+
+  // the rest of them run low beside the route through an interchange, wherever one fits in under its ramps
+  if (extras) {
+    const drng = mulberry32((seed * 1664525 + 1013904223 + tier) >>> 0), frame = { n, px, py, pz, hd, lanes, type, interchanges, crossings };
+    const spots = shuffle(drng, interchanges.filter((ic) => ic.kind !== 'trench'));
+    for (let tries = 0; parallels.length < want('deck') && spots.length && tries < 1500; tries++) {
+      const ic = spots[tries % spots.length], len = drng.int(...DECK_IN_IX);
+      if (tries < 900 && parallels.some((q) => Math.abs((q.s0 + q.s1) / 2 - ic.s) < 600)) continue; // spread along the route
+      const s0 = Math.round(ic.s + drng.range(-ic.reach - 40, ic.reach + 40 - len)), s1 = s0 + len, side = drng.chance(0.6) ? 1 : -1, kick = s0 + ALT_PEEL + ALT_KICK_LEAD;
+      if (s0 < rampUpS + 205 || s1 > rampDownS - 190 || !stableLanes(kick) || !stableLanes(kick + 25)) continue;
+      if (sections.some((sc) => sc.s1 > s0 - 40 && sc.s0 < s1 + 40) || tooTight(s0, s1 + 30, side)) continue;
+      if (parallels.some((q) => s1 > q.s0 - 30 && s0 < q.s1 + 30) || crossings.some((c) => c.s > s0 - 30 && c.s < s1 + 30)) continue;
+      if (segs.some((sg) => (sg.tower || sg.kind === 'trench') && s1 > sg.s0 && s0 < sg.s1)) continue;
+      const par = { s0, s1, side, dy: -drng.range(3.4, 4.2), gap: drng.range(2.5, 4.5), lanes: 2, peel: ALT_PEEL, merge: ALT_EXIT.merge, exit: 'merge', alt: true, kick, seed: drng.int(1, 1e9) };
+      if (!deckFits(frame, par, deckShape)) continue;
+      parallels.push(par);
+    }
   }
 
   // ---- 7) twin decks: a second freeway running beside the route at another height, its ends
@@ -1040,7 +1061,7 @@ export function edgeBite(e, s) {
 /** The flood water's height at s (a sunk freeway's cut is flooded too), or null where it's dry. */
 export function waterAt(L, s) {
   const d = districtAt(L, s);
-  if (!d.wet) for (const ic of L.interchanges) if (ic.kind === 'trench' && Math.abs(s - ic.s) < ic.reach - 50) return ic.water;
+  if (!d.wet) for (const ic of L.interchanges) if (ic.kind === 'trench' && Math.abs(s - ic.s) < CUT_FLAT + 10) return ic.water;
   return d.wet ? d.waterY ?? WATER_Y : null;
 }
 
