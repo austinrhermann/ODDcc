@@ -14,8 +14,10 @@ const BOIL = 8; // times a second the chalk lines are redrawn, wobbling like han
 const CHALK = '#f2efe6';
 // the turn arrow: [least total turn (rad) for this level, the angle its arrow bends through]
 const TURN_LEVELS = [[0, 0], [0.12, 0.35], [0.45, 0.75], [0.95, Math.PI / 2], [1.85, 2.2], [2.6, Math.PI * 0.94]];
-// ...and its colour by how hard the bend is: green straight on, yellow for a slight one, orange, bright red for a hard one (a tight one counts a level harder)
-const TURN_COLORS = ['#35e04a', '#d4e21c', '#d4e21c', '#ff9a1f', '#ff2418', '#ff2418'];
+// ...and its colour by how hard the bend is: green straight on and through a slight one, yellow, orange, bright red for a hard one (a tight one counts a level harder)
+const TURN_COLORS = ['#35e04a', '#35e04a', '#d4e21c', '#ff9a1f', '#ff2418', '#ff2418'];
+const ARROW_W = 240, ARROW_H = 98; // px: its panel, from the top of the phone down to the progress bar
+const ARROW_LINE = 9.5; // px wide its stroke is
 const MAP_SCALE = 5; // px per m on the GPS map (was 0.9, 1.25, then 2.5): a four-lane road is ~80 px wide
 const MAP_AT = 0.8; // how far down the map the courier sits (0 top, 1 bottom), leaving the most room ahead
 const MAP_AHEAD = 60, MAP_BEHIND = 15;
@@ -170,7 +172,7 @@ export class Hud {
   /** One arrow frame, drawn once into its own little canvas: the REF ui_arrow's brush stroke, coloured by the bend (TURN_COLORS). */
   paintArrow(c, f, key) {
     c = c || document.createElement('canvas');
-    c.width = 120; c.height = 96;
+    c.width = ARROW_W; c.height = ARROW_H;
     c.key = key;
     const g = c.getContext('2d');
     g.clearRect(0, 0, c.width, c.height);
@@ -185,12 +187,13 @@ export class Hud {
     if (f.s) { arc(ang, r); go(8); arc(-ang, r); go(14); }
     else if (ang) { arc(ang, r); go(f.tight ? 20 : Math.max(14, 24 - f.level * 3)); }
     else go(22);
-    // fit it into the panel: square scale, centred
+    // fit it into the panel: square scale, centred, as big as fits with its stroke and glow
     const head = 15;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    for (const [px, py] of pts) { x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); }
-    x0 -= head * 0.7; x1 += head * 0.7; y0 -= head * 0.7; y1 += head * 0.7;
-    const k = Math.min(1.6, 100 / (x1 - x0), 70 / (y1 - y0)); // the REF arrow's box on the phone: y 12-86
+    const barbs = [-1, 1].map((sd) => [x + Math.cos(a + Math.PI + sd * 0.72) * head, y + Math.sin(a + Math.PI + sd * 0.72) * head]); // (the head's two strokes)
+    for (const [px, py] of [...pts, ...barbs]) { x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); }
+    const pad = ARROW_LINE + 8;
+    const k = Math.min(2.2, (ARROW_W - pad) / (x1 - x0), (ARROW_H - pad) / (y1 - y0));
     const ox = c.width / 2 - ((x0 + x1) / 2) * k * (f.dir > 0 ? -1 : 1), oy = c.height / 2 - ((y0 + y1) / 2) * k;
     // a painted stroke wobbles a little (the same wobble for the same frame)
     let seed = 0;
@@ -203,14 +206,13 @@ export class Hud {
     g.lineCap = g.lineJoin = 'round';
     g.shadowColor = col;
     g.shadowBlur = 8; // phosphor glow
-    g.lineWidth = 6.5;
+    g.lineWidth = ARROW_LINE;
     g.beginPath();
     pts.forEach(([px, py], i) => { const [qx, qy] = P(px, py); if (i) g.lineTo(qx, qy); else g.moveTo(qx, qy); });
     // the head: two strokes back from the tip, like the REF arrow's
     const [tx, ty] = pts[pts.length - 1];
-    for (const sd of [-1, 1]) {
-      const hb = a + Math.PI + sd * 0.72;
-      const [hx, hy] = P(tx + Math.cos(hb) * head, ty + Math.sin(hb) * head);
+    for (const b of barbs) {
+      const [hx, hy] = P(...b);
       const [qx, qy] = P(tx, ty);
       g.moveTo(qx, qy); g.lineTo(hx, hy);
     }
@@ -220,7 +222,7 @@ export class Hud {
   }
 
   drawCrt(g, W) {
-    if (this.crt) g.drawImage(this.crt, W / 2 - 60, 1);
+    if (this.crt) g.drawImage(this.crt, (W - ARROW_W) / 2, 1);
   }
 
   /** Bakes the tube into a fresh frame: a soft glow bleeding off everything lit, then scanlines. */
@@ -488,7 +490,7 @@ export class Hud {
         // a small chalk reticle with a ! in brackets, over the arrow
         this.boil(time);
         g.fillStyle = '#000';
-        g.fillRect(W / 2 - 44, 4, 88, 88);
+        g.fillRect((W - ARROW_W) / 2, 1, ARROW_W, ARROW_H);
         this.brackets(g, W / 2 - 40, 8, 80, 80, 12);
         this.chalkCircle(g, W / 2, 48, 32 + Math.sin(time * 6) * 2, 1.5);
         this.bang(g, W / 2, 48, 46, Math.floor(time * 4) % 2 ? CHALK : '#8a8a8a');
