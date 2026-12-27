@@ -15,7 +15,7 @@ import { megaCanvas } from './megafont.js';
 import { trafficBatch, pickVehicle } from './vehicles.js';
 import { mulberry32 } from './rng.js';
 
-export const IX_REACH = 330; // m along the route either side of its middle
+export const IX_REACH = 250; // m along the route either side of its middle
 const IX_CLEAR = 5.0; // m, least height between two decks that cross (6.5 at first; tightened so the stack feels compact)
 const ROUTE_CLEAR = 6.5; // m, least height of a deck over the route itself, so the rider and camera pass under
 const MERGE_DH = 2.5; // m: decks this close in height where they meet are joining, not crossing
@@ -91,8 +91,8 @@ const KINDS = {
   // the freeway sunk in a flooded cut: the route and one more carriageway standing in the water (ic.water, track.js), streets and a footbridge over at street level
   trench: [
     ['ts', 3, false, false, [[-320, 23.5, 0], [0, 23.5, 0], [320, 23.5, 0]]],
-    ['st1', 4, false, false, [[-190, -130, 7.4], [-186, 0, 7.4], [-182, 130, 7.4]]],
-    ['st2', 3, false, false, [[190, -130, 7.4], [186, 0, 7.4], [190, 130, 7.4]]],
+    ['st1', 4, false, false, [[-160, -130, 7.4], [-156, 0, 7.4], [-152, 130, 7.4]]],
+    ['st2', 3, false, false, [[172, -130, 7.4], [168, 0, 7.4], [172, 130, 7.4]]],
     ['foot', 1, true, false, [[-120, -120, 7.4], [-108, -60, 7.4], [-104, -20, 7.8], [-108, 20, 7.8], [-104, 60, 7.4], [-96, 120, 7.4]]],
     ['hair', 1, true, true, [[150, -72, 7.4], [95, -60, 8], [50, -48, 9], ...arc(10, 0, 42, 270, 90, 10, 10), [50, 48, 9], [95, 60, 8], [150, 72, 7.4]]],
     ['swoop', 1, true, true, [[20, -110, 7.4], [40, -66, 9], [68, -24, 15.5], [98, 6, 16.5], [128, 34, 14], [156, 78, 8], [164, 125, 7.4]]],
@@ -194,7 +194,8 @@ export function layoutInterchange(L, ic) {
     const ground = cp.every((p) => p[2] === G);
     // the ground, as a height over the route where each point stands (interpolating a marker would overshoot)
     const ref = cp.map(([x, z, h]) => [x, z, h === G ? GROUND_Y + GROUND_LIFT - routeY(x) : h]);
-    const pts = catmull(ref).map(([u, v, h], i, all) => {
+    // (cut off at the interchange's ends)
+    const pts = catmull(ref).filter(([u]) => Math.abs(u) <= IX_REACH).map(([u, v, h], i, all) => {
       frameAt(L, ic.s + u, F);
       const x = F.pos.x + F.right.x * v, z = F.pos.z + F.right.z * v;
       const fixed = ground || (i === 0 && cp[0][2] === G) || (i === all.length - 1 && cp[cp.length - 1][2] === G);
@@ -427,7 +428,7 @@ export function pieces(world, ic, g) {
       for (let a = 0; a < 6; a++) B.add('lamp', p.set(x + Math.cos(a * 1.047) * 1.7, top - 0.9, z + Math.sin(a * 1.047) * 1.7), 0.8, 0.45, 0.8, -a * 1.047);
     };
     const step = ic.kind === 'trench' ? CUT + 6 : 58;
-    for (let u = -260; u <= 270; u += 88) for (const sd of [-1, 1]) for (const o of [0, 10, 20, 30]) { const n = B.pos.length; at(u + (sd > 0 ? 40 : 0), 0, 0); mast(u + (sd > 0 ? 40 : 0), sd * (step + o), ic.kind === 'trench' ? F.pos.y + cutTop(u + (sd > 0 ? 40 : 0), F.pos.y) : undefined); if (B.pos.length > n) break; }
+    for (let u = -IX_REACH + 30; u <= IX_REACH - 50; u += 88) for (const sd of [-1, 1]) for (const o of [0, 10, 20, 30]) { const n = B.pos.length; at(u + (sd > 0 ? 40 : 0), 0, 0); mast(u + (sd > 0 ? 40 : 0), sd * (step + o), ic.kind === 'trench' ? F.pos.y + cutTop(u + (sd > 0 ? 40 : 0), F.pos.y) : undefined); if (B.pos.length > n) break; }
     // sand barrels in front of a fork's nose
     for (const d of decks) if (d.gore) {
       const { x, y, z, yaw } = d.gore, fx = Math.sin(yaw), fz = Math.cos(yaw);
