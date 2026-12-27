@@ -15,10 +15,11 @@ import { megaCanvas } from './megafont.js';
 import { trafficBatch, pickVehicle } from './vehicles.js';
 import { mulberry32 } from './rng.js';
 
-// m along the route either side of its middle, by kind: just what its ramps over the route need, so routes stay short
 const GROUND_LEVEL = -14; // m: track.js's GROUND_Y, which isn't loaded yet when the constants below are made
-export const IX_REACH = { classic: 180, loops: 180, braid: 165, trench: 205 };
-const U_SCALE = { braid: 0.8, loops: 0.88 }; // a kind drawn in along the route by this much
+// how long an interchange is, short, medium and long: m along the route either side of its middle (track.js deals the
+// sizes out). A short one has only some of its kind's ramps; a long one has two sets of them, the second mirrored
+export const IX_REACH = { classic: [120, 180, 300], loops: [125, 180, 290], braid: [125, 165, 285], trench: [160, 205, 325] };
+const SETS_APART = 0.46; // of its reach: how far out from a long one's middle each set of ramps is centred
 const CROSS_CLEAR = 4.8; // m, least height between a lone crossing and an interchange's decks it passes among
 const IX_CLEAR = 5.0; // m, least height between two decks that cross (6.5 at first; tightened so the stack feels compact)
 const ROUTE_CLEAR = 6.5; // m, least height of a deck over the route itself, so the rider and camera pass under
@@ -63,8 +64,7 @@ const PLAN = [
 const ALONG = new Set(['i96n', 'i96nn', 'i96s', 'tn', 'tnn', 'ts', 'tss']); // run with the route: no skew, no stretch
 
 // ---- the other kinds, after the owner's Google Earth captures of Detroit's interchanges ----
-// Same decks as PLAN's: [name, lanes, blue girders, piers, control points], and nothing about them is varied
-// but which side is which (ic.flip).
+// Same decks as PLAN's: [name, lanes, blue girders, piers, control points]; kindDecks varies them.
 export const IX_KINDS = ['classic', 'loops', 'braid', 'trench'];
 /** Points round an arc of radius r about (cu, cv), from a0 to a1 degrees, climbing h0 to h1. */
 const arc = (cu, cv, r, a0, a1, h0, h1, n = 7) => Array.from({ length: n }, (_, i) => { const k = i / (n - 1), a = (a0 + (a1 - a0) * k) * Math.PI / 180; return [cu + Math.cos(a) * r, cv + Math.sin(a) * r, h0 + (h1 - h0) * k]; });
@@ -92,30 +92,88 @@ const KINDS = {
     ['D', 1, true, true, [[110, -330, G], [106, -220, -6], [122, -120, 0], [170, -62, 2], [240, -34, 1], [320, -30, 0]]],
     ['E', 1, true, true, [[-110, 330, G], [-106, 220, -6], [-122, 120, 0], [-170, 62, 2], [-240, 34, 1], [-320, 30, 0]]],
   ],
-  // the freeway sunk in a flooded cut: the route and one more carriageway standing in the water (ic.water, track.js), streets and a footbridge over at street level
-  trench: [
-    ['ts', 3, false, false, [[-200, 70, G], [-150, 46, G], [-108, 23.5, 0], [0, 23.5, 0], [108, 23.5, 0], [150, 46, G], [200, 70, G]]],
-    ['st1', 4, false, false, [[-88, -130, 7.4], [-86, 0, 7.4], [-84, 130, 7.4]]],
-    ['st2', 3, false, false, [[94, -130, 7.4], [92, 0, 7.4], [94, 130, 7.4]]],
-    ['foot', 1, true, false, [[-66, -120, 7.4], [-60, -60, 7.4], [-56, -20, 7.8], [-58, 20, 7.8], [-56, 60, 7.4], [-52, 120, 7.4]]],
-    ['hair', 1, true, true, [[78, -90, 7.4], [62, -66, 8], [38, -50, 9], ...arc(10, 0, 42, 270, 90, 10, 10), [38, 50, 9], [62, 66, 8], [78, 90, 7.4]]],
-    ['swoop', 1, true, true, [[16, -112, 7.4], [26, -66, 9.5], [40, -24, 15.5], [52, 6, 16.5], [62, 34, 14], [68, 78, 8.5], [70, 125, 7.4]]],
-  ],
 };
+/**
+ * One interchange's decks, no two the same: from its own seed it draws which of its kind's ramps it has, how wide they
+ * are, how far they're drawn out along the route and how high; its size (ic.size, 0 short to 2 long) how many sets.
+ */
+function kindDecks(ic) {
+  const R = mulberry32((ic.seed ^ 0x3c6ef372) >>> 0), rand = (a, b) => a + R() * (b - a), pick = (a) => a[(R() * a.length) | 0];
+  const base = Object.fromEntries((KINDS[ic.kind] || []).map((d) => [d[0], d]));
+  const out = [];
+  // a deck of the kind's, drawn in along the route by k, moved to c, and mirrored across (m) or along (e) it; set: which set of ramps it's in
+  const put = (name, set, c, k, { m = 1, e = 1, lanes, up = 0 } = {}) => {
+    const [, n, g, p, cp] = base[name];
+    out.push([name, lanes ?? n, g, p, cp.map(([x, z, h]) => [c + x * k * e, z * m, h === G || h < 6 ? h : h + up]), set]);
+  };
+  const sets = ic.size === 2 ? [-1, 1] : [0], at = ic.reach * SETS_APART;
+  if (ic.kind === 'loops') {
+    for (const n of ['svcW', 'svcE']) if (R() < 0.8) out.push([n, 2, false, false, [[-ic.reach - 40, n === 'svcW' ? -128 : 128, G], [0, n === 'svcW' ? -132 : 132, G], [ic.reach + 40, n === 'svcW' ? -128 : 128, G]], 0]);
+    sets.forEach((sd, i) => {
+      const k = rand(0.78, 0.94), m = sd > 0 ? -1 : 1, lanes = pick([4, 6, 8, 8, 10, 12]), up = rand(0, 1.6);
+      if (ic.size === 0) {
+        // short: the overpass and one hairpin, side by side
+        const e = pick([-1, 1]);
+        put('wide', i, -e * 72, k, { lanes });
+        put('hairA', i, -e * 100, k, { e, up });
+        if (R() < 0.5) put('slipA', i, -e * 72, k);
+        return;
+      }
+      const c = sd * at, gone = R(); // one set in three has only one of its hairpins
+      put('wide', i, c, k, { m, lanes });
+      const near = 1 + Math.max(0, lanes - 8) * 0.04; // a wide overpass shoves its slip bridges out
+      if (R() < 0.75) put('slipA', i, c, k * near, { m });
+      if (R() < 0.75) put('slipB', i, c, k * near, { m });
+      if (gone > 0.17) put('hairA', i, c, k, { m, up });
+      if (gone < 0.83) put('hairB', i, c, k, { m, up: rand(0, 1.6) });
+    });
+  } else if (ic.kind === 'braid') {
+    sets.forEach((sd, i) => {
+      const k = ic.size === 0 ? 0.6 : rand(0.72, 0.86), m = sd > 0 ? -1 : 1, c = sd * at, up = rand(0, 2);
+      if (R() < 0.85) put('m39w', i, c, k, { lanes: pick([2, 3, 4]) });
+      if (R() < 0.85) put('m39e', i, c, k, { lanes: pick([2, 3, 4]) });
+      const forks = ic.size === 0 ? [pick(['A', 'B'])] : R() < 0.75 ? ['A', 'B'] : [pick(['A', 'B'])];
+      for (const f of forks) for (const n of [f, f + '1', f + '2']) put(n, i, c, k, { m, up: n.length > 1 ? up : 0 });
+      const more = ['C', 'D', 'E'].filter(() => R() < (ic.size === 0 ? 0.35 : 0.7));
+      if (forks.length < 2 && !more.includes('C')) more.push('C'); // always enough passing over the road
+      for (const n of more) put(n, i, c, k, { m, lanes: R() < 0.25 ? 2 : 1 });
+    });
+  } else if (ic.kind === 'trench') {
+    // streets, footbridges and ramps over the cut at street level, in a different order each time, as many as there's room for
+    const flat = ic.reach - CUT_SLOPE, end = flat - 14;
+    out.push(['ts', pick([2, 3, 3, 4]), false, false, [[-flat - 96, 70, G], [-flat - 46, 46, G], [-flat - 4, 23.5, 0], [0, 23.5, 0], [flat + 4, 23.5, 0], [flat + 46, 46, G], [flat + 96, 70, G]], 0]);
+    let was = '', n = 0;
+    for (let u = -end + rand(0, 8); u < end - 12;) {
+      const room = end - u, kinds = [['street', 30, 3], ['foot', 26, 2], ['swoop', 66, 2], ['hair', 116, 2.5]].filter(([q, w]) => w <= room + 6 && q !== was);
+      if (!kinds.length) break;
+      let k = R() * kinds.reduce((a, q) => a + q[2], 0);
+      const [what, wide] = kinds.find((q) => (k -= q[2]) < 0) || kinds[0], e = pick([-1, 1]), m = pick([-1, 1]), c = u + wide / 2;
+      const deck = (lanes, g, p, cp) => out.push([what + n++, lanes, g, p, cp.map(([x, z, h]) => [c + x * e, z * m, h]), 0]);
+      if (what === 'street') { const sk = rand(0, 9); deck(pick([2, 3, 4, 5]), false, false, [[-sk, -130, CUT_H], [0, 0, CUT_H], [sk, 130, CUT_H]]); }
+      if (what === 'foot') deck(1, true, false, [[-8, -120, 7.4], [-2, -60, 7.4], [2, -20, 7.8], [0, 20, 7.8], [2, 60, 7.4], [6, 120, 7.4]]);
+      if (what === 'swoop') { const h = rand(12, 17); deck(1, true, true, [[-27, -112, 7.4], [-17, -66, 9.5], [-3, -24, h - 1], [9, 6, h], [19, 34, h - 2.5], [25, 78, 8.5], [27, 125, 7.4]]); }
+      if (what === 'hair') { const r = rand(36, 46), h = rand(9.2, 11.5); deck(1, true, true, [[54, -90, 7.4], [38, -r - 24, 8], [14, -r - 8, h - 1], ...arc(-14, 0, r, 270, 90, h, h), [14, r + 8, h - 1], [38, r + 24, 8], [54, 90, 7.4]]); }
+      was = what;
+      u += wide + rand(6, 34);
+    }
+  }
+  return out;
+}
+
 // decks of one fork: the trunk and its two branches join, so they never lift clear of each other
 const FAM = { A1: 'A', A2: 'A', A: 'A', B1: 'B', B2: 'B', B: 'B' };
 const CUT = 33, CUT_H = 7.4; // m from the route to the cut's walls, and up to street level
-// the sunk freeway: the route drops CUT_DIP m from its usual height, nearly down to the ground, runs level CUT_FLAT m
+// the sunk freeway: the route drops CUT_DIP m from its usual height, nearly down to the ground, runs level (reach - CUT_SLOPE) m
 // either side of the middle and climbs back out; the banks (street level) rise out of the ground beside it as it comes down
-export const CUT_DIP = 11.4, CUT_FLAT = 104; // m
+export const CUT_DIP = 11.4, CUT_SLOPE = 101; // m
 export const CUT_WATER = GROUND_LEVEL + 1.35; // the flood in it, which its ends run down into the ground (CUT_SHORE m)
-const CUT_END = 152, CUT_SHORE = 26; // m from the middle to where the banks start
+const CUT_BANK = 53, CUT_SHORE = 26; // m in from the cut's ends to where the banks start
 const CUT_WAVE = 5; // m between the points of the flood in a cut, so its waves can heave
 const CUT_WIDE = 100; // m from the route the raised street level runs out to
 const CUT_RISE = 44; // m along the route over which the banks climb to street level at each end
 const MAST_H = 34; // m over the route, the high-mast lights
 /** Street level beside a cut, u along the route from its middle, as a height over the route at y. */
-const cutTop = (u, y) => GROUND_Y + (CUT_H - CUT_DIP - GROUND_Y) * THREE.MathUtils.smoothstep(CUT_END - Math.abs(u), 0, CUT_RISE) - y;
+const cutTop = (ic, u, y) => GROUND_Y + (CUT_H - CUT_DIP - GROUND_Y) * THREE.MathUtils.smoothstep(ic.reach - CUT_BANK - Math.abs(u), 0, CUT_RISE) - y;
 
 const pickLanes = (R) => {
   const tot = Object.values(RUN_LANES).reduce((a, b) => a + b, 0);
@@ -130,9 +188,9 @@ function runFlyovers(ic) {
   const out = [];
   let i = 0;
   for (const dir of [-1, 1]) {
-    for (let u = RUN_KEEP + rand(0, 25); u < IX_REACH.classic - 20; u += rand(...RUN_GAP)) {
+    for (let u = RUN_KEEP + rand(0, 25); u < ic.reach - 20; u += rand(...RUN_GAP)) {
       const tiers = R() < RUN_PAIR ? [0, 2] : [(R() * 3) | 0];
-      const kMax = Math.max(0, Math.min(RUN_SKEW, (IX_REACH.classic + 60 - u) / RUN_OUT[1])); // stay inside the interchange's reach
+      const kMax = Math.max(0, Math.min(RUN_SKEW, (ic.reach + 60 - u) / RUN_OUT[1])); // stay inside the interchange's reach
       const k = rand(-kMax, kMax), bend = rand(-25, 25), oL = rand(...RUN_OUT), oR = rand(...RUN_OUT);
       for (const [j, t] of tiers.entries()) {
         const h = rand(...RUN_H[t]), x = dir * u + j * rand(8, 14) * dir;
@@ -186,18 +244,19 @@ export function layoutInterchange(L, ic) {
   const XR = mulberry32((ic.seed ^ 0x2545f491) >>> 0);
   const xLanes = { x1: X_LANES[(XR() * X_LANES.length) | 0], x2: X_LANES[(XR() * X_LANES.length) | 0] };
   const decks = [];
-  for (const [name, lanes0, girders, piers, cp0] of KINDS[ic.kind] || [...PLAN, ...runFlyovers(ic)]) {
+  const own = ic.kind !== 'classic';
+  for (const [name, lanes0, girders, piers, cp0, set = 0] of own ? kindDecks(ic) : [...PLAN, ...runFlyovers(ic)]) {
     if (['ne', 'nw', 'sw', 'se'].includes(name) && !ic.corners.includes(name)) continue;
-    if ((name === 'svcW' || name === 'svcE') && !ic.svc && !KINDS[ic.kind]) continue;
+    if ((name === 'svcW' || name === 'svcE') && !ic.svc && !own) continue;
     if (name === 'i96nn' && !ic.nn) continue;
     if (name === 'i96s' && !ic.south) continue;
-    const lanes = KINDS[ic.kind] ? lanes0 : name.startsWith('m39') ? ic.m39 : name === 'x1' || name === 'x2' ? xLanes[name] : lanes0;
+    const lanes = own ? lanes0 : name.startsWith('m39') ? ic.m39 : name === 'x1' || name === 'x2' ? xLanes[name] : lanes0;
     const along = ALONG.has(name);
     const cp = cp0.map(([x, z, h]) => {
       let hh = h;
       if (name === 'x1' && h === 9) hh = ic.hx[0];
       if (name === 'x2' && h === 16) hh = ic.hx[1];
-      const xx = KINDS[ic.kind] ? x * (U_SCALE[ic.kind] || 1) : along ? x : x * (name.length === 2 ? ic.stretch : 1) + ic.skew * z;
+      const xx = own ? x : along ? x : x * (name.length === 2 ? ic.stretch : 1) + ic.skew * z;
       return [xx, z * ic.flip, hh];
     });
     const ground = cp.every((p) => p[2] === G);
@@ -212,7 +271,8 @@ export function layoutInterchange(L, ic) {
       const fixed = ground || (i === 0 && cp[0][2] === G) || (i === all.length - 1 && cp[cp.length - 1][2] === G);
       return { x, z, u, y: ground ? GROUND_Y + GROUND_LIFT : Math.max(GROUND_Y + GROUND_LIFT, F.pos.y + h), fixed };
     });
-    decks.push({ fam: FAM[name], name, lanes, girders, piers, ground, along, pts, half: (lanes * LANE_W) / 2 + 1.3 });
+    if (pts.length < 3) continue;
+    decks.push({ fam: FAM[name] && FAM[name] + set, name, lanes, girders, piers, ground, along, pts, half: (lanes * LANE_W) / 2 + 1.3 });
   }
   // the route itself, for the clash check (fixed)
   const route = { name: 'route', fixed: true, pts: [], half: 0 };
@@ -286,7 +346,7 @@ export function layoutInterchange(L, ic) {
       list.push(p.x, p.z, d.half, p.y, di);
     }
   });
-  if (ic.kind === 'trench') for (let u = -CUT_END + 14; u <= CUT_END - 14; u += 9) for (let v = -CUT - 12; v <= CUT + 12; v += 9) {
+  if (ic.kind === 'trench') for (let u = CUT_BANK + 14 - ic.reach; u <= ic.reach - CUT_BANK - 14; u += 9) for (let v = -CUT - 12; v <= CUT + 12; v += 9) {
     frameAt(L, ic.s + u, F); const x = F.pos.x + F.right.x * v, z = F.pos.z + F.right.z * v, k = Math.floor(x / CELL) + ',' + Math.floor(z / CELL);
     (grid.get(k) || (grid.set(k, []), grid.get(k))).push(x, z, 8, 1e9, -1);
   }
@@ -297,7 +357,7 @@ export function layoutInterchange(L, ic) {
 
 /** Would a column of radius r at (x, z) come down through the route's own deck? */
 function underRoute(L, s, x, z, r) {
-  for (let i = Math.max(0, Math.floor(s - 300)); i <= Math.min(L.n - 1, s + 300); i += 2) {
+  for (let i = Math.max(0, Math.floor(s - 390)); i <= Math.min(L.n - 1, s + 390); i += 2) {
     if (Math.abs(x - L.px[i]) > 40 || Math.abs(z - L.pz[i]) > 40) { i += 6; continue; }
     const lim = (L.lanes[i] * LANE_W) / 2 + SHOULDER + BARRIER_W + r;
     const dx = x - L.px[i], dz = z - L.pz[i];
@@ -334,7 +394,7 @@ export function crossingFits(L, c) {
   for (const ic of L.interchanges) {
     if (Math.abs(ic.s - c.s) > ic.reach + 190) continue;
     // a sunk freeway's streets and banks stand at street level: only something well over that gets by
-    if (ic.kind === 'trench' && Math.abs(ic.s - c.s) < CUT_END + 20 && q.y < CUT_H - CUT_DIP + 2.2) return false;
+    if (ic.kind === 'trench' && Math.abs(ic.s - c.s) < ic.reach - CUT_BANK + 20 && q.y < CUT_H - CUT_DIP + 2.2) return false;
     for (const d of layoutInterchange(L, ic)) for (const p of d.pts) if (Math.abs(p.y - q.y) < CROSS_CLEAR && onStrip(q, p.x, p.z, d.half)) return false;
   }
   return true;
@@ -354,9 +414,9 @@ export function deckFits(L, par, shape) {
   return true;
 }
 /** Is a column of radius r at (x, z), up to height top, in the way of a lone crossing? */
-const underCross = (L, s, x, z, r, top) => (L.crossings || []).some((c) => !c.keep && !c.entry && Math.abs(c.s - s) < 420 && (c.strip || (c.strip = strip(L, c))).y - 2 < top && onStrip(c.strip, x, z, r));
+const underCross = (L, s, x, z, r, top) => (L.crossings || []).some((c) => !c.keep && !c.entry && Math.abs(c.s - s) < 520 && (c.strip || (c.strip = strip(L, c))).y - 2 < top && onStrip(c.strip, x, z, r));
 /** Is it in the way of a neighbouring interchange's decks? */
-const underNext = (L, ic, x, z, r, top) => L.interchanges.some((o) => o !== ic && Math.abs(o.s - ic.s) < 480 && (layoutInterchange(L, o), onInterchange(o, x, z, r, top)));
+const underNext = (L, ic, x, z, r, top) => L.interchanges.some((o) => o !== ic && Math.abs(o.s - ic.s) < o.reach + ic.reach + 60 && (layoutInterchange(L, o), onInterchange(o, x, z, r, top)));
 
 /** The interchange's own materials and sign faces, made at boot so the warm-up compiles them. */
 export function interchangeMaterials() {
@@ -495,7 +555,7 @@ export function pieces(world, ic, g) {
       for (let a = 0; a < 6; a++) B.add('lamp', p.set(x + Math.cos(a * 1.047) * 1.7, top - 0.9, z + Math.sin(a * 1.047) * 1.7), 0.8, 0.45, 0.8, -a * 1.047);
     };
     const step = ic.kind === 'trench' ? CUT + 6 : 58;
-    for (let u = -ic.reach + 30; u <= ic.reach - 50; u += 88) for (const sd of [-1, 1]) for (const o of [0, 10, 20, 30]) { const n = B.pos.length; at(u + (sd > 0 ? 40 : 0), 0, 0); mast(u + (sd > 0 ? 40 : 0), sd * (step + o), ic.kind === 'trench' ? F.pos.y + cutTop(u + (sd > 0 ? 40 : 0), F.pos.y) : undefined); if (B.pos.length > n) break; }
+    for (let u = -ic.reach + 30; u <= ic.reach - 50; u += 88) for (const sd of [-1, 1]) for (const o of [0, 10, 20, 30]) { const n = B.pos.length; at(u + (sd > 0 ? 40 : 0), 0, 0); mast(u + (sd > 0 ? 40 : 0), sd * (step + o), ic.kind === 'trench' ? F.pos.y + cutTop(ic, u + (sd > 0 ? 40 : 0), F.pos.y) : undefined); if (B.pos.length > n) break; }
     // sand barrels in front of a fork's nose
     for (const d of decks) if (d.gore) {
       const { x, y, z, yaw } = d.gore, fx = Math.sin(yaw), fz = Math.cos(yaw);
@@ -513,7 +573,7 @@ export function pieces(world, ic, g) {
     const F = {}, up = new THREE.Vector3(0, 1, 0), S = 8;
     const row = (u, sd) => {
       frameAt(L, ic.s + u, F);
-      const o = F.pos.clone(), rt = F.right.clone().multiplyScalar(sd), t = cutTop(u, o.y);
+      const o = F.pos.clone(), rt = F.right.clone().multiplyScalar(sd), t = cutTop(ic, u, o.y);
       return { t, u, wl: ic.water - o.y, gl: GROUND_Y - o.y, half: F.half + SHOULDER + BARRIER_W - 0.1, yaw: F.heading, rt, P: (v, y) => o.clone().addScaledVector(rt, v).setY(o.y + y) };
     };
     let u0 = Infinity, u1 = -Infinity; // the flooded stretch: wherever the walls stand over the water
@@ -528,7 +588,7 @@ export function pieces(world, ic, g) {
         const base = (q) => q.gl - 0.5;
         // low down both carriageways stand on solid walls, in the water and on the ground at either end of it
         if (a.gl > -6.5 || b.gl > -6.5) wall('conc', a.half, base, () => -1.5, out, (q) => q.half);
-        if (twinSide(sd) && Math.max(Math.abs(a.u), Math.abs(b.u)) <= CUT_FLAT) for (const [v, n] of [[TWIN - twin.half + 0.25, into], [TWIN + twin.half - 0.25, out]]) wall('conc', v, base, () => -1.5, n);
+        if (twinSide(sd) && Math.max(Math.abs(a.u), Math.abs(b.u)) <= ic.reach - CUT_SLOPE) for (const [v, n] of [[TWIN - twin.half + 0.25, into], [TWIN + twin.half - 0.25, out]]) wall('conc', v, base, () => -1.5, n);
         if (wet(a) && wet(b)) { u0 = Math.min(u0, a.u); u1 = Math.max(u1, b.u); }
         if (a.t > a.gl + 0.02 || b.t > b.gl + 0.02) {
           wall('conc', CUT, base, (q) => q.t + 0.5, into);
@@ -702,7 +762,7 @@ export function pieces(world, ic, g) {
     // the flyovers and ramps, three to a piece so no frame builds too many
     ...(() => { const up = decks.filter((d) => !d.ground && !d.along), out = []; for (let i = 0; i < up.length; i += 3) out.push(deckGroup(up.slice(i, i + 3))); return out; })(),
     piers,
-    ...(KINDS[ic.kind] ? [kit] : []),
+    ...(ic.kind !== 'classic' ? [kit] : []),
     props,
     traffic,
   ];

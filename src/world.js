@@ -1143,7 +1143,7 @@ export class World {
 
   inCrossing(x, z, r, sHint, skip = null) {
     for (const ic of this.L.interchanges || []) {
-      const dx = x - ic.cx, dz = z - ic.cz, reach = 370 + r;
+      const dx = x - ic.cx, dz = z - ic.cz, reach = ic.reach + 190 + r;
       if (dx * dx + dz * dz < reach * reach && onInterchange(ic, x, z, r)) return true;
     }
     for (const c of this.L.crossings) {
