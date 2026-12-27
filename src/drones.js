@@ -59,7 +59,8 @@ const HOVER_GIVEUP = 9 / THIEF_QUICK; // s over the rider before it gives up
 const ESCAPE_LEAD = [2, 14]; // m ahead, at its closest and furthest
 const ESCAPE_SWING = 1.1; // rad/s of the lead's swing: close in about 3 s and 9 s after the grab
 const ESCAPE_TOP = 1.05; // its top speed while teasing, as a share of the bike's: a boost catches it
-const THIEF_RUN = 5; // s it runs for after the tease
+const THIEF_RUN = 5; // s it runs for after the tease, before it drops back to tease again
+const ESCAPE_FAR = 40; // m ahead at most on that run: it never leaves the road with the courier's box, so there's always a chance to get it back
 // the steal itself: it drops onto the back of the bike, clamps its jaws round the boxes, tugs a
 // few times, and rips them off the rack
 const LATCH_ALT = 1.5; // m over the road: the claw closed round the boxes on the rack
@@ -915,17 +916,20 @@ export class Drones {
       // speed so it never drops behind; at the near end of the swing (or with a boost) they can
       // get under it. If they ever get past, it dashes ahead again. Then it runs.
       const vmax = this.L.D.vmax;
-      const teasing = d.t < THIEF_TEASE;
+      // (a RACE bot's thief still flies off with it after one run: it can't ride it down for ever)
+      const teasing = d.t % (THIEF_TEASE + THIEF_RUN) < THIEF_TEASE;
       const behind = d.s < P.s + 1;
       const cap = behind ? Math.max(P.v, vmax) + 12 : teasing ? vmax * ESCAPE_TOP : vmax * 1.15;
       const lead = ESCAPE_LEAD[0] + (ESCAPE_LEAD[1] - ESCAPE_LEAD[0]) * (0.5 + 0.5 * Math.cos(d.t * ESCAPE_SWING));
-      const want = teasing || behind ? P.v + THREE.MathUtils.clamp((P.s + lead - d.s) * 1.5, -6, 14) : cap;
+      const far = !d.victim && d.s > P.s + ESCAPE_FAR;
+      const want = far ? P.v - 4 : teasing || behind ? P.v + THREE.MathUtils.clamp((P.s + lead - d.s) * 1.5, -6, 14) : cap;
       d.s += THREE.MathUtils.clamp(want, 0, cap) * dt;
+      if (!d.victim) d.s = Math.max(Math.min(d.s, this.L.rampDownS - 4), Math.min(P.s, this.L.rampDownS)); // it waits at the delivery point, no further
       d.roll = 0;
-      d.x = Math.sin(d.t * 0.9) * Math.max(0, frameAt(this.L, d.s, this.F).half - 2.2) * (teasing ? 0.6 : 1);
+      d.x = Math.sin(d.t * 0.9) * Math.max(0, frameAt(this.L, d.s, this.F).half - 2.2) * (d.sway = (d.sway ?? 0.6) + ((teasing ? 0.6 : 1) - (d.sway ?? 0.6)) * Math.min(1, dt * 1.5));
       d.alt += (2.9 - d.alt) * Math.min(1, dt * 1.5);
       d.pitch = 0.22;
-      H.chase.timer -= dt;
+      H.chase.timer = Math.max(0, H.chase.timer - dt);
       const ds = P.s - d.s, dx = P.x - d.x;
       // it has to get away first, or the grab would be undone on the spot
       if (d.s - P.s > 8 || d.t > 2.5) d.pulled = true;
@@ -939,12 +943,7 @@ export class Drones {
         this.leave(d);
         events.push({ type: 'recovered' });
         if (d.victim) P.flashPackage(); // a bot's: no event reaches the game for it
-      } else if (H.chase.timer <= 0) {
-        events.push({ type: 'lost' });
-        H.chase.timer = 0;
-        // in a RACE the ride goes on: it flies off with the box, and no thief comes again
-        if (this.race) { H.chase = null; this.leave(d); }
-      }
+      } else if (d.victim && H.chase.timer <= 0) { H.chase = null; this.leave(d); }
     } else if (d.state === 'leave') {
       d.s += (P.v + 6 * THIEF_QUICK) * dt;
       d.alt += 9 * THIEF_QUICK * dt;

@@ -1,7 +1,7 @@
 // Ruin for the roads the courier can't ride: the interchanges' decks and the lone crossings (the owner wants them
 // far gone, against the route's own road). Along each deck it breaks the slab into segments that have settled a
 // little out of line, punches holes, knocks out stretches of barrier with the edge bitten away, and, where nothing
-// stands underneath, drops a whole length of road, folded down to the ground on its reinforcement. world.js
+// stands underneath, drops a whole length of road: stubs hang off both ends on their reinforcement, the rest lies smashed below. world.js
 // (deckMeshes) builds the rows it gives back; overgrow() plants them.
 import * as THREE from 'three';
 import { mulberry32 } from './rng.js';
@@ -12,6 +12,9 @@ const GAP_EVERY = [16, 42], GAP_LEN = [6, 26], GAP_BITE = [0.4, 2.2]; // m: barr
 const CRACK_EVERY = [24, 60], CRACK_W = [0.35, 1.1]; // m: a break right across
 const SAG = 0.32, TILT = 0.028; // m, rad: how far a broken segment sits out of line
 const FALL_EVERY = [55, 130], FALL_LEN = [17, 30], FALL_SLOPE = 1.25, FALL_H = 5; // m, m, rise per m at most, m of height it takes
+const STUB = [1.2, 5.5], STRIP_W = [3.4, 6.5], STRIPS = 5; // m hanging off each broken end, m across each strip it hangs in, most strips across
+const UP = new THREE.Vector3(0, 1, 0);
+const CHUNK = [2.2, 5], CHUNK_GAP = [0.2, 1.8], CHUNK_LOST = 0.16; // m long, m between, share crumbled to rubble: the pieces lying below
 const POOL_EVERY = [8, 19], TUFT_EVERY = [4, 10], VINE_EVERY = [8, 20]; // m along each side: moss mats, weeds, hanging moss
 
 /**
@@ -38,7 +41,7 @@ export function ruin(rows, seed, canFall, o = {}) {
     if (b > len - 8) break;
     let ok = true, low = Infinity;
     for (let k = 0; ok && k <= 4; k++) { const q = base(a + L * k / 4); low = Math.min(low, q.pos.y - GROUND_Y); ok = low > FALL_H && canFall(q.pos.x, q.pos.z, half + 2, q.pos.y); }
-    if (ok) falls.push({ a, b, mid: a + L * rand(0.38, 0.62), one: R() < 0.3 ? (R() < 0.5 ? 1 : 2) : 0 }); // (now and then only one of its halves is still hanging there)
+    if (ok) falls.push({ a, b, mid: a + L / 2 });
   }
   const cracks = [];
   for (let d = rand(12, CRACK_EVERY[1]); d < len - 12; d += rand(...CRACK_EVERY)) { const w = rand(...CRACK_W); if (clear(falls, d, d + w, 5)) cracks.push({ a: d, b: d + w }); }
@@ -98,15 +101,33 @@ export function ruin(rows, seed, canFall, o = {}) {
     if (S.a > 0) ends.push({ r: out[0], dir: -1 });
     if (S.b < len) ends.push({ r: out[out.length - 1], dir: 1 });
   }
-  // the fallen lengths, each half still hinged on the end it broke from and folded down to the ground
-  for (const f of falls) for (const [d0, d1, k] of [[f.a + 0.5, f.mid - 0.4, 1], [f.b - 0.5, f.mid + 0.4, 2]]) {
-    if (f.one === k) continue;
-    const dir = Math.sign(d1 - d0), top = base(d0).pos.y - 0.5, slope = Math.min(FALL_SLOPE, (top - GROUND_Y - 0.3) / Math.abs(d1 - d0));
-    const piece = [];
-    for (let i = 0; i <= 3; i++) { const d = d0 + (d1 - d0) * i / 3, r = row(d); r.pos.y = Math.max(GROUND_Y + 0.35, top - slope * Math.abs(d - d0)); r.roll = 0.03 * jag(f.a, 1); if (i > 1) r.barR = false; piece.push(r); }
-    if (dir < 0) piece.reverse();
-    piece[0].cap = -1; piece[piece.length - 1].cap = 1;
-    runs.push(piece);
+  // the fallen lengths, smashed up: in strips across the road, each with a stub of its own length hanging off
+  // either end, and loose slabs lying every way on the ground below
+  for (const f of falls) {
+    const W = (half + SHOULDER) * 2, n = Math.max(2, Math.min(STRIPS, Math.round(W / rand(...STRIP_W)))), cutsX = [0];
+    for (let i = 1; i < n; i++) cutsX.push((i + rand(-0.22, 0.22)) / n);
+    cutsX.push(1);
+    // one slab: its middle, length and width, turned, tipped along (rise over its length) and rolled across; bar: the barrier still on that side
+    const slab = (p, right, l, w, turn, rise, roll, s, bar) => {
+      const r = right.clone().applyAxisAngle(UP, turn), h = Math.max(0.3, w / 2 - SHOULDER);
+      const end = (e) => ({ ...base(f.a), pos: new THREE.Vector3(p.x + r.z * e * l / 2, p.y + rise * e / 2, p.z - r.x * e * l / 2), right: r, half: h, lanes: Math.max(1, Math.round(w / LANE_W)), s: s + e * l / 2, roll, barL: bar < 0, barR: bar > 0, cap: e });
+      runs.push([end(-1), end(1)]);
+    };
+    for (let i = 0; i < n; i++) {
+      const w = (cutsX[i + 1] - cutsX[i]) * W - 0.15, x = ((cutsX[i] + cutsX[i + 1]) / 2 - 0.5) * W, bar = i === 0 ? -1 : i === n - 1 ? 1 : 0;
+      for (const [d0, dir] of [[f.a, 1], [f.b, -1]]) {
+        if (R() < 0.2) continue; // sheared off clean
+        const l = rand(...STUB), drop = l * rand(0.25, 1.1), b = base(d0 + dir * l * 0.46);
+        slab(b.pos.clone().addScaledVector(b.right, x).setY(base(d0).pos.y - 0.25 - drop / 2), b.right, l, w, rand(-0.05, 0.05), -dir * drop, rand(-0.12, 0.12), b.s, R() < 0.5 ? bar : 0);
+      }
+      for (let d = f.a + rand(0.5, 4); d < f.b - 1.5;) {
+        const l = rand(...CHUNK), c = Math.min(d + l / 2, f.b);
+        d += l + rand(...CHUNK_GAP);
+        if (R() < CHUNK_LOST) continue;
+        const b = base(c), cw = w * rand(0.6, 1);
+        slab(b.pos.clone().addScaledVector(b.right, x + rand(-1.2, 1.2)).setY(GROUND_Y + rand(0.5, 1.7)), b.right, l, cw, rand(-0.7, 0.7), rand(-0.42, 0.42) * l, rand(-0.34, 0.34), b.s, R() < 0.25 ? bar : 0);
+      }
+    }
   }
   const at = (d, x) => {
     const S = solid.find((q) => d > q.a + 2 && d < q.b - 2);
@@ -128,8 +149,8 @@ export function debris(B, q, seed) {
       B.beam('rust', p, e, 0.07);
     }
   }
-  for (const { r, len } of q.falls) for (let i = 0; i < 6; i++) {
-    const s = rand(0.8, 2.8);
+  for (const { r, len } of q.falls) for (let i = 0; i < 11; i++) {
+    const s = rand(0.5, 2.4);
     p.copy(r.pos).addScaledVector(r.right, rand(-1.15, 1.15) * r.half).add(e.set(r.right.z, 0, -r.right.x).multiplyScalar(rand(-0.4, 0.4) * len)).setY(GROUND_Y + s * 0.2);
     B.add(R() < 0.8 ? 'conc' : 'dark', p, s * 1.3, s * 0.7, s, R() * 6, rand(-0.5, 0.5), rand(-0.5, 0.5));
   }

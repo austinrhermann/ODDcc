@@ -1050,15 +1050,23 @@ export class World {
     }
     if (pil.length) g.add(this.pillarMesh(pil, X.pillar));
 
-    // collapsed ends: the deck snapped and the last slab hangs down
+    // collapsed ends: the deck snapped, and what's left of the last slab hangs down in strips, each its own way
+    const stubs = [];
     for (const [len, dir] of [[c.lenL, -1], [c.lenR, 1]]) {
       if (len > 100) continue;
-      const slab = new THREE.Mesh(this.boxGeo || (this.boxGeo = new THREE.BoxGeometry(1, 1, 1)), X.side);
-      slab.scale.set(half * 2 + EDGE * 2, DECK_T * 0.6, 10);
-      const end = C.clone().addScaledVector(fwd, dir * (len + 4.2));
-      slab.position.copy(end).y -= 2.6;
-      slab.rotation.order = 'YXZ';
-      slab.rotation.set(dir * 0.5, yaw, rng.range(-0.15, 0.15));
+      const W = half * 2 + EDGE * 2, n = Math.max(2, Math.min(6, Math.round(W / 4.5)));
+      for (let i = 0; i < n; i++) {
+        const l = rng.range(2.5, 9), tip = rng.range(0.25, 0.85), geo = new THREE.BoxGeometry(W / n - 0.15, DECK_T * 0.6, l);
+        geo.applyMatrix4(new THREE.Matrix4().compose(
+          C.clone().addScaledVector(fwd, dir * (len - 0.4 + l / 2 * Math.cos(tip))).addScaledVector(right, ((i + 0.5) / n - 0.5) * W).add(new THREE.Vector3(0, -0.7 - l / 2 * Math.sin(tip), 0)),
+          new THREE.Quaternion().setFromEuler(new THREE.Euler(dir * tip, yaw, rng.range(-0.15, 0.15), 'YXZ')), new THREE.Vector3(1, 1, 1)));
+        stubs.push(geo);
+      }
+    }
+    if (stubs.length) {
+      const slab = new THREE.Mesh(mergeGeometries(stubs, false), X.side);
+      stubs.forEach((q) => q.dispose());
+      slab.userData.ownGeo = true;
       slab.castShadow = slab.receiveShadow = true;
       g.add(slab);
     }

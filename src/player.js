@@ -718,7 +718,7 @@ export class Player {
       if (!this.deck && this.yAir > TUNNEL_H - ROOF_CLEAR && (sectionAt(L, this.s)?.type === SEC.TUNNEL || sectionAt(L, this.s + 1.5)?.type === SEC.TUNNEL)) { // (flying in high, it hits the portal)
         this.yAir = TUNNEL_H - ROOF_CLEAR;
         this.vy = (this.crest ? Math.min(this.vy, roadVy) : Math.min(this.vy, 0)) - ROOF_KNOCK;
-        this.v *= ROOF_SLOW;
+        if (!this.jumped) this.v *= ROOF_SLOW;
         this.emit('bump', {});
       }
       // (the rider's own leap judges its landing itself: below the deck it aimed for is still the air over the freeway)
@@ -731,7 +731,7 @@ export class Player {
         this.vy = 0;
         // a ramp jump's landing gives a kick; coming down off a crest doesn't
         if (!this.crest) { this.boost = 7; this.v = Math.max(this.v, Math.min(this.v + 5, this.vmax + 7)); }
-        this.crest = false;
+        this.crest = this.jumped = false;
         this.emit('land');
       }
     }
@@ -769,6 +769,7 @@ export class Player {
    */
   hopBack(F, rubble, ramp = null, vx) {
     const side = this.deck.side, par = this.deck;
+    this.jumped = true;
     if (ramp) { this.yAir += ramp.rise * 0.6; this.rampKick(); }
     this.yAir += this.deckY;
     this.deck = null;
@@ -877,15 +878,13 @@ export class Player {
   }
 
   /**
-   * On a lower side deck: the kicker the bike is riding up now (null if none), or a crash if it
-   * ploughed into the wreck under it instead.
+   * On a lower side deck: the kicker the bike is riding up now (null if none).
    */
   offRamp(par) {
     for (const l of par.links || []) {
       if (l.dir !== 'off' || l.kind !== 'ramp' || l.back === undefined || l.used) continue;
       const ds = this.s - l.s, dx = this.x - l.x;
-      if (Math.abs(dx) < 1.25 && ds > l.back - 0.4 && ds < l.slabTop - 0.6) { l.used = true; return l; }
-      if (Math.abs(ds) < 2.4 && Math.abs(dx) < 1.45 && this.invuln <= 0) { l.used = true; this.crash(l, dx); }
+      if (Math.abs(dx) < 1.45 && ds > l.back - 0.4 && ds < l.slabTop + 0.4) { l.used = true; return l; }
     }
     return null;
   }
@@ -895,7 +894,7 @@ export class Player {
     this.scrape = Math.sign(this.x - at) || Math.sign(this.x);
     this.x = at;
     this.xdot *= -0.2;
-    this.v *= Math.pow(0.55, dt);
+    if (!(this.jumped && this.yAir > 0)) this.v *= Math.pow(0.55, dt); // (free on a jump)
   }
 
   /** How high the freeway's side wall is here: tunnels and chutes can't be jumped out of. */
@@ -990,7 +989,7 @@ export class Player {
     this.xdot = 0;
     this.yAir = 0;
     this.vy = 0;
-    this.crest = false;
+    this.crest = this.jumped = false;
     this.invuln = 1.6;
     this.trouble += 1;
     this.root.rotation.x = 0;
@@ -1027,6 +1026,7 @@ export class Player {
         if (!h.used && !this.deck && Math.abs(dx) < RAMP_CATCH && ds > back - RAMP_EARLY && ds < top + RAMP_LATE && this.yAir < (h.rise || 1.3) + 0.3) {
           h.used = true;
           this.crest = false;
+          this.jumped = true;
           const up = THREE.MathUtils.clamp((ds - back) / (top - back), 0, 1);
           const y0 = 0.01 + (h.rise || 1.3) * up;
           if (h.alt) {
@@ -1047,14 +1047,14 @@ export class Player {
           this.emit('jump');
           return false;
         }
-        if (h.used && this.yAir > 0) return false; // riding up and over the wreck we launched from
-        if (ghost) return false;
-        if (Math.abs(ds) < h.hl + 0.8 && Math.abs(dx) < h.hw + 0.45 && this.yAir < (h.rise || 1.3) + 0.3) return this.crash(h, dx);
-        return false;
+        return false; // (its heap never knocks the bike: miss the slab and you ride on through)
       }
       const height = h.top || (h.model === 'truck' ? 2.9 : h.type === 'debris' ? 1.2 : 1.6);
       if (this.yAir >= height) return false;
-      if (h.type === 'car' && this.yAir > 0 && this.yAir > height - ROOF_CATCH && this.overCar(h)) return this.roofHop(height);
+      // nothing hit on a jump off a ramp costs anything: a wreck, however low it's met, is a bounce, and a downed drone is flown through
+      const jump = this.jumped && this.yAir > 0;
+      if (jump && h.type !== 'car') return false;
+      if (h.type === 'car' && this.yAir > 0 && (jump || this.yAir > height - ROOF_CATCH) && this.overCar(h)) return this.roofHop(height);
       if (ghost || this.hop) return false;
       if (h.type === 'car' && h.rot !== undefined) return this.hitCar(h);
       if (Math.abs(ds) < h.hl + 0.9 && Math.abs(dx) < h.hw + 0.4) return this.crash(h, dx);

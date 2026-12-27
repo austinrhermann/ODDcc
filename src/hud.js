@@ -71,11 +71,11 @@ export class Hud {
       this.toastT -= dt;
       if (this.toastT <= 0) this.toastEl.classList.remove('show');
     }
-    // the package was just stolen: sound the alarm on the phone
+    // the package was just stolen: sound the alarm on the phone (the thief stays on the map after, till it's caught)
     if (st.chase && !this.chased) this.alarmT = ALARM_T;
     this.chased = !!st.chase;
     if (this.alarmT > 0) this.alarmT -= dt;
-    this.wrap.classList.toggle('alarm', this.chased);
+    this.wrap.classList.toggle('alarm', this.chased && st.chase.timer > 0);
     this.acc += dt;
     this.crtT = (this.crtT || 0) + dt;
     // a new frame every CRT_STEP m ridden (the stolen alarm runs at its own boil rate)
@@ -468,8 +468,8 @@ export class Hud {
     g.strokeRect(W - 108, 400, 86, 8);
     g.fillStyle = RED;
     g.fillRect(W - 108, 400, 86 * THREE.MathUtils.clamp(P.nitro || 0, 0, 1), 8);
-    // stolen package: the time left to catch the thief drains in red
-    if (chase) {
+    // stolen package: the first and best chance to catch the thief drains in red
+    if (chase && chase.timer > 0) {
       g.fillStyle = RED;
       g.fillRect(22, 418, (W - 44) * Math.max(0, chase.timer / 13), 8);
     }
@@ -479,7 +479,7 @@ export class Hud {
     g.textAlign = 'left';
 
     // ---- stolen ----
-    if (chase) {
+    if (chase && (chase.timer > 0 || this.alarmT > 0)) {
       if (this.alarmT > 0) this.drawAlarm(g, W, H, ALARM_T - this.alarmT);
       else {
         // a small chalk reticle with a ! in brackets, over the arrow

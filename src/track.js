@@ -127,7 +127,8 @@ const HILL_EASE = 180; // m
 // every route climbs HILL_GRADE_START steep from level 1; routes B and C start from big hills: HILL_START m high on level 1 (0 keeps the formula above),
 // going on up by the same HILL_A steps, and climb HILL_GRADE_START steep from the start (their waves
 // are shortened until they reach it, so the hills keep their height)
-const HILL_START = [0, 6, 8], HILL_GRADE_START = [0.10, 0.25, 0.45], HILL_TOP = 16; // m, m, grade, m
+const HILL_START = [8, 8, 8], HILL_GRADE_START = [0.4, 0.425, 0.45], HILL_TOP = 16; // m, m, grade, m (the owner likes C's jumps: A and B get them too, a little less often)
+const HILL_OLD = { start: 0, grade: 0.1 }; // the title's route, which stays as it was picked
 const HILL_LONG = 0.5; // share longer each harder tier's waves run, so its hills grow taller as well as steeper
 const ROUTE_LEN = 0.7; // scales how many turns and tunnels a route has, so its length (cut 30%)
 // and per tier (A, B, C): B and C run 30% longer (1.33 turns and tunnels: the fixed on- and off-ramp dilute it)
@@ -407,8 +408,9 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
   {
     // hills along the freeway between the ramps (the ramp joins stay level)
     const ht = tier + HILL_TIER0;
-    const a = HILL_START[tier]
-      ? Math.min(HILL_TOP, HILL_START[tier] + HILL_A * (level - 1) * (1 + HILL_TIER * ht))
+    const start = extras ? HILL_START[tier] : HILL_OLD.start, climb = extras ? HILL_GRADE_START[tier] : HILL_OLD.grade;
+    const a = start
+      ? Math.min(HILL_TOP, start + HILL_A * (level - 1) * (1 + HILL_TIER * ht))
       : Math.min(HILL_MAX, (HILL_A0 + HILL_A * (level - 1)) * (1 + HILL_TIER * ht));
     const waves = [0, 1, 2].map((k) => ({ len: rng.range(...HILL_WAVE) / (1 + 0.12 * HILL_TIER0) * (1 + HILL_LONG * tier) / (1 + k * 0.6), ph: rng.range(0, 6.283), w: 1 / (1 + k) }));
     const wsum = waves.reduce((t, w) => t + w.w, 0);
@@ -431,10 +433,10 @@ export function generateLevel(level, seed, tier = 0, { extras = true } = {}) {
       for (let i = s0; i < s1; i++) g = Math.max(g, Math.abs(hill[i + 1] - hill[i]));
       return g;
     };
-    const cap = Math.min(HILL_GRADE_MAX, Math.max(HILL_GRADE + HILL_GRADE_T * ht, HILL_GRADE_START[tier] || 0) + HILL_GRADE_K * (level - 1));
+    const cap = Math.min(HILL_GRADE_MAX, Math.max(HILL_GRADE + HILL_GRADE_T * ht, climb || 0) + HILL_GRADE_K * (level - 1));
     let grade = build(1);
     // B and C: shorten the waves until the climbs are as steep as the cap (a few passes, as the ease and dips bend it)
-    for (let f = 1, it = 0; HILL_GRADE_START[tier] && grade < cap * 0.98 && it < 4; it++) { f *= cap / grade; grade = build(f); }
+    for (let f = 1, it = 0; climb && grade < cap * 0.98 && it < 4; it++) { f *= cap / grade; grade = build(f); }
     const k = grade > cap ? cap / grade : 1;
     for (let i = s0; i <= s1; i++) py[i] += hill[i] * k;
     // a sunk freeway drops from the freeway's height down into its cut and climbs back out

@@ -575,7 +575,6 @@ function step(dt) {
       case 'tug': rig.shake = Math.max(rig.shake, 0.25); break;
       case 'stolen': rig.shake = 0.5; break;
       case 'recovered': player.flashPackage(); rig.shake = Math.max(rig.shake, 0.2); break;
-      case 'lost': break; // you ride on without it, and pay for it in points at the end (score.js)
       case 'impact':
         rig.shake = Math.max(rig.shake, ev.remote ? 0.4 : 0.9);
         // the other riders get this wreck on their road too
