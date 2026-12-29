@@ -176,7 +176,7 @@ These are already in place; keep them working.
 - **Vegetation.** It's instanced per chunk.
   - Meshes that share a material are merged (`prepare` in world.js).
   - Palms and moss trees are light models already (`tools/lighten.mjs`), casting shadows
-    out to `VEG_SHADOW`. Ferns grow in clumps of crowns (`fernCrown`, `fernClump`, `CLUMP`, `CROWN`; a quarter of the REF frond's triangles), drawn to `FERN_FAR` with shadows only in the chunk you're in, and a chunk's vegetation
+    out to `VEG_SHADOW`. Ferns grow in clumps of crowns (`fernCrown`, `fernClump`, `CLUMP`, `CROWN`, `FERN_SPAWN`; never over a hole, crack or fallen edge: `deckStands`, ruin's `at`; a quarter of the REF frond's triangles), drawn to `FERN_FAR` with shadows only in the chunk you're in, and a chunk's vegetation
     isn't drawn at all beyond `VEG_FAR` (200 m, well into the haze). Switching happens per chunk in `World.update`.
   - Background traffic (crossings, interchanges) is about 20 triangles a car, no shadows
     (carshells.js); interchange decks are sampled every `STEP` (6) m.

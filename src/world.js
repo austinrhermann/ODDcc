@@ -67,7 +67,9 @@ const FERN_FAR = 110; // m ahead ferns are drawn (their shadows only in the chun
 // ferns grow in clumps: crowns of FRONDS fronds, a few to a clump, spread along the edge they grow on
 const FERN_CROWNS = 3; // different crowns
 const FRONDS = 8;
-const CLUMP = [3, 6]; // crowns to a clump
+const CLUMP = [2, 6]; // crowns to a clump
+const FERN_SPAWN = 0.6; // share of DRESS's fern chances that grow (cut 40% when they became clumps: the owner's number)
+const FERN_CLEAR = 0.8; // m kept back from any hole, crack or broken-off edge, so none hangs in the air
 const CLUMP_L = 2.4, CLUMP_W = 0.35; // m a clump spreads along the road and across it
 const CROWN = [0.8, 1.65]; // size of a crown on a deck, over the REF frond's 4 ft
 const VEG_SHADOW = 120; // m ahead plants start casting shadows
@@ -1124,11 +1126,17 @@ export class World {
     for (let t = -c.lenL; t < c.lenR; t += 4) {
       const p0 = C.clone().addScaledVector(fwd, t);
       for (const side of [-1, 1]) {
-        if (rng.chance(dr.ferns * 0.8)) {
-          const p = p0.clone().addScaledVector(right, side * (half + SHOULDER * 0.4));
-          this.fernClump(ferns, p, fwd, right, tr);
+        if (rng.chance(dr.ferns * 0.8 * FERN_SPAWN)) {
+          // (only where the slab still stands, settled as it has: ruin.js)
+          this.fernClump(ferns, (a, x) => {
+            const at = side * (half + SHOULDER * 0.4) + x, sag = wreck.at(t + a + c.lenL, at);
+            return sag === null ? null : p0.clone().addScaledVector(fwd, a).addScaledVector(right, at).setY(C.y + sag);
+          }, tr);
         }
-        if (rng.chance(dr.moss)) moss[rng.int(0, MOSS_BANDS - 1)].push(this.mossMatrix(p0, right, side, half, BARRIER_H, rng));
+        if (rng.chance(dr.moss)) {
+          const band = rng.int(0, MOSS_BANDS - 1), m = this.mossMatrix(p0, right, side, half, BARRIER_H, rng);
+          if (wreck.at(t + c.lenL, side * half) !== null) moss[band].push(m); // (nor moss where the deck has gone)
+        }
       }
     }
     if (cars.length) g.add(vehicleBatch(cars), overgrowth(grown, rng));
@@ -1691,19 +1699,21 @@ export class World {
           const p = F.pos.clone().addScaledVector(F.right, side * (F.half + rng.range(10, 50)));
           if (free(p, 2) && this.clearOfRoute(p.x, p.z, 2.5, s)) trees.push(M(p.x, GROUND_Y, p.z, rng.range(0, 6.28), rng.range(1.4, 2)));
         }
-        if (!D.wet && rng.chance(0.4)) {
+        if (!D.wet && rng.chance(0.4 * FERN_SPAWN)) {
           const p = F.pos.clone().addScaledVector(F.right, side * (F.half + rng.range(3, 40)));
-          p.y = GROUND_Y;
-          if (free(p, 1)) this.fernClump(ferns, p, F.fwd, F.right, fr, 2, 2);
+          const fwd = F.fwd.clone(), right = F.right.clone();
+          if (free(p, 1)) this.fernClump(ferns, (a, x) => p.clone().addScaledVector(fwd, a).addScaledVector(right, x).setY(GROUND_Y), fr, 2);
         }
         if (tunnel) continue;
         // overgrowth creeping over the deck edge and moss hanging off it
-        if (rng.chance(dr.ferns)) {
-          const p = F.pos.clone().addScaledVector(F.right, side * (F.half + SHOULDER * 0.4 + rng.range(-0.2, 0.15)));
-          this.fernClump(ferns, p, F.fwd, F.right, fr);
+        if (rng.chance(dr.ferns * FERN_SPAWN)) {
+          this.fernClump(ferns, (a, x) => {
+            const Q = frameAt(L, s + a, {}), at = side * (Q.half + SHOULDER * 0.4) + x; // on the road's own height there, up hill and down
+            return this.deckStands(s + a, at, Q.half) ? Q.pos.clone().addScaledVector(Q.right, at) : null;
+          }, fr);
         }
         // (hanging off the barrier: none where it has fallen away beside a lower side deck)
-        if (elevated && rng.chance(dr.moss) && !this.openEdge(s, side)) moss[rng.int(0, MOSS_BANDS - 1)].push(this.mossMatrix(F.pos, F.right, side, F.half, this.barrierHeight(s), rng));
+        if (elevated && rng.chance(dr.moss) && !this.openEdge(s, side) && this.deckStands(s, side * F.half, F.half)) moss[rng.int(0, MOSS_BANDS - 1)].push(this.mossMatrix(F.pos, F.right, side, F.half, this.barrierHeight(s), rng));
       }
     }
 
@@ -1764,13 +1774,29 @@ export class World {
     return (this.crowns[i] = g);
   }
 
-  /** A clump of crowns round p, spread along the road; `k` scales the lot (the ground's are bigger, and fewer, `most`). */
-  fernClump(lists, p, fwd, right, r, k = 1, most = CLUMP[1]) {
+  /** Is there still road under x at s, FERN_CLEAR clear of the route's holes and broken-off edges? */
+  deckStands(s, x, half) {
+    const pad = FERN_CLEAR;
+    for (const g of this.L.gaps) if (s > g.s0 - pad && s < g.s1 + pad) {
+      const sp = gapSpan(g, THREE.MathUtils.clamp(s, g.s0 + 0.01, g.s1 - 0.01)) || [g.xc, g.xc];
+      if (x > sp[0] - pad && x < sp[1] + pad) return false;
+    }
+    // (the barrier goes with the edge, so there's nothing to grow along either)
+    for (const e of this.L.edges) if (e.side === Math.sign(x) && s > e.s0 - pad && s < e.s1 + pad && Math.abs(x) > half - e.depth - pad) return false;
+    // (nor along the crumbled edge above a lower side deck)
+    return !(Math.abs(x) > half - 1 && [-pad, 0, pad].some((d) => this.openEdge(s + d, Math.sign(x))));
+  }
+
+  /**
+   * A clump of crowns, spread along the edge they grow on; `spot(along, across)` says where each one
+   * stands, or null where there's nothing left to stand on. `k` scales the lot (the ground's are bigger).
+   */
+  fernClump(lists, spot, r, k = 1) {
     const up = new THREE.Vector3(0, 1, 0);
-    for (let n = r.int(Math.min(CLUMP[0], most), most); n > 0; n--) {
-      const q = p.clone().addScaledVector(fwd, r.range(-CLUMP_L, CLUMP_L) * k).addScaledVector(right, r.range(-CLUMP_W, CLUMP_W) * k);
-      const s = r.range(CROWN[0], CROWN[1]) * k;
-      lists[r.int(0, FERN_CROWNS - 1)].push(new THREE.Matrix4().compose(q, new THREE.Quaternion().setFromAxisAngle(up, r.range(0, 6.28)), new THREE.Vector3(s, s * r.range(0.85, 1.15), s)));
+    for (let n = r.int(CLUMP[0], CLUMP[1]); n > 0; n--) {
+      const q = spot(r.range(-CLUMP_L, CLUMP_L) * k, r.range(-CLUMP_W, CLUMP_W) * k);
+      const s = r.range(CROWN[0], CROWN[1]) * k, i = r.int(0, FERN_CROWNS - 1), yaw = r.range(0, 6.28), tall = r.range(0.85, 1.15);
+      if (q) lists[i].push(new THREE.Matrix4().compose(q, new THREE.Quaternion().setFromAxisAngle(up, yaw), new THREE.Vector3(s, s * tall, s)));
     }
   }
 
