@@ -153,12 +153,11 @@
     </div>
   </section>
 
-  <section id="screen-death" class="screen bg-death hidden">
-    <div class="card dark">
+  <section id="screen-death" class="screen gps-screen dim hidden">
+    <div class="panel gps-panel end">
       <h2 id="death-title">Window closed</h2>
       <p id="death-body"></p>
-      <button id="btn-retry" class="primary">Take another route</button>
-      <button id="btn-death-title">Title</button>
+      <div class="set-buttons"><button id="btn-death-title">Title</button><button id="btn-retry" class="go">Take another route</button></div>
     </div>
   </section>
 
@@ -219,13 +218,12 @@
     </div>
   </section>
 
-  <section id="screen-done" class="screen bg-highway hidden">
-    <div class="card">
-      <p class="small">DELIVERED</p>
+  <section id="screen-done" class="screen gps-screen dim hidden">
+    <div class="panel gps-panel end">
+      <p class="small">Delivered</p>
       <h2 id="done-title">Exit 26 — Grand Blvd</h2>
       <div id="done-stats"></div>
-      <button id="btn-done-board" class="primary">Post score</button>
-      <button id="btn-next">Take the on-ramp</button>
+      <div class="set-buttons"><button id="btn-done-board" class="go">Post score</button><button id="btn-next">Take the on-ramp</button></div>
     </div>
   </section>
 

@@ -60,9 +60,16 @@ const TRAFFIC_FILL = 0.88, TRAFFIC_MAX = 170; // share of a crossing's lanes fil
 const FOAM_PILLAR = 1.3, FOAM_WRECK = 2.2; // m: foam rings round what stands in the flood
 const MOSS_BANDS = 5; // strands in hanging_moss.png
 const PALM_H = 7.8; // REF palm height at scale 1
-// Vegetation further up the road than this swaps to its light far version (ferns go altogether).
+// Vegetation further up the road than this swaps to its light far version (ferns go altogether past FERN_FAR).
 // The far versions hold up even at 20 m.
 const LOD_NEAR = 35; // (70 at first; cut for speed, so only the chunk you're in has the full versions)
+const FERN_FAR = 110; // m ahead ferns are drawn (their shadows only in the chunk you're in)
+// ferns grow in clumps: crowns of FRONDS fronds, a few to a clump, spread along the edge they grow on
+const FERN_CROWNS = 3; // different crowns
+const FRONDS = 8;
+const CLUMP = [3, 6]; // crowns to a clump
+const CLUMP_L = 2.4, CLUMP_W = 0.35; // m a clump spreads along the road and across it
+const CROWN = [0.8, 1.65]; // size of a crown on a deck, over the REF frond's 4 ft
 const VEG_SHADOW = 120; // m ahead plants start casting shadows
 const CAST_AHEAD = 80; // m further on, a chunk is there only to throw its shadows back onto the road (a tower's reaches a long way in low sun)
 const VEG_FAR = 200; // m ahead past which a chunk's vegetation isn't drawn at all
@@ -359,13 +366,15 @@ export class World {
       if (cast !== !!c.castOnly) { c.castOnly = cast; c.group.traverse((o) => o.layers.set(cast ? 1 : 0)); }
       const shade = c.s0 < s + VEG_SHADOW && c.s1 > s - 80;
       if (shade !== c.shade) { c.shade = shade; for (const m of c.far) if (m.userData.far === 'light') m.castShadow = shade; }
+      const fern = c.s0 < s + FERN_FAR && c.s1 > s - 80;
+      if (fern !== c.fern) { c.fern = fern; for (const m of c.far) if (m.userData.far === 'hide') m.visible = fern; }
       const lvl = c.s0 < s + LOD_NEAR && c.s1 > s - 80 ? 0 : c.s0 < s + VEG_FAR ? 1 : 2;
       if (lvl === c.lvl) continue;
       c.lvl = lvl;
       for (const m of c.far) {
-        // palms and moss trees out to the haze, their shadows to VEG_SHADOW; ferns only in the chunk you're riding through
+        // palms and moss trees out to the haze, their shadows to VEG_SHADOW; ferns' only in the chunk you're riding through
         if (m.userData.far === 'light') m.visible = lvl < 2;
-        else m.visible = lvl === 0;
+        else m.castShadow = lvl === 0;
       }
     }
     for (const c of L.crossings) {
@@ -1081,7 +1090,7 @@ export class World {
     }
 
     // abandoned cars, ferns and hanging moss on the crossing
-    const cars = [], grown = [], ferns = [[], [], [], []], moss = [...Array(MOSS_BANDS)].map(() => []);
+    const cars = [], grown = [], ferns = [[], [], []], moss = [...Array(MOSS_BANDS)].map(() => []);
     const up = new THREE.Vector3(0, 1, 0);
     const mat4 = (p, yw, s) => new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(up, yw), new THREE.Vector3(s, s, s));
     // stalled traffic left where it stopped: lane by lane, nose to tail with gaps (its own rng, so the
@@ -1117,14 +1126,19 @@ export class World {
       for (const side of [-1, 1]) {
         if (rng.chance(dr.ferns * 0.8)) {
           const p = p0.clone().addScaledVector(right, side * (half + SHOULDER * 0.4));
-          ferns[rng.int(0, 3)].push(mat4(p, rng.range(0, 6.28), rng.range(0.9, 1.6)));
+          this.fernClump(ferns, p, fwd, right, tr);
         }
         if (rng.chance(dr.moss)) moss[rng.int(0, MOSS_BANDS - 1)].push(this.mossMatrix(p0, right, side, half, BARRIER_H, rng));
       }
     }
     if (cars.length) g.add(vehicleBatch(cars), overgrowth(grown, rng));
     if (traffic.length) g.add(trafficBatch(traffic)); // (carshells.js)
-    ['fern_1', 'fern_2', 'fern_1_002', 'fern_2_002'].forEach((k, i) => { if (ferns[i].length) g.add(instanceScene(A[k], ferns[i])); });
+    ferns.forEach((list, i) => {
+      if (!list.length) return;
+      const f = instanceScene(this.fernCrown(i), list);
+      for (const m of f.children) { m.castShadow = false; m.userData.near = true; }
+      g.add(...f.children);
+    });
     this.addMoss(g, moss);
     this.root.add(g);
     return g;
@@ -1642,7 +1656,8 @@ export class World {
     const L = this.L;
     const A = this.assets.models;
     const F = this.tmp;
-    const palms = [], trees = [], ferns = [[], [], [], []], deckFerns = [[], [], [], []];
+    const palms = [], trees = [], ferns = [[], [], []];
+    const fr = mulberry32((L.seed * 17 + Math.round(s0) * 5 + 9) >>> 0); // the ferns' own, so the rest is laid out as before
     const moss = [...Array(MOSS_BANDS)].map(() => []);
     const cars = [], grown = [];
     const up = new THREE.Vector3(0, 1, 0);
@@ -1678,13 +1693,14 @@ export class World {
         }
         if (!D.wet && rng.chance(0.4)) {
           const p = F.pos.clone().addScaledVector(F.right, side * (F.half + rng.range(3, 40)));
-          if (free(p, 1)) ferns[rng.int(0, 3)].push(M(p.x, GROUND_Y, p.z, rng.range(0, 6.28), rng.range(2, 4)));
+          p.y = GROUND_Y;
+          if (free(p, 1)) this.fernClump(ferns, p, F.fwd, F.right, fr, 2, 2);
         }
         if (tunnel) continue;
         // overgrowth creeping over the deck edge and moss hanging off it
         if (rng.chance(dr.ferns)) {
           const p = F.pos.clone().addScaledVector(F.right, side * (F.half + SHOULDER * 0.4 + rng.range(-0.2, 0.15)));
-          deckFerns[rng.int(0, 3)].push(M(p.x, F.pos.y, p.z, rng.range(0, 6.28), rng.range(0.9, 1.7)));
+          this.fernClump(ferns, p, F.fwd, F.right, fr);
         }
         // (hanging off the barrier: none where it has fallen away beside a lower side deck)
         if (elevated && rng.chance(dr.moss) && !this.openEdge(s, side)) moss[rng.int(0, MOSS_BANDS - 1)].push(this.mossMatrix(F.pos, F.right, side, F.half, this.barrierHeight(s), rng));
@@ -1718,12 +1734,44 @@ export class World {
     // (the models are already light: tools/lighten.mjs)
     addInst(A.palm, palms, { far: 'light' });
     addInst(A.moss_tree, trees, { far: 'light' });
-    const fernKeys = ['fern_1', 'fern_2', 'fern_1_002', 'fern_2_002'];
-    fernKeys.forEach((k, i) => addInst(A[k], [...ferns[i], ...deckFerns[i]], { far: 'hide' }));
+    ferns.forEach((list, i) => addInst(this.fernCrown(i), list, { far: 'hide' }));
     if (cars.length) group.add(vehicleBatch(cars));
     const og = overgrowth(grown, rng);
     if (og) group.add(og);
     this.addMoss(group, moss);
+  }
+
+  /** A crown of ferns: the REF fronds fanned out all round one root, a couple standing up in the middle. */
+  fernCrown(i) {
+    if (!this.crowns) this.crowns = [];
+    if (this.crowns[i]) return this.crowns[i];
+    const A = this.assets.models, r = mulberry32(71 + i * 13), g = new THREE.Group();
+    const frond = (k) => { let m; A[k].traverse((o) => { if (o.isMesh) m = o; }); return m; };
+    const arch = frond('fern_1'), tall = frond('fern_2');
+    const lean = (geo) => { // a quarter of the frond's triangles: every other cross-row, without the fold down its middle
+      const g2 = geo.clone(), rows = [[0, 1], [7, 10], [5, 12], [2, 3]], ix = [];
+      for (let k = 0; k < 3; k++) { const [a, b] = rows[k], [c, d] = rows[k + 1]; ix.push(a, b, d, a, d, c); }
+      return g2.setIndex(ix);
+    };
+    const archG = lean(arch.geometry), tallG = lean(tall.geometry);
+    for (let k = 0; k < FRONDS; k++) {
+      const up = k >= FRONDS - 2, m = new THREE.Mesh(up ? tallG : archG, arch.material);
+      m.rotation.set(up ? r.range(0.15, 0.4) : r.range(0.1, 0.6), ((k + r.range(-0.3, 0.3)) / (FRONDS - 2)) * Math.PI * 2, r.range(-0.15, 0.15), 'YXZ');
+      m.position.y = -0.04;
+      m.scale.setScalar(up ? r.range(0.65, 0.85) : r.range(0.8, 1.2));
+      g.add(m);
+    }
+    return (this.crowns[i] = g);
+  }
+
+  /** A clump of crowns round p, spread along the road; `k` scales the lot (the ground's are bigger, and fewer, `most`). */
+  fernClump(lists, p, fwd, right, r, k = 1, most = CLUMP[1]) {
+    const up = new THREE.Vector3(0, 1, 0);
+    for (let n = r.int(Math.min(CLUMP[0], most), most); n > 0; n--) {
+      const q = p.clone().addScaledVector(fwd, r.range(-CLUMP_L, CLUMP_L) * k).addScaledVector(right, r.range(-CLUMP_W, CLUMP_W) * k);
+      const s = r.range(CROWN[0], CROWN[1]) * k;
+      lists[r.int(0, FERN_CROWNS - 1)].push(new THREE.Matrix4().compose(q, new THREE.Quaternion().setFromAxisAngle(up, r.range(0, 6.28)), new THREE.Vector3(s, s * r.range(0.85, 1.15), s)));
+    }
   }
 
   /** A moss strand hanging from the outer edge of a deck, facing outward. */

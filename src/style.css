@@ -162,8 +162,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
 .gps-foot .gps-btn.new { margin-left: auto; margin-right: 12px; }
 .gps-btn:disabled { opacity: .4; }
 @media (orientation: portrait) { .gps { height: 100dvh; } }
-.bg-highway { background-image: linear-gradient(rgba(20,18,14,.25), rgba(20,18,14,.6)), var(--img-highway); }
-.bg-death { background-color: #000; background-image: var(--img-death); }
 .bg-dim { background: rgba(14,13,11,.88); } /* no backdrop blur: iOS loses scrolled boxes under it */
 
 .center { text-align: center; width: min(520px, 86vw); }
@@ -210,8 +208,6 @@ button:hover { filter: brightness(1.1); }
 .panel label.row { display: flex; align-items: center; gap: 10px; }
 .panel input[type=range] { width: 100%; accent-color: var(--acid); margin-top: 6px; }
 .panel .back { margin-top: 14px; }
-#done-stats { display: grid; grid-template-columns: 1fr auto; gap: 6px 18px; margin: 10px 0 8px; font-size: 17px; }
-#done-stats .total { font-weight: 800; border-top: 2px solid var(--ink); padding-top: 6px; }
 
 @media (max-width: 640px) {
   #phone-wrap { width: 108px; padding: 5px; }
@@ -347,6 +343,20 @@ button:hover { filter: brightness(1.1); }
   .gps-panel label.row { margin: 6px 0; }
   .set-buttons { margin-top: 8px; }
   .gps-panel .set-buttons button { padding: 8px; font-size: 14px; }
+}
+
+/* the end of a run: delivered, or not. A ruled sheet of the points, in the settings' style */
+.gps-panel.end { display: block; background: rgba(0,0,0,.8); }
+.gps-panel.end .small { margin: 0 0 6px; color: #fff7a0; opacity: 1; }
+.gps-panel.end p { color: var(--ylw); }
+#done-stats { display: grid; grid-template-columns: 1fr auto; margin: 0; font-size: 17px; color: var(--ylw); }
+#done-stats > span { padding: 10px 0; border-bottom: 1px solid rgba(26,95,208,.6); }
+#done-stats > span:nth-child(even) { text-align: right; color: #fff7a0; padding-left: 18px; }
+#done-stats > .total { font-size: 1.35em; border-bottom: 2px solid var(--blue); }
+@media (orientation: landscape) and (max-height: 520px) {
+  .gps-panel.end { width: min(640px, 94vw); padding: 14px 20px; }
+  #done-stats { font-size: 15px; }
+  #done-stats > span { padding: 7px 0; }
 }
 
 /* the desktop sound mixer: floats over the ride, which keeps running under it */

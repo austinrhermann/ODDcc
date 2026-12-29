@@ -202,6 +202,7 @@ const LAND_MARGIN = 0.2; // m past a deck's edge that still counts as landing on
 // and it flies off the level. Ramps and kickers push it up, never sideways: hit one at an angle
 // and it carries on along that angle (onto a side deck if it reaches, back down where it took off
 // if not, or into the gap between); hit it straight and it carries on straight.
+const ROLL_V = 3; // m/s: below this the bike turns and drifts only as much as it rolls, so standing still it stays put
 const AIR_STEER = 0.28; // (was 0.18)
 // crests: the tyres can only hold the bike down on a hill's crown this hard (m/s²); ride over one
 // faster than that and it leaves the road on the line it was climbing, and lands down the far side
@@ -621,7 +622,7 @@ export class Player {
     if (input.auto || input.assist) {
       // the ramp autopilot and the bots: carried round the bends, the stick sets the sideways speed
       const target = steer * latMax * cut * (air ? 0.45 : 1);
-      this.xdot += (target - this.xdot) * Math.min(1, dt * (10.8 + CUT_SNAP * Math.abs(steer)));
+      this.xdot += (target * Math.min(1, this.v / ROLL_V) - this.xdot) * Math.min(1, dt * (10.8 + CUT_SNAP * Math.abs(steer)));
       const over = Math.abs(curv) * this.v * this.v - CORNER_GRIP * this.grip;
       this.slide = !input.auto && !air && over > 0 ? Math.sign(curv) * over * CORNER_SLIDE : 0;
       this.x += (this.xdot + curv * this.v * this.v * 0.035 + this.slide) * dt;
@@ -629,18 +630,18 @@ export class Player {
     } else {
       // the rider's bike: it holds its own heading, so a bend curves away under it and only the
       // stick turns it, as hard as the tyres grip (less on a wet road; past that it runs wide)
-      const v = this.v, vk = Math.max(v, 3);
+      const v = this.v, vk = Math.max(v, ROLL_V), rolls = v / vk;
       // heading off the road's, right positive. Kept as an angle, not worked back from the sideways
       // speed, so a change of speed (a ramp's kick, a landing, the boost) never swings the bike's line;
       // only when something else set the sideways speed (a wall, a crash) is it read from that
       let psi = this.xdot === this.xdotOut ? this.psi : Math.asin(THREE.MathUtils.clamp(this.xdot / vk, -0.95, 0.95));
-      const want = steer * TURN_ACC * cut * (air ? AIR_STEER : 1);
+      const want = steer * rolls * TURN_ACC * cut * (air ? AIR_STEER : 1);
       const grip = CORNER_GRIP * this.grip * TURN_GRIP;
       const a = air ? want : THREE.MathUtils.clamp(want, -grip, grip);
       this.slide = !air && Math.abs(want) > grip ? -Math.sign(want) * (Math.abs(want) - grip) * CORNER_SLIDE : 0;
       psi = THREE.MathUtils.clamp(psi + (curv * v + a / vk) * dt, -PSI_MAX, PSI_MAX);
       this.psi = psi;
-      this.xdot = this.xdotOut = vk * Math.sin(psi);
+      this.xdot = this.xdotOut = v * Math.sin(psi);
       this.x += this.xdot * dt;
       this.turnA = a;
     }
@@ -713,6 +714,7 @@ export class Player {
       }
     }
     this.steerVis += (steer * Math.min(1, this.v / 8) - this.steerVis) * Math.min(1, dt * 6);
+    this.barIn = air ? 0 : steer; // the bars answer the stick even standing still
     this.steerIn = air ? 0 : steer * Math.min(1, this.v / 8);
 
     // ---- vertical (jumps) ----
@@ -1344,15 +1346,16 @@ export class Player {
     // lock when the back steps out past the grip
     // (a swerve at speed is all lean, the bars barely move; slow, the bars do the turning)
     const kappa = -road / Math.max(this.v * this.v, 9);
+    const barIn = this.remote ? input : this.barIn || 0;
     let bt = -Math.atan(WHEELBASE * kappa) * BARS_KIN;
     const sharp = Math.max(THREE.MathUtils.smoothstep(Math.abs(road) / CORNER_GRIP, 0.55, 1),
-      (1 - THREE.MathUtils.smoothstep(this.v, 5, 16)) * Math.abs(input));
-    bt += Math.sign(road || input) * sharp * BARS_SHARP;
+      (1 - THREE.MathUtils.smoothstep(this.v, 5, 16)) * Math.abs(barIn));
+    bt += Math.sign(this.v < 5 ? barIn : road || barIn) * sharp * BARS_SHARP;
     bt -= this.rollV * BARS_COUNTER;
     if (this.slide) bt += THREE.MathUtils.clamp(this.slide * 0.12, -0.3, 0.3);
     if (air) bt *= 0.3;
     bt = THREE.MathUtils.clamp(bt, -BARS_MAX, BARS_MAX);
-    if (dt > 0 && this.v > 0.5) {
+    if (dt > 0) {
       const kb = BARS_HZ;
       this.barsV += ((bt - this.bars) * kb * kb - 2 * BARS_DAMP * kb * this.barsV) * dt;
       this.bars += this.barsV * dt;
@@ -1614,7 +1617,9 @@ export class Player {
     // where the box points. A wheelie lifts the beam off the road, sliding the pool up the road and
     // putting it out once the lamp points at the horizon.
     const R = this.beamRig;
-    const yawRel0 = Math.atan2(-this.xdot, Math.max(this.v, 4)) * 0.8;
+    // (rolling to a stop the rider's bike keeps pointing where it was)
+    const off = this.free && !this.remote && this.v < 4 ? -Math.atan(Math.sin(this.psi || 0)) : Math.atan2(-this.xdot, Math.max(this.v, 4));
+    const yawRel0 = off * 0.8;
     this.root.rotation.y = F.heading + yawRel0;
     if (this.lampLocal) {
       this.root.updateMatrixWorld(true);
@@ -1650,7 +1655,7 @@ export class Player {
     this.beam.material.opacity = this.beamBase * THREE.MathUtils.smoothstep(aim, BEAM_DOWN * 0.25, BEAM_DOWN * 0.85);
     this.beam.visible = !this.falling;
     // (in the air the bike points exactly where it's going, so a straight flight over a bend reads as one)
-    const yawRel = Math.atan2(-this.xdot, Math.max(this.v, 4)) * (this.yAir > 0.05 || this.hop ? 1 : 0.8);
+    const yawRel = off * (this.yAir > 0.05 || this.hop ? 1 : 0.8);
     this.root.rotation.y = F.heading + yawRel;
     const pitch = this.crest ? -Math.atan2(this.vy, Math.max(this.v, 5)) : this.yAir > 0 || this.hop ? -Math.atan2(this.vy, Math.max(this.v, 5)) * 0.5 : -Math.atan(F.slope);
     this.root.rotation.x += (pitch - this.root.rotation.x) * 0.25;
