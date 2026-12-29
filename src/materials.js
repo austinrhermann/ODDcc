@@ -414,7 +414,8 @@ const HAZE_GLSL = /* glsl */ `
     float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
   #endif
   float _hz = smoothstep(uHazeNear, uHazeFar, vFogDepth);
-  vec3 _fc = mix(fogColor, uHazeCol, max(_hz, smoothstep(0.55, 1.0, fogFactor)));
+  // (three encodes fogColor for the screen itself; the haze has to be, or without the PS1 look it glows)
+  vec3 _fc = mix(fogColor, linearToOutputTexel(vec4(uHazeCol, 1.0)).rgb, max(_hz, smoothstep(0.55, 1.0, fogFactor)));
   gl_FragColor.rgb = mix(gl_FragColor.rgb, _fc, max(fogFactor, _hz));
 #endif
 `;

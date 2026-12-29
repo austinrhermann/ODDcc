@@ -16,6 +16,7 @@ export const PSX = {
   // render height in px (the PS1's 240, 30% sharper, then 20% more; a desktop screen gets
   // 480 lines, since it's seen bigger); width follows the screen's aspect
   internalHeight: typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 374 : 480,
+  lowest: 0.64, // share of those lines at the quality slider's Low (about 240 on a phone, the real PS1's)
   vertexSnap: true, // vertex jitter
   snapScale: 1.0, // 1 = snap to the internal pixel grid; 0.5 = coarser and wobblier
   affineStrength: 1.0, // 0 = perspective-correct, 1 = full PS1 affine warping

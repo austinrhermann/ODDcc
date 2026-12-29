@@ -3,21 +3,21 @@
 import * as THREE from 'three';
 import { toonUniforms } from './materials.js';
 
-// Day and night. Each has its slider defaults (az, el, int, warm, shadow, fog) and its colours at
+// Day and night. Each has its slider defaults (az, el, int, warm, shadow, fog; the owner's own settings) and its colours at
 // three stops of the Cool / warm slider: cool, grey (a cloudy day), warm. The sky, the fog, the storm
 // clouds, the light, the shadows and the sun or moon itself all take their colour from it. Pulled from
 // the REF paintings: day's grey is worldREF's overcast, its warm end FinalGameLook's sunset (pushed
 // warmer), night's cool end the loading screen.
 export const PRESETS = {
   day: {
-    az: 24, el: 16, int: 1.25, warm: 0.9, shadow: 0.7, fog: 0.42,
+    az: 2, el: 28, int: 2, warm: 0.82, shadow: 0.89, fog: 0.23,
     light: [[0.84, 0.92, 1.04], [0.93, 0.93, 0.93], [1.0, 0.7, 0.38]],
     shade: [[0.24, 0.29, 0.4], [0.34, 0.34, 0.37], [0.27, 0.18, 0.26]],
     sky: ['#93aecb', '#c9c9cc', '#ec9a40'], fogColor: ['#647a92', '#a0a0a2', '#92623a'],
     orb: ['#f4f9ff', '#f6f5f1', '#fff0b4'], dark: [0.2, 0.15, 0.28],
   },
   night: {
-    az: 24, el: 23, int: 0.6, warm: 0.08, shadow: 0.85, fog: 0.4,
+    az: 20, el: 16, int: 1.45, warm: 0.08, shadow: 0.89, fog: 0.22,
     light: [[0.45, 0.6, 0.8], [0.58, 0.6, 0.62], [0.82, 0.58, 0.36]],
     shade: [[0.06, 0.08, 0.13], [0.08, 0.08, 0.09], [0.11, 0.07, 0.06]],
     sky: ['#1d3049', '#2f3034', '#432c1a'], fogColor: ['#16263a', '#242528', '#302014'],
@@ -30,7 +30,7 @@ const CLOUDY = [0.5, 0.85]; // fog slider: from clear to fully clouded over (sof
 // the sun and moon in the sky: distance m (inside the camera's far plane), radius in degrees (bigger
 // than life, like a painted one), and how much of the light's height they're drawn at, so they hang
 // low over the city where the view down the road can see them
-const ORB_DIST = 1000, ORB_SIZE = 3.2, ORB_LOW = 0.42;
+const ORB_DIST = 1000, ORB_SIZE = { day: 3.2, night: 1.92 }, ORB_LOW = 0.42;
 const ORB_PX = 96; // the picture's size, its disc a quarter of it across
 /** a three-stop ramp: k 0 the first colour, 0.5 the middle, 1 the last */
 const ramp = (stops, k) => {
@@ -39,6 +39,7 @@ const ramp = (stops, k) => {
 };
 
 export const QUALITY_MAX = 4; // the quality slider's top stop: no PS1 look
+const QUALITY_V = 2; // the stops' meaning, saved with them
 const KEY = 'oddcc.settings.v2';
 const OLD_KEY = 'oddcc.settings.v1'; // its shadow depth meant something softer: dropped on the way in
 // shadow depth: 0 = soft (the lit colour, dimmed), SHADOW_KNEE = the preset's painted shadow tint,
@@ -56,16 +57,18 @@ const TUNNEL_LIGHT = new THREE.Color(0.75, 0.68, 0.55);
 export function loadSettings() {
   const slim = matchMedia('(pointer: coarse)').matches;
   const looks = Object.fromEntries(Object.entries(PRESETS).map(([k, p]) => [k, lookOf(p)]));
-  const base = { preset: 'day', ...looks.day, looks, storms: true, quality: 0, shadows: true, music: 0.7, sfx: 0.8, fps: 61, hq: !slim };
+  const base = { preset: 'day', ...looks.day, looks, storms: true, quality: 1, qualityV: QUALITY_V, shadows: true, music: 0.7, sfx: 0.8, fps: 61, hq: !slim };
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY) || 'null');
     if (!s) return base;
+    // (saved when Low was the stop now called 2: the same picture, one notch up)
+    if (s.looks && s.qualityV !== QUALITY_V) { if (s.quality !== QUALITY_MAX) s.quality = Math.min(QUALITY_MAX - 1, (s.quality || 0) + 1); s.qualityV = QUALITY_V; }
     if (s.looks) return { ...base, ...s, looks: { ...looks, ...s.looks } };
     // saved before Day / Night: keep what still means the same, and start the light fresh
     const { shadows = true, music = 0.7, sfx = 0.8, cam, camV } = s;
     const preset = s.preset === 'night' ? 'night' : 'day';
     return { ...base, preset, ...looks[preset], shadows, music, sfx, cam, camV,
-      storms: !['clear', 'clouds'].includes(s.weather), quality: s.psx === false ? QUALITY_MAX : 0 };
+      storms: !['clear', 'clouds'].includes(s.weather), quality: s.psx === false ? QUALITY_MAX : 1 };
   } catch (e) { /* ignore */ }
   return base;
 }
@@ -80,23 +83,21 @@ export function pickLook(s, key) {
 
 export function saveSettings(s) {
   s.looks[s.preset] = lookOf(s);
-  const { preset, az, el, int, warm, shadow, fog, looks, storms, quality, shadows, cam, music, sfx, camV } = s;
-  localStorage.setItem(KEY, JSON.stringify({ preset, az, el, int, warm, shadow, fog, looks, storms, quality, shadows, cam, music, sfx, camV }));
+  const { preset, az, el, int, warm, shadow, fog, looks, storms, quality, qualityV, shadows, cam, music, sfx, camV } = s;
+  localStorage.setItem(KEY, JSON.stringify({ preset, az, el, int, warm, shadow, fog, looks, storms, quality, qualityV, shadows, cam, music, sfx, camV }));
 }
 
-/** The sun's or the moon's picture, in hard pixels: a flat disc (the moon's with its seas) in a stepped halo. */
+/** The sun's or the moon's picture, in hard pixels: a flat disc in a stepped halo (the moon's fainter). */
 function orbTexture(moon) {
   const c = document.createElement('canvas');
   c.width = c.height = ORB_PX;
   const g = c.getContext('2d'), m = ORB_PX / 2, R = ORB_PX / 8, d = g.createImageData(ORB_PX, ORB_PX);
-  const seas = [[-0.3, -0.35, 0.36], [0.28, -0.3, 0.24], [-0.42, 0.2, 0.26], [0.2, 0.42, 0.2], [0.5, 0.12, 0.16]];
   const halo = moon ? 0.26 : 0.5;
   for (let y = 0; y < ORB_PX; y++) for (let x = 0; x < ORB_PX; x++) {
     const u = (x + 0.5 - m) / R, v = (y + 0.5 - m) / R, r = Math.hypot(u, v), i = (y * ORB_PX + x) * 4;
-    let a = 1, l = 255;
+    let a = 1;
     if (r > 1) a = halo * Math.pow(Math.max(0, 1 - (r - 1) / 2.9), 2.2);
-    else if (moon && seas.some(([p, q, s]) => Math.hypot(u - p, v - q) < s)) l = 188;
-    d.data[i] = d.data[i + 1] = d.data[i + 2] = l;
+    d.data[i] = d.data[i + 1] = d.data[i + 2] = 255;
     d.data[i + 3] = Math.round(a * 255);
   }
   g.putImageData(d, 0, 0);
@@ -127,7 +128,6 @@ export class Lighting {
     this.dir = new THREE.Vector3();
     this.orbTex = { day: orbTexture(false), night: orbTexture(true) };
     this.orb = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.orbTex.day, fog: false, toneMapped: false, transparent: true, depthWrite: false }));
-    this.orb.scale.setScalar(ORB_DIST * Math.tan(THREE.MathUtils.degToRad(ORB_SIZE)) * 8); // the disc is a quarter of the picture
     this.orb.renderOrder = -10; // behind every other see-through thing
     this.orb.frustumCulled = false;
     this.orbDir = new THREE.Vector3();
@@ -149,6 +149,7 @@ export class Lighting {
     const low = el * ORB_LOW;
     this.orbDir.set(Math.cos(low) * Math.sin(az), Math.sin(low), Math.cos(low) * Math.cos(az));
     this.orb.material.map = this.orbTex[s.preset] || this.orbTex.day;
+    this.orb.scale.setScalar(ORB_DIST * Math.tan(THREE.MathUtils.degToRad(ORB_SIZE[s.preset] || ORB_SIZE.day)) * 8); // the disc is a quarter of the picture
     this.orb.material.color.copy(ramp(p.orb, k));
 
     const tint = ramp(p.light, k);
