@@ -254,9 +254,9 @@ export class PsxPass {
     this.size = new THREE.Vector2(4, 4);
   }
 
-  /** Size the target to `internalHeight` lines at the canvas's aspect. */
-  resize(w, h) {
-    const H = PSX.internalHeight, W = Math.max(1, Math.round(H * w / Math.max(h, 1)));
+  /** Size the target to `lines` at the canvas's aspect. */
+  resize(w, h, lines = PSX.internalHeight) {
+    const H = Math.round(lines), W = Math.max(1, Math.round(H * w / Math.max(h, 1)));
     this.size.set(W, H);
     this.rt.setSize(W, H);
     this.mat.uniforms.uInternalRes.value.set(W, H);

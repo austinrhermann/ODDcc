@@ -208,9 +208,6 @@ button:hover { filter: brightness(1.1); }
 .panel label.row { display: flex; align-items: center; gap: 10px; }
 .panel input[type=range] { width: 100%; accent-color: var(--acid); margin-top: 6px; }
 .panel .back { margin-top: 14px; }
-.presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
-.presets button { min-width: 0; padding: 8px 12px; font-size: 15px; }
-.presets button.on { background: var(--acid); color: var(--ink); }
 #done-stats { display: grid; grid-template-columns: 1fr auto; gap: 6px 18px; margin: 10px 0 8px; font-size: 17px; }
 #done-stats .total { font-weight: 800; border-top: 2px solid var(--ink); padding-top: 6px; }
 
@@ -297,7 +294,7 @@ button:hover { filter: brightness(1.1); }
    acid-yellow strokes. On a phone held sideways it splits into two columns so it fits with little
    scrolling, and it scrolls inside the panel only (no filters on it: see the fringe above) */
 .gps-screen { background: rgba(0,0,0,.9); }
-/* opened from the title: see-through, docked left, so the live view behind previews the light and weather */
+/* see-through, docked left, so the live view behind previews the light and weather */
 .gps-screen.live { background: none; justify-content: flex-start; padding-left: 2vw; }
 .gps-screen.live .gps-panel { background: rgba(0,0,0,.6); width: min(520px, 52vw); display: block; }
 .gps-panel { width: min(640px, 94vw); max-height: calc(100dvh - 24px); background: #000; color: var(--ylw);
@@ -307,8 +304,6 @@ button:hover { filter: brightness(1.1); }
 .gps-panel h3 { color: var(--ylw); opacity: 1; font-size: 16px; margin: 14px 0 8px; padding-top: 10px; border-top: 1px solid rgba(26,95,208,.6); }
 .gps-panel label { color: var(--ylw); font-size: 14px; margin: 10px 0; }
 .gps-panel label > span:not(.mega-run) { color: #fff7a0; }
-.gps-panel .presets button { min-width: 0; padding: 7px 11px; font-size: 14px; border-radius: 0; border: 2px solid var(--blue); background: transparent; color: var(--ylw); }
-.gps-panel .presets button.on { border-color: var(--ylw); background: var(--ylw); color: #000; }
 .gps-panel input[type=range] { -webkit-appearance: none; appearance: none; height: 22px; margin: 4px 0 0; background: transparent; }
 .gps-panel input[type=range]::-webkit-slider-runnable-track { height: 4px; background: var(--blue); }
 .gps-panel input[type=range]::-moz-range-track { height: 4px; background: var(--blue); }
@@ -316,6 +311,26 @@ button:hover { filter: brightness(1.1); }
 .gps-panel input[type=range]::-moz-range-thumb { width: 16px; height: 20px; background: var(--ylw); border: 0; border-radius: 0; }
 .gps-panel input[type=checkbox] { -webkit-appearance: none; appearance: none; width: 20px; height: 20px; margin: 0; border: 2px solid var(--blue); background: #000; flex: none; }
 .gps-panel input[type=checkbox]:checked { border-color: var(--ylw); background: var(--ylw); box-shadow: inset 0 0 0 3px #000; }
+/* day / night, the drop-down of light sliders, the cool-to-warm track and the quality slider's notches */
+.gps-panel .dn { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 8px; }
+.gps-panel .dn button { display: flex; align-items: center; justify-content: center; gap: 12px; min-width: 0; padding: 12px 8px; font-size: 22px; border-radius: 0; border: 2px solid var(--blue); background: transparent; color: var(--ylw); }
+.gps-panel .dn button.on { background: var(--ylw); border-color: var(--ylw); color: #000; }
+.gps-panel .dn button > svg { width: 22px; height: 22px; flex: none; }
+.gps-panel .adv { display: flex; align-items: center; width: 100%; min-width: 0; padding: 8px 10px; margin: 0 0 6px; font-size: 14px; border-radius: 0; border: 2px solid var(--blue); background: transparent; color: var(--ylw); }
+.gps-panel .adv i { margin-left: auto; width: 0; height: 0; border: 6px solid transparent; border-left-color: var(--ylw); border-right: 0; }
+.gps-panel .adv.open i { border: 6px solid transparent; border-top-color: var(--ylw); border-bottom: 0; }
+.gps-panel .advbox { border-left: 2px solid var(--blue); padding-left: 12px; margin: 0 0 6px 2px; }
+.gps-panel .advbox.hidden { display: none; }
+.gps-panel input.wc::-webkit-slider-runnable-track { height: 6px; background: linear-gradient(90deg, #3f7fe0, #9a9a9a 50%, #ff8a2a); }
+.gps-panel input.wc::-moz-range-track { height: 6px; background: linear-gradient(90deg, #3f7fe0, #9a9a9a 50%, #ff8a2a); }
+.gps-panel input.wc::-webkit-slider-thumb { margin-top: -7px; }
+.gps-panel input.q::-webkit-slider-runnable-track { height: 8px; background: linear-gradient(90deg, var(--ylw) 0 2px, transparent 2px calc(25% - 1px), var(--ylw) calc(25% - 1px) calc(25% + 1px), transparent calc(25% + 1px) calc(50% - 1px), var(--ylw) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px) calc(75% - 1px), var(--ylw) calc(75% - 1px) calc(75% + 1px), transparent calc(75% + 1px) calc(100% - 2px), var(--ylw) calc(100% - 2px)), var(--blue); }
+.gps-panel input.q::-moz-range-track { height: 8px; background: linear-gradient(90deg, var(--ylw) 0 2px, transparent 2px calc(25% - 1px), var(--ylw) calc(25% - 1px) calc(25% + 1px), transparent calc(25% + 1px) calc(50% - 1px), var(--ylw) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px) calc(75% - 1px), var(--ylw) calc(75% - 1px) calc(75% + 1px), transparent calc(75% + 1px) calc(100% - 2px), var(--ylw) calc(100% - 2px)), var(--blue); }
+.gps-panel input.q::-webkit-slider-thumb { margin-top: -6px; }
+@media (orientation: portrait) and (max-width: 700px) {
+  .gps-panel .dn button { font-size: 13px; gap: 6px; padding: 12px 2px; }
+  .gps-panel .dn button > svg { width: 15px; height: 15px; }
+}
 .set-buttons { display: flex; gap: 10px; margin-top: 14px; }
 .gps-panel .set-buttons button { flex: 1; min-width: 0; padding: 11px 8px; font-size: 16px; border-radius: 0; border: 2px solid var(--blue); background: transparent; color: var(--ylw); }
 .gps-panel .set-buttons button.go { border-color: var(--ylw); }
@@ -323,13 +338,11 @@ button:hover { filter: brightness(1.1); }
 @media (orientation: landscape) and (max-height: 520px) {
   .gps-panel { width: min(900px, 98vw); max-height: calc(100dvh - 12px); padding: 10px 16px; display: grid; grid-template-columns: 1fr 1fr; column-gap: 26px; align-content: start; }
   .gps-panel > h2, .gps-panel > .set-buttons { grid-column: 1 / -1; }
-  .gps-panel .set-col > h3:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
   .gps-panel h2 { font-size: 22px; margin: 0 0 4px; padding-bottom: 6px; }
   .gps-panel h3 { margin: 6px 0 4px; padding-top: 6px; font-size: 13px; }
   .gps-panel label { margin: 2px 0; font-size: 12px; }
   .gps-panel input[type=range] { height: 16px; margin-top: 1px; }
   .gps-panel label.row { margin: 6px 0; }
-  .gps-panel .presets button { padding: 6px 9px; font-size: 12px; }
   .set-buttons { margin-top: 8px; }
   .gps-panel .set-buttons button { padding: 8px; font-size: 14px; }
 }

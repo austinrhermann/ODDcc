@@ -85,31 +85,32 @@
     </div>
   </section>
 
-  <section id="screen-settings" class="screen gps-screen hidden">
+  <section id="screen-settings" class="screen gps-screen live hidden">
     <div class="panel gps-panel">
-      <h2>Lighting &amp; settings</h2>
-      <div class="set-col">
-      <div class="presets" id="presets"></div>
-      <label>Sun direction <span id="v-az"></span><input type="range" id="s-az" min="0" max="360" step="1" /></label>
-      <label>Sun height <span id="v-el"></span><input type="range" id="s-el" min="4" max="85" step="1" /></label>
-      <label>Sun strength <span id="v-int"></span><input type="range" id="s-int" min="0.2" max="2" step="0.05" /></label>
-      <label>Sun warmth <span id="v-warm"></span><input type="range" id="s-warm" min="0" max="1" step="0.01" /></label>
-      <label>Shadow depth <span id="v-shadow"></span><input type="range" id="s-shadow" min="0" max="1" step="0.01" /></label>
-      <label>Fog: clear to white-out <span id="v-fog"></span><input type="range" id="s-fog" min="0" max="1" step="0.01" /></label>
+      <h2>Settings</h2>
+      <div class="dn">
+        <button id="btn-day"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square"><circle cx="12" cy="12" r="4.5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4.5 4.5l1.6 1.6M17.9 17.9l1.6 1.6M4.5 19.5l1.6-1.6M17.9 6.1l1.6-1.6"/></svg>Day</button>
+        <button id="btn-night"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M19 15A8.5 8.5 0 1 1 10 4a7 7 0 0 0 9 11z"/></svg>Night</button>
       </div>
-      <div class="set-col">
+      <button id="btn-adv" class="adv">Advanced<i></i></button>
+      <div id="adv-box" class="advbox hidden">
+      <label><span class="mega-run" id="l-az"></span> <span id="v-az"></span><input type="range" id="s-az" min="0" max="360" step="1" /></label>
+      <label><span class="mega-run" id="l-el"></span> <span id="v-el"></span><input type="range" id="s-el" min="4" max="85" step="1" /></label>
+      <label><span class="mega-run" id="l-int"></span> <span id="v-int"></span><input type="range" id="s-int" min="0.2" max="2" step="0.05" /></label>
+      <label>Cool / warm <span id="v-warm"></span><input type="range" class="wc" id="s-warm" min="0" max="1" step="0.01" /></label>
+      <label>Shadow depth <span id="v-shadow"></span><input type="range" id="s-shadow" min="0" max="1" step="0.01" /></label>
+      <label>Fog <span id="v-fog"></span><input type="range" id="s-fog" min="0" max="1" step="0.01" /></label>
+      </div>
       <h3>Weather</h3>
-      <div class="presets" id="wx-states"></div>
-      <h3>Storm</h3>
-      <div class="presets" id="wx-storms"></div>
-      <label>Music <span id="v-music"></span><input type="range" id="s-music" min="0" max="1" step="0.01" /></label>
-      <label>Sound effects <span id="v-sfx"></span><input type="range" id="s-sfx" min="0" max="1" step="0.01" /></label>
+      <label class="row"><input type="checkbox" id="s-storms" /> Weather systems</label>
+      <h3>Graphics</h3>
+      <label>Quality <span id="v-quality"></span><input type="range" class="q" id="s-quality" min="0" max="4" step="1" /></label>
       <label>Frame rate <span id="v-fps"></span><input type="range" id="s-fps" min="12" max="61" step="1" /></label>
       <label class="row"><input type="checkbox" id="s-shadows" /> Real-time shadows</label>
-      <label class="row"><input type="checkbox" id="s-hq" /> High resolution</label>
-      <label class="row"><input type="checkbox" id="s-psx" /> PS1 look</label>
+      <h3>Sound</h3>
+      <label>Music <span id="v-music"></span><input type="range" id="s-music" min="0" max="1" step="0.01" /></label>
+      <label>Sound effects <span id="v-sfx"></span><input type="range" id="s-sfx" min="0" max="1" step="0.01" /></label>
       <div class="set-buttons"><button id="btn-how">How to ride</button><button id="btn-mixer" class="desk-only">Sound mixer</button><button class="back go">Done</button></div>
-      </div>
     </div>
   </section>
 

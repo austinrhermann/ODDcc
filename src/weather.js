@@ -9,14 +9,15 @@ import { toonUniforms } from './materials.js';
 import { frameAt, SHOULDER } from './track.js';
 import { mulberry32 } from './rng.js';
 
-// the states you can hold for a whole ride, as storm strength (`w`)
+// the settings only use clear and cycle (Weather systems off and on); the rest hold one storm
+// strength (`w`), for checking things from the console
 export const WEATHER = {
-  clear: { label: 'Clear', w: 0 },
-  clouds: { label: 'Clouds', w: 0.32 },
-  rain: { label: 'Rain', w: 0.62 },
-  downpour: { label: 'Downpour', w: 0.84 },
-  thunder: { label: 'Thunder', w: 1 },
-  cycle: { label: 'Storm passes', w: null }, // a squall, then a thunderstorm, then a monsoon, then sun (CYCLE)
+  clear: { w: 0 },
+  clouds: { w: 0.32 },
+  rain: { w: 0.62 },
+  downpour: { w: 0.84 },
+  thunder: { w: 1 },
+  cycle: { w: null }, // storms passing at random (PASS)
 };
 
 // storm styles: how a storm looks and how it moves through a ride
@@ -25,35 +26,28 @@ export const WEATHER = {
 //   bolts = lightning strikes per second at the peak; wetRate = how fast the puddles gather
 export const STORMS = {
   squall: {
-    label: 'Squall',
     light: [0.38, 0.43, 0.52], fog: [0.42, 0.48, 0.56], sky: [0.32, 0.37, 0.46],
     wind: 28, fall: 24, rain: 0.8, fog_: 0.008, bolts: 0.12, wetRate: 0.018, gust: 0.5, len: 2.6, dark: 0.5,
   },
   thunder: {
-    label: 'Thunderstorm',
     light: [0.2, 0.23, 0.32], fog: [0.18, 0.2, 0.28], sky: [0.12, 0.13, 0.2],
     wind: 20, fall: 26, rain: 1, fog_: 0.012, bolts: 0.45, wetRate: 0.016, gust: 0.4, len: 2.2, dark: 0.75,
   },
   monsoon: {
-    label: 'Monsoon',
     light: [0.42, 0.45, 0.36], fog: [0.55, 0.58, 0.48], sky: [0.45, 0.48, 0.38],
     wind: 14, fall: 20, rain: 1, fog_: 0.024, bolts: 0.1, wetRate: 0.025, gust: 0.35, len: 3.2, dark: 0.55,
   },
 };
 
-// the storm-passes cycle: every storm style in turn, each worse than the last, with a lull between
-// them (where one style blends into the next), then the sun. Rows: seconds, style, storm strength
-// at the start and end of the stretch, and whether the peak comes in waves.
-// [s, storm, strength from, to, peak comes in waves]: each storm builds over 25-30 s, the lulls
-// between them last, and after the monsoon the sky stays clear for two minutes
-const CYCLE = [
-  [24, 'squall', 0, 0], [26, 'squall', 0, 0.78], [18, 'squall', 0.78, 0.78, true], [18, 'squall', 0.78, 0.3], [14, 'squall', 0.3, 0.3],
-  [26, 'thunder', 0.3, 1], [24, 'thunder', 1, 1, true], [18, 'thunder', 1, 0.3], [14, 'thunder', 0.3, 0.3],
-  [30, 'monsoon', 0.3, 1], [30, 'monsoon', 1, 1, true], [30, 'monsoon', 1, 0], [120, 'monsoon', 0, 0],
-];
-const CYCLE_T = CYCLE.reduce((a, r) => a + r[0], 0);
+// Weather systems: storms pass at random over the ride, any style in any order (never the same twice
+// running), with dry stretches between. Each is dealt from these ranges, in seconds, by the route's seed.
+const PASS = { first: [6, 20], gap: [22, 45], build: [18, 26], peak: [18, 34], fade: [14, 22] };
+const PASS_W = { squall: [0.76, 0.86], thunder: [0.95, 1], monsoon: [0.95, 1] }; // strength at the peak
+const PASS_N = 12; // storms dealt before they come round again
+const TURN_ON = 0.4; // most the storm can change a second (so ticking the box brings one in, not a jump)
 const RAIN_MAX = 7000; // streaks at full rain (phones draw half)
 const RAIN_BOX = [36, 24, 44]; // m: the block of rain kept around the view
+const RAIN_AHEAD = 14; // m: the furthest ahead of the camera the block's middle sits
 const RAIN_FAR = 45; // m from the camera where streaks have faded out
 const RAIN_OPACITY = 0.6; // share of the old streak strength: rain you see through, not a curtain
 const WIND_VEER = 0.9, WIND_SWING = 0.45; // rad: the wind's slow veer, and how far a gust swings it
@@ -110,7 +104,8 @@ export class Weather {
     this.nextBolt = 3;
     this.again = 0;
     this.boltT = 0;
-    this.offset = 0;
+    this.cloudy = 0; // the fog slider's cloud cover, 0..1 (lighting.cloudy)
+    this.deal(mulberry32(1));
     this.cloudOff = new THREE.Vector2();
     this.rainN = phone ? RAIN_MAX / 2 : RAIN_MAX;
     this.f = {};
@@ -136,7 +131,7 @@ export class Weather {
     this.windDir.set(Math.cos(a), Math.sin(a));
     this.windBase = a;
     this.clock = 0;
-    this.offset = R() * 6; // s: how far into the calm the ride starts
+    this.deal(R);
     this.R = R;
     this.splash.clear();
     this.spray.clear();
@@ -154,16 +149,40 @@ export class Weather {
     this.style = this.held || this.style;
   }
 
+  /** Deal the ride's storms: [s, style, strength from, to, whether the peak comes in waves] a stretch. */
+  deal(R) {
+    const pick = ([a, b]) => a + R() * (b - a), keys = Object.keys(PASS_W);
+    this.passes = [];
+    let last = null;
+    for (let i = 0; i < PASS_N; i++) {
+      const left = keys.filter((k) => k !== last), key = left[Math.floor(R() * left.length)], w = pick(PASS_W[key]);
+      this.passes.push([pick(i ? PASS.gap : PASS.first), last || key, 0, 0], [pick(PASS.build), key, 0, w],
+        [pick(PASS.peak), key, w, w, true], [pick(PASS.fade), key, w, 0]);
+      last = key;
+    }
+    this.passT = this.passes.reduce((a, r) => a + r[0], 0);
+  }
+
+  /** Weather systems on or off from the settings; turned on, the next storm comes straight in. */
+  systems(on) {
+    this.mode = on ? 'cycle' : 'clear';
+    if (!on) return;
+    let t = 0;
+    const now = this.clock % this.passT;
+    for (const r of this.passes) { if (r[4] && t + r[0] > now) break; t += r[0]; }
+    this.clock = Math.max(now, t % this.passT);
+  }
+
   rainOf(w) { return THREE.MathUtils.smoothstep(w, 0.4, 0.9); }
 
   /** Storm strength along the cycle at `t` s into the ride; sets `style` to the storm of the moment. */
   cycleAt(t) {
-    let u = (t + this.offset) % CYCLE_T, i = 0;
-    while (u >= CYCLE[i][0]) u -= CYCLE[i++][0];
-    const [len, key, w0, w1, waves] = CYCLE[i];
+    let u = t % this.passT, i = 0;
+    while (u >= this.passes[i][0]) u -= this.passes[i++][0];
+    const [len, key, w0, w1, waves] = this.passes[i];
     const k = THREE.MathUtils.smootherstep(u / len, 0, 1);
     // in the lull after a storm the sky turns toward the next one's
-    const next = CYCLE[(i + 1) % CYCLE.length][1];
+    const next = this.passes[(i + 1) % this.passes.length][1];
     this.blendStyle(STORMS[key], STORMS[next], next !== key ? k : 0);
     if (waves) return w0 * (0.92 + 0.08 * Math.sin(u * 0.7) * Math.sin(u * 0.23)); // the peak comes in waves
     return w0 + (w1 - w0) * k;
@@ -191,8 +210,9 @@ export class Weather {
     if (held !== null && this.held) this.style = this.held;
     const target = held !== null ? held : this.cycleAt(this.clock);
     const st = this.style;
-    // a cycle is smooth already; a new pick eases in
-    this.w += (target - this.w) * (held !== null ? Math.min(1, dt * EASE * 3) : 1);
+    // the passes are smooth already; a new pick eases in
+    const by = (target - this.w) * (held !== null ? Math.min(1, dt * EASE * 3) : 1);
+    this.w += held !== null ? by : THREE.MathUtils.clamp(by, -dt * TURN_ON, dt * TURN_ON);
     if (Math.abs(target - this.w) < 0.002) this.w = target;
     this.rain = this.rainOf(this.w) * st.rain;
     // puddles gather while it rains, and dry slowly once it stops
@@ -234,7 +254,7 @@ export class Weather {
     const U = toonUniforms;
     U.uWet.value = this.wet;
     U.uRain.value = this.rain;
-    U.uCloud.value = THREE.MathUtils.smoothstep(this.w, 0.04, 0.3) * (1 - 0.55 * THREE.MathUtils.smoothstep(this.w, 0.6, 1));
+    U.uCloud.value = Math.max(this.cloudy, THREE.MathUtils.smoothstep(this.w, 0.04, 0.3)) * (1 - 0.55 * THREE.MathUtils.smoothstep(this.w, 0.6, 1));
     U.uCloudOff.value.copy(this.cloudOff);
     U.uWind.value = 0.15 + wind * 0.055; // plants sway about as they did before the wind was doubled
     U.uWindDir.value.copy(this.windDir);
@@ -415,7 +435,9 @@ export class Weather {
     for (const pd of [this.splash, this.splat, this.onBike]) pd.mat.uniforms.uCol.value.copy(u.uCol.value).multiplyScalar(SPLAT_BRIGHT);
     if (!n || !o.cam) return;
     // the box sits between the camera and the road it looks at, so both ends of the view are in it
-    u.uCenter.value.copy(o.cam.position).lerp(o.look, 0.55);
+    // (kept near the camera: the title looks 200 yards off, which put its rain too far away to see)
+    const c = u.uCenter.value.subVectors(o.look, o.cam.position);
+    c.setLength(Math.min(c.length() * 0.55, RAIN_AHEAD)).add(o.cam.position);
     u.uTime.value = this.time;
     u.uVel.value.set(this.windDir.x * wind, -st.fall, this.windDir.y * wind);
     u.uDrift.value.addScaledVector(u.uVel.value, this.dt || 0);

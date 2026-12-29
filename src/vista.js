@@ -17,7 +17,7 @@ const CAM = { s: 610, x: -0.8, y: 6 };
 const LOOK = { s: 800, x: 0.3, y: 0 }; // a little below the camera: it tilts down onto the road
 const FOV = 36; // deg, a long lens: the road stacks up toward the city
 const PARK_S = 660; // m: the courier waits here, out of sight, so the world streams in around the view
-const STORM_PACE = 3; // the storm cycle runs this many times faster than on a ride (~2.3 min round)
+const STORM_PACE = 3; // the storms pass this many times faster than on a ride
 
 // patrolling drones: [s m, x m right of the centreline, y m up, swing m along the road, period s]
 const PATROLS = [
@@ -79,7 +79,7 @@ export class Vista {
     player.update(0.001, { steer: 0, gas: false, brake: true, boost: false }, []);
     player.root.visible = false;
     if (player.pkgGlow) player.pkgGlow.visible = false;
-    weather.setLevel(L, ROUTE.seed);
+    weather.setLevel(L, 1 + Math.floor(Math.random() * 1e6)); // other storms each time
     for (const r of this.riders) { r.b.setLevel(L); r.on = false; }
     // the camera, fixed
     const F = frameAt(L, CAM.s, this.F);
@@ -112,9 +112,11 @@ export class Vista {
 
     // the storm passes quicker here; a held state stays as the settings have it
     weather.clock += dt * (STORM_PACE - 1);
+    weather.cloudy = lighting.cloudy;
     weather.update(dt, true, { cam, look: this.lookPos, player, tunnel: 0 });
     lighting.setWeather(THREE.MathUtils.smoothstep(weather.w, 0, 0.85), weather.flash, weather.style);
     lighting.setTunnel(0);
+    lighting.placeOrb(cam);
     scene.fog.density = lighting.fogNow;
     world.update(PARK_S, player.root.position);
     world.litter.cull(CAM.s, LITTER_AHEAD);

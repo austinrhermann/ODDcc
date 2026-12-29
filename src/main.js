@@ -4,8 +4,8 @@
 // window.oddcc exposes the live objects for debugging from the console.
 import * as THREE from 'three';
 import { loadAssets, screenUrls } from './assets.js';
-import { Lighting, PRESETS, loadSettings, saveSettings } from './lighting.js';
-import { Weather, WEATHER, STORMS } from './weather.js';
+import { Lighting, QUALITY_MAX, loadSettings, saveSettings, pickLook } from './lighting.js';
+import { Weather } from './weather.js';
 import { generateLevel, SEC, frameAt } from './track.js';
 import { World } from './world.js';
 import { Player, EXHAUST_HOLES, BOOST_JET } from './player.js';
@@ -46,7 +46,7 @@ settings.cam = { ...CAM_DEFAULTS, ...(settings.cam || {}) };
 const canvas = $('gl');
 // with the PS1 look only one flat picture is drawn to the canvas, so smoothing its edges at full size is
 // wasted (it's set for good here: switching the look off mid-session leaves edges unsmoothed until a reload)
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: settings.psx === false, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: settings.quality >= QUALITY_MAX, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
 // PCF, not PCFSoft: three r187 dropped PCFSoft and swaps it out at the first shadow render, which
@@ -56,7 +56,7 @@ const scene = new THREE.Scene();
 // the PS1 look: the scene draws at 240 lines and comes up in hard, dithered pixels (psx.js)
 const psx = new PsxPass(renderer);
 renderer.psxPass = psx;
-if (settings.psx === false) PSX.enabled = false;
+PSX.enabled = settings.quality < QUALITY_MAX;
 const lighting = new Lighting(scene, renderer);
 const rig = new CameraRig(innerWidth / innerHeight);
 const input = new Input();
@@ -90,10 +90,16 @@ const CUT_AHEAD = 15; // metres up the road where the see-through cone is widest
 const bufSize = new THREE.Vector2();
 
 function resize() {
-  const pr = settings.hq ? Math.min(devicePixelRatio, 2) : Math.min(devicePixelRatio, 1.25);
+  // the quality slider: Low is the PS1 look at its own line count, each step up draws it at more lines
+  // (in even ratios, toward the screen's own), and Max is the full picture without it
+  const q = settings.quality, low = PSX.internalHeight;
+  settings.hq = q >= QUALITY_MAX || !matchMedia('(pointer: coarse)').matches; // full pixels, sharper shadows
+  const top = Math.max(innerHeight * Math.min(devicePixelRatio, 2), low * 1.5);
+  const lines = low * Math.pow(top / low, Math.min(q, QUALITY_MAX - 1) / QUALITY_MAX);
+  const pr = Math.min(devicePixelRatio, settings.hq ? 2 : Math.max(1.25, lines / innerHeight));
   renderer.setPixelRatio(pr);
   renderer.setSize(innerWidth, innerHeight, false);
-  psx.resize(innerWidth, innerHeight);
+  psx.resize(innerWidth, innerHeight, lines);
   rig.resize(innerWidth / innerHeight);
 }
 addEventListener('resize', resize);
@@ -124,7 +130,7 @@ resize();
   boostFlame = new BoostFlame(scene);
   boostFlame.mount(player.lean, EXHAUST_HOLES, BOOST_JET); // fixed to the tailpipe, turning with the bike
   weather = new Weather(scene, { phone: input.isTouch });
-  weather.set(settings.weather, settings.storm);
+  weather.set(settings.storms ? 'cycle' : 'clear');
   race = new Race(scene, riderTemplate, assets.gltf.courier_bike.animations, drones);
   race.onResults = () => { if (state === 'podium') showPodium(); };
   hud = new Hud(assets);
@@ -457,6 +463,7 @@ function loop(now) {
 
   if (state === 'play') step(dt);
   // weather, then the light: the storm over the preset, darkened again in tunnels
+  weather.cloudy = lighting.cloudy;
   weather.update(state === 'dead' || state === 'done' ? 0 : dt, state === 'play', { cam: rig.cam, look: rig.look, player, tunnel: tunnelDark });
   lighting.setWeather(THREE.MathUtils.smoothstep(weather.w, 0, 0.85), weather.flash, weather.style);
   lighting.setTunnel(tunnelDark);
@@ -485,6 +492,7 @@ function loop(now) {
     racers: raceMode ? [...race.ghosts.entries()].map(([id, g]) => ({ s: g.bike.s, x: g.bike.x, hex: RIDER_HEX[race.colorOf(id)] })) : null,
     meHex: raceMode ? RIDER_HEX[rider.color] : null,
   });
+  lighting.placeOrb(rig.cam);
   psx.overlayOn = rig.k > 0.6; // the phone sharp only when it is big in the handlebar view
   psx.render(scene, rig.cam);
 }
@@ -941,14 +949,14 @@ function wireButtons() {
   });
   $('btn-how').onclick = () => show('how');
   // over the live view the settings are see-through, a preview of the light and weather they set
-  $('btn-settings').onclick = () => { settingsBack = 'title'; $('screen-settings').classList.add('live'); show('settings'); };
+  $('btn-settings').onclick = () => { settingsBack = 'title'; show('settings'); };
   document.querySelectorAll('.screen .back').forEach((b) => (b.onclick = () => {
     if (settingsBack === 'pause' && !$('screen-settings').classList.contains('hidden')) { settingsBack = 'title'; show('pause'); return; }
     show('title');
   }));
   $('pause-btn').onclick = pause;
   $('btn-resume').onclick = resume;
-  $('btn-pause-settings').onclick = () => { settingsBack = 'pause'; $('screen-settings').classList.remove('live'); show('settings'); };
+  $('btn-pause-settings').onclick = () => { settingsBack = 'pause'; show('settings'); };
   $('btn-pause-camera').onclick = () => show('camera');
   $('cam-done').onclick = () => show('pause');
   $('btn-quit').onclick = () => {
@@ -975,56 +983,50 @@ function menuView() {
   return up('title') || (boardBack === 'title' && up('board')) || (settingsBack === 'title' && (up('settings') || up('how')));
 }
 
-/** Switch the whole PS1 look on or off (the ` key, or PS1 in the settings), for a before and after. */
-function setPsx(on) {
-  PSX.enabled = on;
-  applyPsx();
-  for (const m of MATERIALS) psxMaterialTextures(m);
-  settings.psx = on;
-  saveSettings(settings);
-  if ($('s-psx')) $('s-psx').checked = on;
+/** The quality slider: 0 the PS1 look at its lowest .. QUALITY_MAX the full picture without it. */
+function setQuality(q) {
+  if (q === settings.quality) return;
+  if (settings.quality < QUALITY_MAX) psxQuality = settings.quality;
+  settings.quality = q;
+  const on = q < QUALITY_MAX;
+  if (on !== PSX.enabled) {
+    PSX.enabled = on;
+    applyPsx();
+    for (const m of MATERIALS) psxMaterialTextures(m);
+  }
   resize();
+  lighting.apply(settings); // the shadows' sharpness goes with it
+  saveSettings(settings);
+  syncSettings();
 }
-addEventListener('keydown', (e) => { if (e.key === '`' && !e.repeat) setPsx(!PSX.enabled); });
+let psxQuality = 0; // the last stop with the PS1 look, for the ` key
+let syncSettings = () => {};
+// the ` key flips the PS1 look, for a before and after
+addEventListener('keydown', (e) => { if (e.key === '`' && !e.repeat) setQuality(PSX.enabled ? QUALITY_MAX : psxQuality); });
 
 function buildSettingsUI() {
-  const pre = $('presets');
-  const fields = [['az', 'v-az', (v) => `${v}°`], ['el', 'v-el', (v) => `${v}°`], ['int', 'v-int', (v) => (+v).toFixed(2)],
-    ['warm', 'v-warm', (v) => `${Math.round(v * 100)}%`], ['shadow', 'v-shadow', (v) => `${Math.round(v * 100)}%`], ['fog', 'v-fog', (v) => `${Math.round(v * 100)}%`],
-    ['music', 'v-music', (v) => `${Math.round(v * 100)}%`], ['sfx', 'v-sfx', (v) => `${Math.round(v * 100)}%`],
-    ['fps', 'v-fps', (v) => (v >= FPS_MAX ? 'Max' : `${v}`)]];
-  const sync = () => {
-    for (const [k, lab, f] of fields) { $(`s-${k}`).value = settings[k]; setMega($(lab), f(settings[k])); }
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  const fields = [['az', (v) => `${v}°`], ['el', (v) => `${v}°`], ['int', (v) => (+v).toFixed(2)],
+    ['warm', (v) => (v < 0.4 ? 'Cool' : v > 0.6 ? 'Warm' : 'Grey')], ['shadow', pct], ['fog', pct],
+    ['music', pct], ['sfx', pct], ['fps', (v) => (v >= FPS_MAX ? 'Max' : `${v}`)]];
+  const QUALITY = ['Low', '2', '3', '4', 'Max'];
+  const sync = syncSettings = () => {
+    for (const [k, f] of fields) { $(`s-${k}`).value = settings[k]; setMega($(`v-${k}`), f(settings[k])); }
+    $('s-quality').value = settings.quality;
+    setMega($('v-quality'), QUALITY[settings.quality]);
     $('s-shadows').checked = settings.shadows;
-    $('s-hq').checked = settings.hq;
-    $('s-psx').checked = PSX.enabled;
-    pre.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.p === settings.preset));
-    $('wx-states').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.w === settings.weather));
-    $('wx-storms').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.s === settings.storm));
-    $('wx-storms').style.opacity = settings.weather === 'cycle' ? 0.35 : ''; // a passing storm runs through every style
+    $('s-storms').checked = settings.storms;
+    for (const k of ['day', 'night']) $(`btn-${k}`).classList.toggle('on', settings.preset === k);
+    const body = settings.preset === 'night' ? 'Moon' : 'Sun'; // the same sliders move whichever is up
+    for (const [k, n] of [['az', 'direction'], ['el', 'height'], ['int', 'strength']]) setMega($(`l-${k}`), `${body} ${n}`);
   };
-  // weather: hold one state for the whole ride, or let a storm roll through; and the storm's style
-  const wxButton = (row, label, key, val) => {
-    const b = document.createElement('button');
-    setMega(b, label);
-    b.dataset[key] = val;
-    b.onclick = () => { settings[key === 'w' ? 'weather' : 'storm'] = val; weather.set(settings.weather, settings.storm); saveSettings(settings); sync(); };
-    $(row).appendChild(b);
-  };
-  for (const [k, w] of Object.entries(WEATHER)) wxButton('wx-states', w.label, 'w', k);
-  for (const [k, st] of Object.entries(STORMS)) wxButton('wx-storms', st.label, 's', k);
-  for (const [key, p] of Object.entries(PRESETS)) {
-    const b = document.createElement('button');
-    setMega(b, p.label);
-    b.dataset.p = key;
-    b.onclick = () => { Object.assign(settings, { preset: key, az: p.az, el: p.el, int: p.int, warm: p.warm, shadow: p.shadow, fog: p.fog }); commit(); };
-    pre.appendChild(b);
-  }
   const commit = () => { lighting.apply(settings); music.setVolume(settings.music); sfx.setVolume(settings.sfx); saveSettings(settings); sync(); };
+  for (const k of ['day', 'night']) $(`btn-${k}`).onclick = () => { if (settings.preset !== k) { pickLook(settings, k); commit(); } };
+  $('btn-adv').onclick = () => { $('btn-adv').classList.toggle('open', !$('adv-box').classList.toggle('hidden')); };
   for (const [k] of fields) $(`s-${k}`).oninput = (e) => { settings[k] = parseFloat(e.target.value); commit(); };
   $('s-shadows').onchange = (e) => { settings.shadows = e.target.checked; commit(); };
-  $('s-hq').onchange = (e) => { settings.hq = e.target.checked; commit(); resize(); };
-  $('s-psx').onchange = (e) => setPsx(e.target.checked);
+  $('s-storms').onchange = (e) => { settings.storms = e.target.checked; weather.systems(settings.storms); saveSettings(settings); };
+  $('s-quality').oninput = (e) => setQuality(+e.target.value);
   sync();
   buildCameraUI();
   buildMixerUI();
