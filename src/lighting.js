@@ -1,7 +1,8 @@
 // Day and night: the sun or moon, sky light and fog in the REF paintings' colours, the
-// shadow map that follows the courier, tunnel darkening, and the saved settings.
+// shadows that follow the courier (sunshadow.js), tunnel darkening, and the saved settings.
 import * as THREE from 'three';
 import { toonUniforms } from './materials.js';
+import { RoadSun } from './sunshadow.js';
 
 // Day and night. Each has its slider defaults (az, el, int, warm, shadow, fog; the owner's own settings) and its colours at
 // three stops of the Cool / warm slider: cool, grey (a cloudy day), warm. The sky, the fog, the storm
@@ -39,17 +40,12 @@ const ramp = (stops, k) => {
 };
 
 export const QUALITY_MAX = 4; // the quality slider's top stop: no PS1 look
-const QUALITY_V = 2; // the stops' meaning, saved with them
+const QUALITY_V = 3; // the stops' meaning, saved with them
 const KEY = 'oddcc.settings.v2';
 const OLD_KEY = 'oddcc.settings.v1'; // its shadow depth meant something softer: dropped on the way in
 // shadow depth: 0 = soft (the lit colour, dimmed), SHADOW_KNEE = the preset's painted shadow tint,
 // 1 = pure black, so at night nothing reads in the shadows
 const SHADOW_KNEE = 0.6;
-// the sun's shadow box, in m: either side of the courier, behind and ahead of them (one map: on a
-// phone, 1024 texels across 100 m by 200 m)
-const SHADOW_SIDE = 50, SHADOW_BACK = 30, SHADOW_AHEAD = 170;
-const SHADOW_TURN = 0.05; // rad steps the box turns in with the road
-const SUN_DIST = 300; // m from the courier the shadow is cast from (clear of the tallest towers)
 const TUNNEL_FOG_CUT = 0.5; // share of the fog taken away inside a tunnel
 const TUNNEL_DARK = new THREE.Color(0.05, 0.05, 0.06);
 const TUNNEL_LIGHT = new THREE.Color(0.75, 0.68, 0.55);
@@ -57,18 +53,18 @@ const TUNNEL_LIGHT = new THREE.Color(0.75, 0.68, 0.55);
 export function loadSettings() {
   const slim = matchMedia('(pointer: coarse)').matches;
   const looks = Object.fromEntries(Object.entries(PRESETS).map(([k, p]) => [k, lookOf(p)]));
-  const base = { preset: 'day', ...looks.day, looks, storms: true, quality: 1, qualityV: QUALITY_V, shadows: true, music: 0.7, sfx: 0.8, fps: 61, hq: !slim };
+  const base = { preset: 'day', ...looks.day, looks, storms: true, quality: 2, qualityV: QUALITY_V, shadows: true, music: 0.7, sfx: 0.8, fps: 61, hq: !slim };
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY) || 'null');
     if (!s) return base;
-    // (saved when Low was the stop now called 2: the same picture, one notch up)
-    if (s.looks && s.qualityV !== QUALITY_V) { if (s.quality !== QUALITY_MAX) s.quality = Math.min(QUALITY_MAX - 1, (s.quality || 0) + 1); s.qualityV = QUALITY_V; }
+    // (saved when the stops meant something else: the nearest picture to what they had)
+    if (s.looks && s.qualityV !== QUALITY_V) { s.quality = (s.qualityV === 2 ? [0, 2, 3, 3, 4] : [2, 3, 3, 3, 4])[s.quality || 0]; s.qualityV = QUALITY_V; }
     if (s.looks) return { ...base, ...s, looks: { ...looks, ...s.looks } };
     // saved before Day / Night: keep what still means the same, and start the light fresh
     const { shadows = true, music = 0.7, sfx = 0.8, cam, camV } = s;
     const preset = s.preset === 'night' ? 'night' : 'day';
     return { ...base, preset, ...looks[preset], shadows, music, sfx, cam, camV,
-      storms: !['clear', 'clouds'].includes(s.weather), quality: s.psx === false ? QUALITY_MAX : 1 };
+      storms: !['clear', 'clouds'].includes(s.weather), quality: s.psx === false ? QUALITY_MAX : 2 };
   } catch (e) { /* ignore */ }
   return base;
 }
@@ -112,16 +108,8 @@ export class Lighting {
   constructor(scene, renderer) {
     this.scene = scene;
     this.renderer = renderer;
-    this.sun = new THREE.DirectionalLight(0xffffff, 3);
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    const c = this.sun.shadow.camera;
-    // a long box down the road ahead (see follow): far buildings and tunnel mouths get their shadows
-    // well before you reach them, instead of standing in full sun until the last 45 m
-    c.left = -SHADOW_SIDE; c.right = SHADOW_SIDE; c.top = SHADOW_AHEAD; c.bottom = -SHADOW_BACK; c.near = 1; c.far = SUN_DIST * 2;
-    this.sun.shadow.bias = -0.0006;
-    this.sun.shadow.normalBias = 0.04;
-    scene.add(this.sun, this.sun.target);
+    this.sun = new RoadSun();
+    scene.add(this.sun);
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
     scene.add(this.hemi);
     scene.fog = new THREE.FogExp2(0x777777, 0.006);
@@ -189,8 +177,7 @@ export class Lighting {
 
     this.sun.castShadow = !!s.shadows;
     this.renderer.shadowMap.enabled = !!s.shadows;
-    this.sun.shadow.mapSize.set(s.hq ? 2048 : 1024, s.hq ? 2048 : 1024);
-    if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
+    this.sun.shadow.mapSize.set(s.hq ? 2048 : 1024, s.hq ? 2048 : 1536); // each of the two maps (three resizes the texture)
     if (this.shadowsWere !== !!s.shadows) this.scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => (m.needsUpdate = true)); });
     this.shadowsWere = !!s.shadows;
     this.baseSun = this.sun.intensity;
@@ -228,33 +215,8 @@ export class Lighting {
     this.darkNow = Math.max(this.dark ?? 0.3, k * (st ? st.dark : 0.5));
   }
 
-  /**
-   * Put the shadow box on the courier, its long side pointing `ahead` (a direction on the ground,
-   * the way the camera looks). The box is turned in steps of SHADOW_TURN and slid in whole shadow-map
-   * texels, so shadows hold still on the ground instead of crawling and shimmering as it moves.
-   */
-  follow(target, ahead) {
-    const w = this.dir, cam = this.sun.shadow.camera, up = cam.up;
-    if (ahead && (ahead.x || ahead.z)) {
-      const yaw = Math.round(Math.atan2(ahead.x, ahead.z) / SHADOW_TURN) * SHADOW_TURN;
-      up.set(Math.sin(yaw), 0, Math.cos(yaw));
-    } else if (!up.x && !up.z) up.set(0, 0, 1);
-    // the box's 'up' is the road ahead, squared off against the sun's direction
-    up.addScaledVector(w, -up.dot(w));
-    if (up.lengthSq() < 1e-6) up.set(1, 0, 0).addScaledVector(w, -w.x);
-    up.normalize();
-    const r = this._r || (this._r = new THREE.Vector3());
-    r.crossVectors(up, w).normalize();
-    const size = this.sun.shadow.mapSize;
-    const tr = (cam.right - cam.left) / size.x, tu = (cam.top - cam.bottom) / size.y;
-    const p = this._p || (this._p = new THREE.Vector3());
-    p.copy(target);
-    const a = p.dot(r), b = p.dot(up);
-    p.addScaledVector(r, Math.round(a / tr) * tr - a).addScaledVector(up, Math.round(b / tu) * tu - b);
-    this.sun.target.position.copy(p);
-    this.sun.position.copy(p).addScaledVector(w, SUN_DIST);
-    this.sun.target.updateMatrixWorld();
-  }
+  /** Put the shadows on the courier, reaching out the way the camera looks (sunshadow.js). */
+  follow(target, ahead) { this.sun.follow(target, ahead, this.dir); }
 
   /** Hang the sun or moon in the sky ahead of this camera (call last, once the camera is placed). */
   placeOrb(cam) {

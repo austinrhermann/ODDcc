@@ -33,6 +33,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
   width: 150px; padding: 7px; border-radius: 14px; background: #121316; box-shadow: 0 6px 24px rgba(0,0,0,.45), inset 0 0 0 2px #2a2c31;
   transform: rotate(2deg); transition: opacity .5s, transform .5s;
 }
+/* on a desktop screen it's twice the size (a small window holds it back) */
+@media (pointer: fine) and (min-width: 641px) { #phone-wrap { width: min(300px, 48vh); padding: 14px; border-radius: 28px; } #phone { border-radius: 16px; } }
 #phone-wrap.fpv { opacity: 0; transform: translateY(-20px) rotate(2deg); }
 #phone-wrap.alarm { animation: alarm .25s steps(2) infinite; }
 @keyframes alarm { 50% { transform: rotate(-1deg) translate(1px, -1px); } }
@@ -105,7 +107,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
 .screen.glitch::before { filter: brightness(1.6); }
 /* the menus' CRT snow (menuStatic in main.js): over every screen, lightening only, never taking taps */
 #crt-static { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 60; pointer-events: none; display: none;
-  image-rendering: pixelated; mix-blend-mode: screen; opacity: .066; }
+  image-rendering: pixelated; mix-blend-mode: screen; opacity: .04; }
 @keyframes crt-roll { from { background-position: 0 100%; } to { background-position: 0 0%; } }
 @keyframes crt-flicker { 50% { opacity: .82; } }
 @media (prefers-reduced-motion: reduce) { .screen::after { animation: none; } }

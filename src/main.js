@@ -90,12 +90,13 @@ const CUT_AHEAD = 15; // metres up the road where the see-through cone is widest
 const bufSize = new THREE.Vector2();
 
 function resize() {
-  // the quality slider: stop 2 is the PS1 look at its own line count, Low is coarser still, 3 and 4 draw
-  // it at more lines (even ratios, 4 at the screen's full height), and Max is the picture without it
+  // the quality slider: the middle stop is the PS1 look at its own line count; the stops go down from it
+  // to Low and up to Max's lines in equal ratios either side, and Max is the picture without the look
   const q = settings.quality, low = PSX.internalHeight;
   settings.hq = q >= QUALITY_MAX || !matchMedia('(pointer: coarse)').matches; // full pixels, sharper shadows
   const top = Math.max(innerHeight * Math.min(devicePixelRatio, 2), low * 1.5);
-  const lines = q < 1 ? low * PSX.lowest : low * Math.pow(top / low, (Math.min(q, QUALITY_MAX - 1) - 1) / (QUALITY_MAX - 2));
+  const mid = QUALITY_MAX / 2, off = (Math.min(q, QUALITY_MAX - 1) - mid) / mid; // -1 Low .. 0 the middle .. 1 Max
+  const lines = low * (off < 0 ? Math.pow(PSX.lowest, -off) : Math.pow(top / low, off));
   const pr = Math.min(devicePixelRatio, settings.hq ? 2 : Math.max(1.25, lines / innerHeight));
   renderer.setPixelRatio(pr);
   renderer.setSize(innerWidth, innerHeight, false);
@@ -999,7 +1000,7 @@ function setQuality(q) {
   saveSettings(settings);
   syncSettings();
 }
-let psxQuality = 1; // the last stop with the PS1 look, for the ` key
+let psxQuality = 2; // the last stop with the PS1 look, for the ` key
 let syncSettings = () => {};
 // the ` key flips the PS1 look, for a before and after
 addEventListener('keydown', (e) => { if (e.key === '`' && !e.repeat) setQuality(PSX.enabled ? QUALITY_MAX : psxQuality); });

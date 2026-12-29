@@ -254,18 +254,17 @@ const WATER_PARS = /* glsl */ `
 `;
 // PSX water (psx.js, after Soundy777's PSX Water Shader): two scrolling layers in snapped texels, the
 // REF water colour shaded by a blotchy texture with a caustic net on top, stepped foam round the
-// pillars and sunk wrecks standing in it, all in a few colour bands. Without PSX, the old streaks.
+// pillars and sunk wrecks standing in it, all in a few colour bands. The same at every quality.
 const WATER_PSX_PARS = /* glsl */ `
   #define FOAM_MAX ${FOAM_MAX}
   uniform sampler2D uWaterTex; uniform sampler2D uCausticTex;
   uniform vec2 uWTiling; uniform vec2 uWScroll; uniform vec2 uWScroll2; uniform float uWInt;
   uniform vec3 uCausticCol; uniform float uWPix; uniform float uWBands;
   uniform vec3 uFoamCol; uniform float uFoamDist; uniform float uFoamSteps; uniform vec3 uFoam[FOAM_MAX];
-  uniform float uPsxWater;
 `;
 const WATER_COLOR = /* glsl */ `
   #include <color_fragment>
-  if (uPsxWater > 0.5) {
+  {
     vec2 _w = vWPos.xz;
     vec2 _uA = _w / uWTiling + uWScroll * uTime;
     vec2 _uB = _w / uWTiling * 1.3 + uWScroll2 * uTime;
@@ -286,13 +285,6 @@ const WATER_COLOR = /* glsl */ `
     _f = max(_f, clamp(_surf, 0.0, 1.0));
     _f = ceil(_f * uFoamSteps - 0.001) / uFoamSteps;
     diffuseColor.rgb = mix(_c, uFoamCol, _f * 0.85);
-  } else {
-    vec2 _wp = vWPos.xz + vec2(uTime * 0.6, 0.0);
-    float _st = _vn(vec2(_wp.x * 0.03, _wp.y * 0.5)) * 0.65 + _vn(vec2(_wp.x * 0.12, _wp.y * 1.7)) * 0.35;
-    float _streak = smoothstep(0.6, 0.78, _st);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.58, 0.7, 0.76), _streak * 0.75);
-    float _surf = clamp(vShore * 1.4 - _vn(vWPos.xz * 0.35 + uTime * 0.4) * 0.9, 0.0, 1.0);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.88), _surf * 0.8);
   }
 `;
 // PS1 traits on every toon material (psx.js): vertices snap to the low-res pixel grid, and textures
@@ -477,9 +469,9 @@ export function toonify(mat, { road = false, foliage = false, water = false, wea
     if (water) {
       // the surface heaves on the shared wave (psx.js), so anything floating can ride the same swell
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', `#include <common>\nvarying vec3 vWPos;\nattribute float aShore; varying float vShore;\nuniform float uTime; uniform float uWaveSpeed; uniform float uWaveStrength; uniform float uWaveLength; uniform float uPsxWater;\n${WAVE_GLSL}`)
+        .replace('#include <common>', `#include <common>\nvarying vec3 vWPos;\nattribute float aShore; varying float vShore;\nuniform float uTime; uniform float uWaveSpeed; uniform float uWaveStrength; uniform float uWaveLength;\n${WAVE_GLSL}`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-        { vec3 _ww = (modelMatrix * vec4(transformed, 1.0)).xyz; transformed.y += psxWave(_ww.xz, uTime) * uPsxWater; }`)
+        { vec3 _ww = (modelMatrix * vec4(transformed, 1.0)).xyz; transformed.y += psxWave(_ww.xz, uTime); }`)
         .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vShore = aShore;');
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\n${WATER_PARS}${WATER_PSX_PARS}`)

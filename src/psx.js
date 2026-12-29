@@ -58,7 +58,6 @@ export const psxUniforms = {
   uFoamDist: { value: 0.9 },
   uFoamSteps: { value: 2 },
   uFoam: { value: Array.from({ length: FOAM_MAX }, () => new THREE.Vector3(0, 0, -1)) },
-  uPsxWater: { value: 1 },
 };
 export { FOAM_MAX };
 
@@ -81,7 +80,6 @@ export function applyPsx() {
   const U = psxUniforms, W = PSX.water;
   U.uSnapOn.value = PSX.enabled && PSX.vertexSnap ? 1 : 0;
   U.uAffine.value = PSX.enabled ? PSX.affineStrength : 0;
-  U.uPsxWater.value = PSX.enabled ? 1 : 0;
   U.uWTiling.value.set(W.tiling[0], W.tiling[1]);
   U.uWScroll.value.set(W.scroll[0], W.scroll[1]);
   U.uWScroll2.value.set(W.scroll2[0], W.scroll2[1]);

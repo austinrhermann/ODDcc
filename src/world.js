@@ -63,6 +63,8 @@ const PALM_H = 7.8; // REF palm height at scale 1
 // Vegetation further up the road than this swaps to its light far version (ferns go altogether).
 // The far versions hold up even at 20 m.
 const LOD_NEAR = 35; // (70 at first; cut for speed, so only the chunk you're in has the full versions)
+const VEG_SHADOW = 120; // m ahead plants start casting shadows
+const CAST_AHEAD = 80; // m further on, a chunk is there only to throw its shadows back onto the road (a tower's reaches a long way in low sun)
 const VEG_FAR = 200; // m ahead past which a chunk's vegetation isn't drawn at all
 const CROSS_ROW = 12; // m between a crossing deck's rows
 
@@ -343,7 +345,7 @@ export class World {
     let first = Math.max(0, Math.floor((s - 70) / CHUNK));
     // the closing shot looks back over the whole off-ramp: keep it standing behind the courier
     if (s > L.rampDownS - 60) first = Math.min(first, Math.floor((L.rampDownS - 200) / CHUNK));
-    const last = Math.min(Math.floor((L.n - 2) / CHUNK), Math.floor((s + 300) / CHUNK));
+    const last = Math.min(Math.floor((L.n - 2) / CHUNK), Math.floor((s + 300 + CAST_AHEAD) / CHUNK));
     for (const [k, c] of this.chunks) if (k < first || k > last) { this.disposeGroup(c.group); this.chunks.delete(k); }
     let built = false;
     for (let k = first; k <= last; k++) {
@@ -352,12 +354,17 @@ export class World {
     // near vegetation all of it, far vegetation without shadows or gone
     // (and beyond VEG_FAR none at all: the haze has it by then)
     for (const c of this.chunks.values()) {
+      // (three draws layer 1 into the shadow maps only: the sun's shadow camera sees it, the view's doesn't)
+      const cast = c.s0 > s + 300;
+      if (cast !== !!c.castOnly) { c.castOnly = cast; c.group.traverse((o) => o.layers.set(cast ? 1 : 0)); }
+      const shade = c.s0 < s + VEG_SHADOW && c.s1 > s - 80;
+      if (shade !== c.shade) { c.shade = shade; for (const m of c.far) if (m.userData.far === 'light') m.castShadow = shade; }
       const lvl = c.s0 < s + LOD_NEAR && c.s1 > s - 80 ? 0 : c.s0 < s + VEG_FAR ? 1 : 2;
       if (lvl === c.lvl) continue;
       c.lvl = lvl;
       for (const m of c.far) {
-        // palms and moss trees out to the haze, their shadows only here; ferns only in the chunk you're riding through
-        if (m.userData.far === 'light') { m.visible = lvl < 2; m.castShadow = lvl === 0; }
+        // palms and moss trees out to the haze, their shadows to VEG_SHADOW; ferns only in the chunk you're riding through
+        if (m.userData.far === 'light') m.visible = lvl < 2;
         else m.visible = lvl === 0;
       }
     }
